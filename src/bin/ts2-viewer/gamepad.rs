@@ -267,9 +267,48 @@ impl Controllers {
         }
     }
 
+    /// How many are connected.
+    pub fn count(&self) -> usize {
+        self.0.gamepads().count()
+    }
+
     /// Whether one is a PlayStation controller (its buttons have other names).
     pub fn sony(&self) -> bool {
         self.0.gamepads().any(|(_, g)| g.vendor_id() == Some(0x054C))
+    }
+
+    /// Co-op: each controller on its own, in the order they were connected (taps since the
+    /// last call count as down, as in `read`). Single-player uses `read`.
+    pub fn read_each(&mut self) -> Vec<State> {
+        use gilrs::{Axis, EventType};
+        let mut ids: Vec<gilrs::GamepadId> = self.0.gamepads().map(|(id, _)| id).collect();
+        ids.sort_by_key(|id| usize::from(*id));
+        let mut out = vec![State::default(); ids.len()];
+        while let Some(e) = self.0.next_event() {
+            match e.event {
+                EventType::ButtonPressed(b, _) => {
+                    if let Some(k) = ids.iter().position(|id| *id == e.id) {
+                        out[k].buttons |= button(b);
+                    }
+                }
+                EventType::Connected => println!("controller connected: {}", self.0.gamepad(e.id).name()),
+                EventType::Disconnected => println!("controller disconnected"),
+                _ => {}
+            }
+        }
+        for (s, id) in out.iter_mut().zip(&ids) {
+            let g = self.0.gamepad(*id);
+            for b in BUTTONS {
+                if g.is_pressed(b) {
+                    s.buttons |= button(b);
+                }
+            }
+            let d = [axis(g.value(Axis::DPadX)), axis(g.value(Axis::DPadY))];
+            s.buttons |= game::stick_bits(d) as u16;
+            s.left = [axis(g.value(Axis::LeftStickX)), axis(g.value(Axis::LeftStickY))];
+            s.right = [axis(g.value(Axis::RightStickX)), axis(g.value(Axis::RightStickY))];
+        }
+        out
     }
 
     /// All of them as one, so any can be picked up. A button tapped since the last call counts

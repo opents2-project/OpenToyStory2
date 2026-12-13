@@ -62,7 +62,11 @@ The script words:
 | `+Pad:A` / `-Pad:A` | Presses or lets go of a simulated controller's button: `A B X Y LB RB LT RT Start Up Down Left Right`. |
 | `stick:x,y` / `rstick:x,y` | Holds its left or right stick there (−1 to 1; right and up are positive). |
 | `tp:x,y,z[,facing]` | Puts Buzz at a point (level units). |
-| `?` | Prints Buzz's position. |
+| `?` | Prints Buzz's position (and, in co-op, the other players'). |
+| `digest:file.txt` | From here on, writes a hash of the game state for every game tick, so two builds can be compared tick for tick (see "Co-op progress" in developing.md). |
+| `+p2:Key` / `-p2:Key` | Co-op (`--players 2`): presses or lets go of one of player 2's keys (`ArrowUp`, `Numpad0`, `Numpad3` held for warp, …). Player 1's warp is `+KeyG` held. |
+
+Co-op options for a level opened directly: `--players 2` plays it with two players, split as the graphics page says (one above the other by default), and `--split side` or `--split stacked` overrides that for the run. From the front end, "co op" in the main menu opens the character select, then does the same.
 | `victory` | Starts the level exit's "To infinity, and beyond!" where Buzz stands: the stance, then the flight. |
 | `gfx` | Front end only: opens the options' graphics page. |
 | `films` | Front end only (run with the game folder, no level): opens the film viewer with every film listed. |

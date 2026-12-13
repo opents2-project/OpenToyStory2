@@ -228,6 +228,9 @@ pub struct Pickups {
     appearing: Vec<(usize, i32)>,
     /// The sparkles' velocities (0x5039C4: 16 × x, y, z), object units a tick × 4.
     pub burst: Vec<[i32; 3]>,
+    /// Co-op (deviation): the other players' cameras (level units). A pickup near any
+    /// player's camera is shown and can be collected; empty in single-player.
+    others: Vec<[f32; 3]>,
 }
 
 impl Pickups {
@@ -287,6 +290,7 @@ impl Pickups {
         }
         let sprites = (0..0x30u8).map(|i| exe.and_then(|e| sprite_def(e, i))).collect();
         let mut p = Pickups {
+            others: Vec::new(),
             items,
             sprites,
             coins: 0,
@@ -552,13 +556,17 @@ impl Pickups {
         // 0x440F70: visibility by horizontal distance from the camera, and the tumble.
         let limit = (DRAW_DISTANCE / 4) * (DRAW_DISTANCE / 4);
         let (cx, cz) = (camera[0] as i32, camera[2] as i32);
+        let others = std::mem::take(&mut self.others);
         for (i, p) in self.items.iter_mut().enumerate() {
             p.visible = false;
             if p.removed {
                 continue;
             }
-            let (dx, dz) = ((cx - p.pos[0]) >> 4, (cz - p.pos[2]) >> 4);
-            if dx * dx + dz * dz - 100 >= limit {
+            let near = |cx: i32, cz: i32| {
+                let (dx, dz) = ((cx - p.pos[0]) >> 4, (cz - p.pos[2]) >> 4);
+                dx * dx + dz * dz - 100 < limit
+            };
+            if !near(cx, cz) && !others.iter().any(|o| near(o[0] as i32, o[2] as i32)) {
                 continue;
             }
             p.visible = true;
@@ -586,10 +594,23 @@ impl Pickups {
                 self.respawn = Some((i, t - 1));
             }
         }
-        // Collection: around a point 230 units above Buzz's feet, in steps of 8 units.
-        let b = buzz.map(|v| v.floor() as i32);
         let mut events: Vec<Event> = returned.map(Event::Returned).into_iter().collect();
         self.tick_appearing(&mut events);
+        events.extend(self.collect_at(buzz));
+        events
+    }
+
+    /// Collection: around a point 230 units above Buzz's feet, in steps of 8 units. `tick`
+    /// runs it for player 1; co-op runs it for each other player after that (what they pick
+    /// up counts for both, as the counts are kept here).
+    /// Co-op: the other players' cameras (level units) for the next `tick`'s visibility.
+    pub fn set_other_cameras(&mut self, cameras: Vec<[f32; 3]>) {
+        self.others = cameras;
+    }
+
+    pub fn collect_at(&mut self, buzz: [f32; 3]) -> Vec<Event> {
+        let b = buzz.map(|v| v.floor() as i32);
+        let mut events = Vec::new();
         for i in 0..self.items.len() {
             let p = &self.items[i];
             if p.removed || !p.visible || p.radius & 0x7F == 0 {

@@ -147,7 +147,12 @@ impl Launcher {
             return;
         }
         let cd = self.disc.as_ref().map(|d| d.root.clone());
-        let plan = launch::plan(&engine, &game, cd.as_deref(), &paths::home(), &mode);
+        let mut plan = launch::plan(&engine, &game, cd.as_deref(), &paths::home(), &mode);
+        // Co-op's character select offers every installed play-as mod, enabled or not.
+        let characters: Vec<_> = self.found_mods.iter().filter(|m| m.manifest.as_ref().is_ok_and(|x| x.play_as.is_some())).map(|m| m.dir.clone()).collect();
+        if !characters.is_empty() {
+            plan.env.push(("OPENTS2_CHARACTERS", std::env::join_paths(characters).unwrap_or_default()));
+        }
         match plan.spawn(&paths::log_file()) {
             Ok(child) => {
                 self.status = format!("{label} running.");
