@@ -18,6 +18,13 @@ pub enum Ev {
     Move(f64, f64),
     /// A controller's state, when it changes.
     Pad(gamepad::State),
+    /// Co-op: a key of another player's (player 2 is 1), raw (their keys aren't rebound yet).
+    /// A recording with these says `players N` in its header; one without is single-player and
+    /// reads as it always did.
+    PlayerDown(u8, KeyCode),
+    PlayerUp(u8, KeyCode),
+    /// Co-op: another player's controller state, when it changes.
+    PlayerPad(u8, gamepad::State),
 }
 
 /// A play session's inputs, each stamped with the number of game ticks run before it arrived
@@ -62,6 +69,9 @@ impl InputLog {
                 Ev::Rmb(b) => format!("{t} rmb {}\n", *b as u8),
                 Ev::Move(x, y) => format!("{t} move {x} {y}\n"),
                 Ev::Pad(p) => format!("{t} pad {} {} {} {} {}\n", p.buttons, p.left[0], p.left[1], p.right[0], p.right[1]),
+                Ev::PlayerDown(n, k) => format!("{t} p{} down {k:?}\n", n + 1),
+                Ev::PlayerUp(n, k) => format!("{t} p{} up {k:?}\n", n + 1),
+                Ev::PlayerPad(n, p) => format!("{t} p{} pad {} {} {} {} {}\n", n + 1, p.buttons, p.left[0], p.left[1], p.right[0], p.right[1]),
             };
         }
         s
@@ -93,6 +103,21 @@ impl InputLog {
                             let v: Vec<i32> = sticks.iter().filter_map(|v| v.parse().ok()).collect();
                             let [lx, ly, rx, ry] = v[..] else { return Err(bad()) };
                             Ev::Pad(gamepad::State { buttons: b.parse().map_err(|_| bad())?, left: [lx, ly], right: [rx, ry] })
+                        }
+                        (p, ["pad", b, sticks @ ..]) if p.starts_with('p') => {
+                            let n: u8 = p[1..].parse().ok().filter(|n| *n >= 2).ok_or_else(bad)?;
+                            let v: Vec<i32> = sticks.iter().filter_map(|v| v.parse().ok()).collect();
+                            let [lx, ly, rx, ry] = v[..] else { return Err(bad()) };
+                            Ev::PlayerPad(n - 1, gamepad::State { buttons: b.parse().map_err(|_| bad())?, left: [lx, ly], right: [rx, ry] })
+                        }
+                        (p, [kind, k]) if p.starts_with('p') => {
+                            let n: u8 = p[1..].parse().ok().filter(|n| *n >= 2).ok_or_else(bad)?;
+                            let k = key_code(k).ok_or_else(bad)?;
+                            match *kind {
+                                "down" => Ev::PlayerDown(n - 1, k),
+                                "up" => Ev::PlayerUp(n - 1, k),
+                                _ => return Err(bad()),
+                            }
                         }
                         _ => return Err(bad()),
                     };
@@ -236,6 +261,22 @@ mod tests {
         assert_eq!(ticks, 40);
         assert_eq!(back.header("level"), Some("data/level02/level.ngn"));
         assert_eq!(back.events, vec![(0, Ev::Down(KeyCode::KeyW)), (5, Ev::Move(1.5, 1.0)), (9, Ev::Lmb(true)), (12, Ev::Up(KeyCode::KeyW))]);
+    }
+
+    #[test]
+    fn coop_recording_round_trips_and_single_player_lines_read_as_before() {
+        let mut log = InputLog::default();
+        log.header.push(("players".into(), "2".into()));
+        log.push(0, Ev::Down(KeyCode::KeyW));
+        log.push(2, Ev::PlayerDown(1, KeyCode::ArrowUp));
+        log.push(7, Ev::PlayerUp(1, KeyCode::ArrowUp));
+        log.push(8, Ev::PlayerPad(1, gamepad::State { buttons: 0x4000, left: [-0x100, 0x7F00], right: [0, 0] }));
+        let text = log.to_text(10);
+        assert!(text.contains("2 p2 down ArrowUp\n") && text.contains("0 down KeyW\n"));
+        let (back, _) = InputLog::parse(&text).unwrap();
+        assert_eq!(back.header("players"), Some("2"));
+        assert_eq!(back.events, log.events);
+        assert!(InputLog::parse(&text.replace("p2 down", "p1 down")).is_err(), "player 1 has no prefix");
     }
 
     #[test]

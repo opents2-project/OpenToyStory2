@@ -390,6 +390,25 @@ impl Hud {
 /// The quads as triangles in screen space (x, y in 0..1 of the window, y down; z 0), for a
 /// pass that maps them straight to the screen. `texture(slot)` gives a `texNN` slot's index
 /// and pixel size.
+/// Co-op split screen (deviation): fits quads laid out for the whole screen into one view,
+/// `w` × `h` of it (fractions), at `k` of their size on screen. Each quad keeps to the edge it
+/// is laid out against: the left, middle or right third across, the top or bottom half down.
+pub fn fit_view(quads: &mut [Quad], w: f32, h: f32, k: f32) {
+    for q in quads {
+        let (x0, x1) = (q.pos[0] / q.width, (q.pos[0] + q.size[0]) / q.width);
+        let (y0, y1) = (q.pos[1] / 256.0, (q.pos[1] + q.size[1]) / 256.0);
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let fx = |x: f32| match cx {
+            c if c < 1.0 / 3.0 => k * x / w,
+            c if c > 2.0 / 3.0 => 1.0 - k * (1.0 - x) / w,
+            _ => 0.5 + k * (x - 0.5) / w,
+        };
+        let fy = |y: f32| if cy < 0.5 { k * y / h } else { 1.0 - k * (1.0 - y) / h };
+        q.pos = [fx(x0) * q.width, fy(y0) * 256.0];
+        q.size = [(fx(x1) - fx(x0)) * q.width, (fy(y1) - fy(y0)) * 256.0];
+    }
+}
+
 pub fn batches(quads: &[Quad], sprites: &[Option<SpriteDef>], texture: &dyn Fn(i16) -> Option<(usize, [f32; 2])>) -> Vec<Batch> {
     let mut out = Vec::new();
     for q in quads {
@@ -422,6 +441,23 @@ pub fn batches(quads: &[Quad], sprites: &[Option<SpriteDef>], texture: &dyn Fn(i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Split screen: a corner element stays in its corner of the view at its size on screen;
+    /// one in the middle stays in the middle.
+    #[test]
+    fn fitting_a_view_keeps_elements_to_their_edges() {
+        let quad = |x: f32, y: f32| Quad { sprite: 0, cell: 0, pos: [x, y], size: [32.0, 16.0], width: 320.0, color: [0; 3], alpha: 0xFF };
+        let mut q = [quad(16.0, 16.0), quad(272.0, 224.0), quad(144.0, 16.0)];
+        fit_view(&mut q, 0.5, 1.0, 0.75);
+        // Top left: 0.05 of the screen in → 0.075 of a half-width view.
+        assert!((q[0].pos[0] / 320.0 - 0.075).abs() < 1e-4 && (q[0].pos[1] - 12.0).abs() < 1e-3);
+        assert!((q[0].size[0] / 320.0 - 0.15).abs() < 1e-4, "{:?}", q[0].size);
+        // Bottom right stays against the bottom right.
+        assert!(((q[1].pos[0] + q[1].size[0]) / 320.0 - (1.0 - 0.75 * 0.05 / 0.5)).abs() < 1e-4);
+        assert!(((q[1].pos[1] + q[1].size[1]) - (256.0 - 0.75 * 16.0)).abs() < 1e-3);
+        // The middle one stays centred.
+        assert!(((q[2].pos[0] + q[2].size[0] / 2.0) / 320.0 - 0.5).abs() < 1e-4);
+    }
 
     /// 0x49FD40 element 6: under 100 the laps to go; from 100 a two-digit countdown, with
     /// the challenge's count and icon (0x33) when there is one.

@@ -9,6 +9,9 @@
 //!   sfx and bgm levels (0–10) with left / right, heard as they change; jump keeps them and cancel
 //!   puts them back.
 //! - Exit level asks "are you sure?"; yes leaves as 0x52B7DC = 5.
+//! - Deviation: camera mode also has "field of view", a 0–10 bar changed with left / right
+//!   (heard and applied as it changes), and in co-op "split horizontal" (one view above the other) / "split vertical" (side by side),
+//!   switched with jump.
 //! - Not ported: holding L2 + R2 (the coins-7 and coins-5 cheats) and the orbiting camera they
 //!   start, and menu 4 ("exit game" from pad bit 1), neither reachable on the keyboard.
 
@@ -32,7 +35,20 @@ pub enum Out {
     Camera(bool),
     /// 0x4A3ED0: the levels (0–10) to hear now.
     Volumes { music: i32, sfx: i32 },
+    /// Deviation: the field of view setting (0–10, see `fov_degrees`) to use now.
+    Fov(i32),
+    /// Deviation (co-op): the split screen, side by side (true) or one view above the other.
+    Split(bool),
 }
+
+/// Deviation: the field of view setting's vertical angle in degrees: 30 to 80 in steps of 5;
+/// 6 (60°) is what the game has always used.
+pub fn fov_degrees(setting: i32) -> f32 {
+    30.0 + 5.0 * setting.clamp(0, 10) as f32
+}
+
+/// Deviation: the field of view setting the game starts with (60°).
+pub const FOV_DEFAULT: i32 = 6;
 
 /// 0x52ADB0 (menu), 0x52B7E4 (row), 0x529E48 (clock), 0x830E30 / 0x830E20 (the levels being edited).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,12 +61,27 @@ pub struct Pause {
     /// 0x52F0CD / 0x52F0CE: the levels kept.
     pub kept: (i32, i32),
     prev: u32,
+    /// Deviation: the field of view setting (0–10), and in co-op whether the split is side by
+    /// side (None in single-player: no split row).
+    pub fov: i32,
+    pub split: Option<bool>,
 }
 
 impl Pause {
     pub fn new(music: i32, sfx: i32) -> Pause {
         // The Start that opened it is still held.
-        Pause { menu: 0, row: 0, clock: 0, music, sfx, kept: (music, sfx), prev: Pad::START }
+        Pause { menu: 0, row: 0, clock: 0, music, sfx, kept: (music, sfx), prev: Pad::START, fov: FOV_DEFAULT, split: None }
+    }
+
+    /// Deviation: camera mode's field of view, and in co-op its split row.
+    pub fn with_camera(mut self, fov: i32, split: Option<bool>) -> Pause {
+        self.fov = fov.clamp(0, 10);
+        self.split = split;
+        self
+    }
+
+    fn rows(&self) -> i32 {
+        if self.menu == 1 { 3 + self.split.is_some() as i32 } else { ROWS[self.menu] }
     }
 
     /// 0x49F4B0 for one tick with the buttons held.
@@ -60,7 +91,7 @@ impl Pause {
         self.prev = pad.0;
         self.clock = (self.clock + 1) & 0x3F;
         let hit = |b: u32| fresh & b != 0;
-        if hit(Pad::DOWN) && self.row < ROWS[self.menu] - 1 {
+        if hit(Pad::DOWN) && self.row < self.rows() - 1 {
             out.push(Out::Sound(0x3F));
             self.row += 1;
         }
@@ -89,8 +120,15 @@ impl Pause {
                         self.row = 0;
                     }
                 },
+                // Deviation: the split row switches and stays.
+                1 if !cancel && self.row == 3 => {
+                    let side = !self.split.unwrap_or(false);
+                    self.split = Some(side);
+                    out.push(Out::Split(side));
+                    out.push(Out::Sound(0x3D));
+                }
                 1 => {
-                    if !cancel {
+                    if !cancel && self.row < 2 {
                         out.push(Out::Camera(self.row == 1));
                     }
                     self.menu = 0;
@@ -116,6 +154,19 @@ impl Pause {
                     out.push(Out::ExitLevel);
                 }
                 _ => {}
+            }
+        } else if self.menu == 1 && self.row == 2 {
+            // Deviation: the field of view bar.
+            let before = self.fov;
+            if hit(Pad::RIGHT) && self.fov < 10 {
+                self.fov += 1;
+            }
+            if hit(Pad::LEFT) && self.fov > 0 {
+                self.fov -= 1;
+            }
+            if self.fov != before {
+                out.push(Out::Sound(0x3D));
+                out.push(Out::Fov(self.fov));
             }
         } else if self.menu == 2 {
             let level = if self.row == 0 { self.sfx } else { self.music };
@@ -155,9 +206,12 @@ impl Pause {
         let (mut bars_sfx, mut bars_bgm) = (String::from("sfx "), String::from("bgm "));
         bars_sfx.push_str(&bar(self.sfx));
         bars_bgm.push_str(&bar(self.music));
+        let fov = format!("view {}", bar(self.fov));
+        let split = if self.split == Some(true) { "split vertical" } else { "split horizontal" };
         let (title, rows, first, step): (&str, Vec<&str>, i32, i32) = match self.menu {
             0 => ("pause menu", vec!["continue", "camera mode", "volume control", "exit level"], 0x60, 8),
-            1 => ("camera mode", vec!["passive camera", "active camera"], 100, 8),
+            1 if self.split.is_some() => ("camera mode", vec!["passive camera", "active camera", &fov, split], 0x60, 8),
+            1 => ("camera mode", vec!["passive camera", "active camera", &fov], 100, 8),
             2 => ("volume control", vec![&bars_sfx, &bars_bgm], 100, 8),
             _ => ("are you sure?", vec!["no", "yes"], 100, 8),
         };
@@ -271,6 +325,30 @@ mod tests {
         press(&mut p, Pad::DOWN);
         assert!(press(&mut p, Pad::JUMP).contains(&Out::Camera(true)));
         assert_eq!((p.menu, p.row), (0, 0));
+    }
+
+    /// Deviation: camera mode's field of view bar, and the co-op split row.
+    #[test]
+    fn camera_mode_sets_the_view_and_the_split() {
+        let mut p = Pause::new(8, 8).with_camera(6, Some(false));
+        press(&mut p, Pad::DOWN);
+        press(&mut p, Pad::JUMP);
+        press(&mut p, Pad::DOWN);
+        press(&mut p, Pad::DOWN);
+        assert!(press(&mut p, Pad::LEFT).contains(&Out::Fov(5)));
+        assert_eq!(p.fov, 5);
+        press(&mut p, Pad::DOWN);
+        assert!(press(&mut p, Pad::JUMP).contains(&Out::Split(true)));
+        assert_eq!(p.menu, 1, "the split row stays open");
+        assert!(press(&mut p, Pad::CANCEL).iter().all(|o| !matches!(o, Out::Camera(_))), "cancel leaves the camera mode");
+        let mut one = Pause::new(8, 8);
+        press(&mut one, Pad::DOWN);
+        press(&mut one, Pad::JUMP);
+        for _ in 0..5 {
+            press(&mut one, Pad::DOWN);
+        }
+        assert_eq!(one.row, 2, "single-player has no split row");
+        assert_eq!(fov_degrees(FOV_DEFAULT), 60.0);
     }
 
     #[test]

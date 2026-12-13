@@ -10,6 +10,8 @@
 //!   y 0xCC. Jump (after 0x1E ticks) plays sound 0 and fades to the menu.
 //! - **Main menu** (0x437C40): picture 4 (`bgr44`), music `ygafim`; start game (continue game
 //!   once one is under way, 0x830D58), options, load game, movie viewer, exit, at y 0x78 + 0x14k.
+//!   Deviation (co-op): a "co op" row after "start game" goes to the level select as it does,
+//!   with [`State::coop`] set, so the level is played by two players.
 //!   Two arrows (sprite 0x3E) slide 2 a tick to the chosen row; up / down move it (sound 1),
 //!   jump picks (sound 0, after 0x1F ticks). Exit quits at once (0x4CF359).
 //! - **Level select** (0x438A50): see [`Select`].
@@ -189,6 +191,8 @@ pub enum Screen {
     /// The attract demo playing campaign level `n` (1–15) from its recorded pad file.
     Demo(usize),
     Quit,
+    /// Deviation (co-op): the character select after "co op", before the level select.
+    Characters,
 }
 
 /// What the results screen shows of the level just played.
@@ -220,7 +224,7 @@ impl Screen {
     /// The internal id of the scene this screen runs in.
     pub fn scene(self, t: &Tables) -> usize {
         match self {
-            Screen::Logo(_) | Screen::Title | Screen::Menu | Screen::Results | Screen::GameOver | Screen::Quit | Screen::Options | Screen::Credits => crate::campaign::FRONT,
+            Screen::Logo(_) | Screen::Title | Screen::Menu | Screen::Results | Screen::GameOver | Screen::Quit | Screen::Options | Screen::Credits | Screen::Characters => crate::campaign::FRONT,
             Screen::Movies => crate::campaign::HUB,
             Screen::Loading(0) => crate::campaign::LOADING,
             Screen::Loading(n) => crate::campaign::LOADING + t.order.get(n - 1).copied().unwrap_or(1),
@@ -257,6 +261,12 @@ pub enum Event {
     /// Deviation (owner's request): the graphics page's display rows. `resolution` [0, 0] is
     /// the monitor's own size.
     Display { fullscreen: bool, resolution: [u32; 2] },
+    /// Deviation (co-op): the graphics page's split screen row (false: one view above the
+    /// other, the default; true: side by side).
+    Split { side: bool },
+    /// Deviation (co-op): the character select finished: each player's character (an index
+    /// into `FrontEnd::characters`) and the device that claimed their seat.
+    Cast { picks: [usize; 2], devices: [crate::coop::Device; 2] },
 }
 
 /// A character of 0x49D390's font: texture 31, a 32-pixel cell.
@@ -325,6 +335,15 @@ pub struct FrontEnd {
     pub tables: Tables,
     /// 0x830D58: a game is under way ("continue game").
     pub started: bool,
+    /// Deviation (co-op): the level select was entered from "co-op", so levels are played by
+    /// two players. "start game" clears it.
+    pub coop: bool,
+    /// Deviation (co-op): the characters to pick from, as the select shows them (the caller
+    /// fills it; Buzz first), the select while it is open, and the characters picked last.
+    pub characters: Vec<String>,
+    pub lobby: Option<crate::coop::Lobby>,
+    pub picks: [usize; 2],
+    lobby_out: Option<crate::coop::LobbyOutcome>,
     /// 0x52AD8A + 1: the campaign level last chosen.
     pub level: usize,
     /// 0x55A0E4: the level the select's camera starts at (0: the overview).
@@ -369,7 +388,14 @@ pub struct FrontEnd {
     prev: Pad,
 }
 
-const MENU: [&str; 5] = ["start game", "options", "load game", "movie viewer", "exit"];
+/// (The menu font has only a–z and `'`, so "co op" has no hyphen.)
+const MENU: [&str; 6] = ["start game", "co op", "options", "load game", "movie viewer", "exit"];
+/// The choice each menu row but the last leads to (`leave`): the original's 2–5, and co-op's
+/// own (deviation).
+const MENU_CHOICE: [i32; 5] = [2, CHOICE_COOP, 3, 4, 5];
+const CHOICE_COOP: i32 = 9;
+/// The last row's y: exit.
+const MENU_EXIT: i32 = 0x78 + 0x14 * (MENU.len() as i32 - 1);
 
 impl FrontEnd {
     pub fn new(tables: Tables) -> FrontEnd {
@@ -378,6 +404,11 @@ impl FrontEnd {
             progress: Progress::default(),
             tables,
             started: false,
+            coop: false,
+            characters: vec!["buzz".into()],
+            lobby: None,
+            picks: [0; 2],
+            lobby_out: None,
             level: 1,
             shown: 0,
             first_clear: false,
@@ -703,6 +734,7 @@ impl FrontEnd {
             Screen::Movies => self.movies_tick(pressed),
             Screen::Credits => self.credits_tick(pad, pressed),
             Screen::Loading(n) => self.loading_tick(n),
+            Screen::Characters => self.characters_tick(),
             Screen::Results => {
                 if let Some(r) = self.results.as_mut()
                     && r.tick(pressed, &mut self.fade, &mut self.events, &self.random)
@@ -762,6 +794,59 @@ impl FrontEnd {
         self.events.push(Event::Sound(0));
     }
 
+    /// Deviation (co-op): a press at the character select from one device (the caller tells
+    /// the devices apart; `tick` doesn't).
+    pub fn lobby_press(&mut self, d: crate::coop::Device, b: crate::coop::LobbyButton) {
+        if self.screen != Screen::Characters || self.choice != 0 || self.clock < 0x10 {
+            return;
+        }
+        if b == crate::coop::LobbyButton::Split {
+            self.options.split_side = !self.options.split_side;
+            self.events.push(Event::Split { side: self.options.split_side });
+            self.events.push(Event::Sound(1));
+            return;
+        }
+        let Some(l) = self.lobby.as_mut() else { return };
+        let before = l.clone();
+        let out = l.press(d, b);
+        if *l != before {
+            self.events.push(Event::Sound(1));
+        }
+        if out != crate::coop::LobbyOutcome::Wait {
+            self.lobby_out = Some(out);
+        }
+    }
+
+    /// Deviation (co-op): the character select. Both ready: on to the level select for two;
+    /// back with nobody seated: the main menu.
+    fn characters_tick(&mut self) {
+        self.clock += 1;
+        if self.choice != 0 {
+            if self.left() {
+                if self.choice == 1 {
+                    self.coop = true;
+                    self.enter(Screen::Select);
+                } else {
+                    self.enter(Screen::Menu);
+                }
+                self.lobby = None;
+            }
+            return;
+        }
+        match self.lobby_out.take() {
+            Some(crate::coop::LobbyOutcome::Start) => {
+                if let Some(l) = &self.lobby {
+                    self.picks = l.places.map(|p| p.pick);
+                    let devices = l.places.map(|p| p.device.unwrap_or_default());
+                    self.events.push(Event::Cast { picks: self.picks, devices });
+                }
+                self.leave(1);
+            }
+            Some(crate::coop::LobbyOutcome::Leave) => self.leave(2),
+            _ => {}
+        }
+    }
+
     /// 0x437FB0.
     fn title(&mut self, pressed: Pad) {
         self.clock += 1;
@@ -793,7 +878,14 @@ impl FrontEnd {
         if self.choice != 0 {
             if self.left() {
                 match self.choice {
-                    2 => self.enter(Screen::Select),
+                    2 => {
+                        self.coop = false;
+                        self.enter(Screen::Select);
+                    }
+                    CHOICE_COOP => {
+                        self.lobby = Some(crate::coop::Lobby::new(self.characters.len(), self.picks));
+                        self.enter(Screen::Characters);
+                    }
                     3 => self.enter(Screen::Options),
                     4 => self.open_saves(false),
                     5 => self.open_movies(0),
@@ -802,13 +894,13 @@ impl FrontEnd {
             }
         } else if self.arrows == self.row {
             if pressed.0 & Pad::JUMP != 0 && self.clock >= 0x1F {
-                if self.row == 200 {
+                if self.row == MENU_EXIT {
                     self.screen = Screen::Quit;
                     return;
                 }
-                self.leave((self.row - 0x78) / 0x14 + 2);
+                self.leave(MENU_CHOICE[((self.row - 0x78) / 0x14) as usize]);
             } else {
-                if pressed.0 & Pad::DOWN != 0 && self.row < 200 {
+                if pressed.0 & Pad::DOWN != 0 && self.row < MENU_EXIT {
                     self.row += 0x14;
                     self.events.push(Event::Sound(1));
                 }
@@ -853,6 +945,33 @@ impl FrontEnd {
             Screen::Select => {
                 if let Some(s) = &self.select {
                     s.draw(&mut f, sprites, &self.progress, &self.tables);
+                }
+            }
+            // Deviation (co-op): each seat's heading, character and state, over the menu's
+            // picture; the arrows beside a character that can still be changed.
+            Screen::Characters => {
+                f.picture = Some(0x2C);
+                let a = pulse(self.clock) * 4;
+                if let Some(l) = &self.lobby {
+                    let split = if self.options.split_side { "split vertical" } else { "split horizontal" };
+                    menu_text(&mut f.quads, sprites, 0xDC, split, 0x80);
+                    for (k, p) in l.places.iter().enumerate() {
+                        let y = 0x40 + 0x48 * k as i32;
+                        menu_text(&mut f.quads, sprites, y, ["player one", "player two"][k], 0x80);
+                        if p.device.is_none() {
+                            menu_text(&mut f.quads, sprites, y + 0x1C, "press jump", a);
+                            continue;
+                        }
+                        let name = self.characters.get(p.pick).map_or("buzz", String::as_str);
+                        menu_text(&mut f.quads, sprites, y + 0x1C, name, 0x80);
+                        if p.ready {
+                            menu_text(&mut f.quads, sprites, y + 0x34, "ready", a);
+                        } else {
+                            for (x, cell) in [(0x40, 0), (0xF0, 1)] {
+                                put(&mut f.quads, sprites, 320.0, x, y + 0x1C, 0x3E, cell, [a as u8, a as u8, 0x80], 0xFF, 0x800, 0x800);
+                            }
+                        }
+                    }
                 }
             }
             Screen::Results => {
@@ -900,17 +1019,20 @@ pub struct Options {
     /// monitor's own, in fullscreen).
     pub fullscreen: bool,
     pub resolution: [u32; 2],
+    /// Deviation (co-op): split screen side by side (true) or one view above the other.
+    pub split_side: bool,
 }
 
 impl Default for Options {
     fn default() -> Options {
         // 0x49D910's start-up levels; 0x508D70 = 7, detail level 2.
-        Options { music: 8, sfx: 8, lens_flare: true, detail: 2, gamma: 0, animated_textures: true, fullscreen: false, resolution: [1280, 720] }
+        Options { music: 8, sfx: 8, lens_flare: true, detail: 2, gamma: 0, animated_textures: true, fullscreen: false, resolution: [1280, 720], split_side: false }
     }
 }
 
-/// The graphics page's rows: the original's four, then display mode and resolution.
-const GFX_ROWS: i32 = 6;
+/// The graphics page's rows: the original's four, then display mode, resolution and (co-op)
+/// split screen.
+const GFX_ROWS: i32 = 7;
 
 /// The resolution row's words.
 fn resolution_text(r: [u32; 2]) -> String {
@@ -1035,16 +1157,22 @@ impl OptionScreen {
                 small_text(q, sprites, 0xBE, "jump accept cancel go back");
             }
             _ => {
-                // The original's four rows were 0x19 apart from 0x4B; with the display rows
-                // (a deviation) they are 0x14 apart from 0x46.
+                // The original's four rows were 0x19 apart from 0x4B; with the display and
+                // split screen rows (deviations) they are 0x12 apart from 0x44.
                 option_text(q, sprites, 0x32, "graphics configuration");
-                option_text(q, sprites, 0x46, if o.lens_flare { "lens flare on" } else { "lens flare off" });
-                option_text(q, sprites, 0x5A, ["low detail", "medium detail", "high detail"][o.detail.clamp(0, 2) as usize]);
-                option_text(q, sprites, 0x6E, ["gamma correction normal", "gamma correction medium", "gamma correction high"][o.gamma.clamp(0, 2) as usize]);
-                option_text(q, sprites, 0x82, if o.animated_textures { "animated textures on" } else { "animated textures off" });
-                option_text(q, sprites, 0x96, if o.fullscreen { "display fullscreen" } else { "display windowed" });
-                option_text(q, sprites, 0xAA, &resolution_text(o.resolution));
-                let y = self.gfx_row * 0x14 + 0x43;
+                let rows = [
+                    if o.lens_flare { "lens flare on" } else { "lens flare off" }.to_string(),
+                    ["low detail", "medium detail", "high detail"][o.detail.clamp(0, 2) as usize].to_string(),
+                    ["gamma correction normal", "gamma correction medium", "gamma correction high"][o.gamma.clamp(0, 2) as usize].to_string(),
+                    if o.animated_textures { "animated textures on" } else { "animated textures off" }.to_string(),
+                    if o.fullscreen { "display fullscreen" } else { "display windowed" }.to_string(),
+                    resolution_text(o.resolution),
+                    if o.split_side { "split screen vertical" } else { "split screen horizontal" }.to_string(),
+                ];
+                for (k, row) in rows.iter().enumerate() {
+                    option_text(q, sprites, 0x44 + 0x12 * k as i32, row);
+                }
+                let y = self.gfx_row * 0x12 + 0x41;
                 put(q, sprites, 320.0, 0x32, y, 0x38, 3, [0xFF; 3], 0xFF, 0x800, 0x800);
                 put(q, sprites, 320.0, 0xFF, y, 0x38, 2, [0xFF; 3], 0xFF, 0x800, 0x800);
                 small_text(q, sprites, 0xC4, "jump accept cancel go back");
@@ -1253,6 +1381,7 @@ impl FrontEnd {
                                             let by = if held(Pad::LEFT) { -1 } else { 1 };
                                             o.resolution = step_size(&self.display_sizes[o.fullscreen as usize], o.resolution, by);
                                         }
+                                        6 => self.options.split_side = !self.options.split_side,
                                         _ => {}
                                     }
                                 }
@@ -1273,6 +1402,9 @@ impl FrontEnd {
             self.events.push(Event::Graphics { detail: o.detail, gamma: o.gamma, animated_textures: o.animated_textures });
             if (o.fullscreen, o.resolution) != (before.fullscreen, before.resolution) {
                 self.events.push(Event::Display { fullscreen: o.fullscreen, resolution: o.resolution });
+            }
+            if o.split_side != before.split_side {
+                self.events.push(Event::Split { side: o.split_side });
             }
         }
     }
@@ -1543,8 +1675,13 @@ fn menu_text(q: &mut Vec<Quad>, sprites: &[Option<SpriteDef>], y: i32, s: &str, 
     let mut x = 0xA0 - 6 * s.len() as i32;
     let (color, mode) = if fade == 0x80 { ([0x80; 3], 0xFF) } else { ([0xFF; 3], fade * 0x200 + 0x60) };
     for c in s.bytes() {
-        if c != b' ' {
-            let cell = if c == b'\'' { 0x2F } else { c.wrapping_sub(b'a') as usize };
+        // The font has a–z and `'`; anything else is left as a gap, like a space.
+        let cell = match c {
+            b'a'..=b'z' => Some((c - b'a') as usize),
+            b'\'' => Some(0x2F),
+            _ => None,
+        };
+        if let Some(cell) = cell {
             put(q, sprites, 320.0, x, y, 0x32, cell, color, mode, 0x800, 0x800);
         }
         x += 0xC;
@@ -2308,7 +2445,7 @@ mod tests {
         run(&mut f, Pad::JUMP, 1);
         run(&mut f, 0, 0x17);
         assert_eq!(f.screen, Screen::Menu);
-        // Down twice and back up once: "options" is chosen, which returns to the menu.
+        // Down twice and back up once: the second row ("co-op") is chosen.
         run(&mut f, 0, 0x20);
         for b in [Pad::DOWN, Pad::DOWN, Pad::UP] {
             run(&mut f, b, 1);
@@ -2614,11 +2751,19 @@ mod tests {
         assert!(done, "the text ran out and it faded");
     }
 
-#[test]
+    /// The main menu's font has a–z and `'` only (a hyphen drew as a letter: "coaop").
+    #[test]
+    fn menu_rows_use_only_letters_the_menu_font_has() {
+        for item in MENU {
+            assert!(item.bytes().all(|c| c.is_ascii_lowercase() || c == b' ' || c == b'\''), "{item}");
+        }
+    }
+
+    #[test]
     fn exit_quits() {
         let mut f = FrontEnd::new(tables());
         f.enter(Screen::Menu);
-        for _ in 0..4 {
+        for _ in 0..MENU.len() - 1 {
             f.tick(Pad(Pad::DOWN));
             for _ in 0..0x14 {
                 f.tick(Pad(0));
@@ -2626,6 +2771,75 @@ mod tests {
         }
         f.tick(Pad(Pad::JUMP));
         assert_eq!(f.screen, Screen::Quit);
+    }
+
+    /// Deviation (co-op): the second row goes to the level select for two players; "start
+    /// game" goes there for one.
+    #[test]
+    fn co_op_picks_the_level_select_for_two_and_start_game_for_one() {
+        let pick = |downs: usize| {
+            let mut f = FrontEnd::new(tables());
+            f.coop = downs == 0;
+            f.enter(Screen::Menu);
+            for _ in 0..0x20 {
+                f.tick(Pad(0));
+            }
+            for _ in 0..downs {
+                f.tick(Pad(Pad::DOWN));
+                for _ in 0..0x14 {
+                    f.tick(Pad(0));
+                }
+            }
+            f.tick(Pad(Pad::JUMP));
+            for _ in 0..0x40 {
+                f.tick(Pad(0));
+            }
+            (f.screen, f.coop)
+        };
+        assert_eq!(pick(1), (Screen::Characters, false), "co op: the character select first");
+        assert_eq!(pick(0), (Screen::Select, false), "start game clears it");
+    }
+
+    /// Deviation (co-op): two devices claim seats and ready up: the level select for two, with
+    /// the picks and devices told to the caller. Back with nobody seated leaves.
+    #[test]
+    fn the_character_select_starts_co_op_when_both_are_ready() {
+        use crate::coop::{controller, LobbyButton::*, KEYS_1};
+        let open = || {
+            let mut f = FrontEnd::new(tables());
+            f.characters = vec!["buzz".into(), "other".into()];
+            f.picks = [0, 1];
+            f.lobby = Some(crate::coop::Lobby::new(2, f.picks));
+            f.enter(Screen::Characters);
+            for _ in 0..0x20 {
+                f.tick(Pad(0));
+            }
+            f
+        };
+        let mut f = open();
+        f.lobby_press(KEYS_1, Join);
+        f.lobby_press(controller(0), Join);
+        f.lobby_press(KEYS_1, Right);
+        f.lobby_press(KEYS_1, Join);
+        f.lobby_press(controller(0), Join);
+        f.events.clear();
+        for _ in 0..0x40 {
+            f.tick(Pad(0));
+        }
+        assert_eq!((f.screen, f.coop), (Screen::Select, true));
+        assert!(f.events.contains(&Event::Cast { picks: [1, 1], devices: [KEYS_1, controller(0)] }), "{:?}", f.events);
+        let mut f = open();
+        f.lobby_press(KEYS_1, Back);
+        for _ in 0..0x40 {
+            f.tick(Pad(0));
+        }
+        assert_eq!((f.screen, f.coop), (Screen::Menu, false));
+        // Up or down on any device switches the split, as the graphics page's row does.
+        let mut f = open();
+        let side = f.options.split_side;
+        f.lobby_press(crate::coop::KEYS_2, Split);
+        assert_eq!(f.options.split_side, !side);
+        assert!(f.events.contains(&Event::Split { side: !side }));
     }
 
     #[test]

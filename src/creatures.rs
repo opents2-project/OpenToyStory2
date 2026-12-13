@@ -11,6 +11,10 @@
 //!   type's own routine (+0x94) runs after it; those are not ported here yet.
 //!
 //! Units as the game: object units (level units × 32), 12-bit angles, ticks.
+//!
+//! Co-op: `buzz` is whichever player is nearest the creature being run (`set_others`); with
+//! one player it is Buzz, as before. Fixes here apply to every player, so don't special-case
+//! co-op (rules in "Co-op progress", docs/developing.md).
 
 use crate::formats::all::{self, Ellipsoid, HitShapes};
 use crate::formats::exe::Exe;
@@ -262,12 +266,29 @@ pub struct Creatures {
     pub boss: Boss,
     /// Hits routines dealt to other slots this tick (slot, angle, kind), applied after.
     pending_hits: Vec<(usize, i32, usize)>,
-    /// Buzz this tick (object units), for the type routines.
+    /// Buzz this tick (object units), for the type routines. In co-op, the player nearest the
+    /// creature being run.
     buzz: [i32; 3],
+    /// Player 1 this tick (object units): a hurt aimed at `buzz` lands on player 1 only when
+    /// `buzz` is him.
+    first: [i32; 3],
+    /// Co-op: the other players (object units), set before each tick. Empty in single-player,
+    /// where everything targets the one Buzz exactly as before.
+    others: Vec<[i32; 3]>,
+    /// Co-op: the other players' cameras (object units). A creature in reach of any player's
+    /// camera is in play, so one near player 2 alone acts (the owner found the Tin Man
+    /// wouldn't start his fight for player 2 with player 1 elsewhere). Empty in single-player.
+    other_cameras: Vec<[i32; 3]>,
     /// Ticks run, for the every-n-ticks flags (0x4A2960).
     clock: u32,
     /// Buzz hurt by a routine this tick (0x4071E0: angle, mode).
     pub hurts: Vec<(i32, u32)>,
+    /// Co-op: a routine's hurt that landed on another player (angle, mode, where that player
+    /// was): the viewer gives it to them, not to player 1.
+    pub partner_hurts: Vec<(i32, u32, [i32; 3])>,
+    /// Co-op: a boss's camera focus (`Boss::focus`) meant for another player (where the boss
+    /// is, where that player was), for that player's camera instead of player 1's.
+    pub partner_focus: Option<([i32; 3], [i32; 3])>,
     /// Ribbons to draw this frame (0x44E100: start, end, colour, half width), object units.
     pub ribbons: Vec<([i32; 3], [i32; 3], [u8; 3], u8)>,
     /// Hit shapes by creature id, from each character's `.all` file (slot +0x38 sphere and
@@ -404,8 +425,13 @@ impl Creatures {
             boss: Boss::default(),
             pending_hits: Vec::new(),
             buzz: [0; 3],
+            others: Vec::new(),
+            other_cameras: Vec::new(),
             clock: 0,
             hurts: Vec::new(),
+            partner_hurts: Vec::new(),
+            partner_focus: None,
+            first: [0; 3],
             ribbons: Vec::new(),
             shapes: Default::default(),
             homes: Default::default(),
@@ -745,9 +771,41 @@ impl Creatures {
     }
 
     /// 0x4086F0 + 0x4076F0 for one tick. `camera` and `buzz` in object units.
+    /// Co-op: the other players' positions (object units) for the next ticks. Creatures target
+    /// whichever player is nearest; leave it empty for single-player.
+    /// A boss holds the camera of the player it is after (`buzz`) on itself.
+    fn focus_on(&mut self, at: [i32; 3]) {
+        if self.buzz == self.first {
+            self.boss.focus = Some(at);
+        } else {
+            self.partner_focus = Some((at, self.buzz));
+        }
+    }
+
+    /// A routine hurts the player it is after (`buzz`): player 1, or in co-op whoever that is.
+    fn hurt_buzz(&mut self, angle: i32, mode: u32) {
+        if self.buzz == self.first {
+            self.hurts.push((angle, mode));
+        } else {
+            self.partner_hurts.push((angle, mode, self.buzz));
+        }
+    }
+
+    pub fn set_others(&mut self, others: &[[i32; 3]]) {
+        self.others.clear();
+        self.others.extend_from_slice(others);
+    }
+
+    /// Co-op: the other players' cameras (object units) for the next `tick`.
+    pub fn set_other_cameras(&mut self, cameras: &[[i32; 3]]) {
+        self.other_cameras.clear();
+        self.other_cameras.extend_from_slice(cameras);
+    }
+
     pub fn tick(&mut self, world: &World, camera: [i32; 3], buzz: [i32; 3]) -> Vec<(usize, Step)> {
         let mut steps = Vec::new();
         self.buzz = buzz;
+        self.first = buzz;
         self.clock = self.clock.wrapping_add(1);
         for i in 0..self.slots.len() {
             let mut c = self.slots[i].clone();
@@ -765,8 +823,12 @@ impl Creatures {
                 self.slots[i] = c;
                 continue;
             }
-            let d = [0, 1, 2].map(|k| (camera[k] - c.pos[k]) >> 8);
-            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let reach = |camera: &[i32; 3]| {
+                let d = [0, 1, 2].map(|k| (camera[k] - c.pos[k]) >> 8);
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+            };
+            // (Co-op: the nearest player's camera.)
+            let d2 = self.other_cameras.iter().map(reach).fold(reach(&camera), i32::min);
             // In reach of the camera: 400 plus an eighth of its bounding radius (0x4086F0).
             let near = (self.shape(c.id).sphere[3] as i32 >> 3) + 400;
             // In the original's reach of the camera (0x4086F0), whatever keeps it in play here:
@@ -788,7 +850,9 @@ impl Creatures {
             if on_wall {
                 Self::swap_height_depth(&mut c);
             }
-            let s = self.think(&mut c, world, buzz);
+            // Deviation (co-op): each creature goes for the nearest player.
+            self.buzz = nearest(buzz, &self.others, c.pos);
+            let s = self.think(&mut c, world, self.buzz);
             c.step = s;
             self.routine(i, &mut c, &s, world);
             if on_wall {
@@ -971,7 +1035,7 @@ impl Creatures {
             if buzz[1] > -0x3213A && buzz[1] < 0 {
                 match self.boss.state {
                     0 => self.boss.challenge = buzz[1] < -0x2BD6E,
-                    2 => self.boss.focus = Some(c.pos),
+                    2 => self.focus_on(c.pos),
                     _ => {}
                 }
             }
@@ -1158,7 +1222,7 @@ impl Creatures {
             let b = self.buzz;
             let d = [0, 1, 2].map(|k| (b[k] - hit[k]) >> 8);
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 25 * 25 {
-                self.hurts.push((atan(b[0] - hit[0], b[2] - hit[2]), 3));
+                self.hurt_buzz(atan(b[0] - hit[0], b[2] - hit[2]), 3);
             }
         }
     }
@@ -1236,7 +1300,7 @@ impl Creatures {
         if self.boss.state == 2 {
             let high = buzz[1] < -0x71FFF;
             if high {
-                self.boss.focus = Some(c.pos);
+                self.focus_on(c.pos);
                 self.boss.hud = true;
             } else {
                 c.flags = (c.flags & !8) | 4;
@@ -1502,7 +1566,7 @@ impl Creatures {
                 if c.pos[1] - 0x1000 < buzz[1] && dd[0] * dd[0] + dd[1] * dd[1] + dd[2] * dd[2] < 0x200 * 0x200 {
                     let a = atan(buzz[0] - c.pos[0], buzz[2] - c.pos[2]);
                     if ((a - f) + 0x20) & 0xFFF < 0x40 {
-                        self.hurts.push((a, 2));
+                        self.hurt_buzz(a, 2);
                     }
                 }
             }
@@ -2298,3 +2362,9 @@ mod tests {
     }
 }
 
+
+/// Co-op: the player nearest `at` (object units), `first` when tied or alone.
+pub fn nearest(first: [i32; 3], others: &[[i32; 3]], at: [i32; 3]) -> [i32; 3] {
+    let d2 = |p: [i32; 3]| (0..3).map(|k| ((p[k] - at[k]) as i64).pow(2)).sum::<i64>();
+    others.iter().copied().fold(first, |best, p| if d2(p) < d2(best) { p } else { best })
+}

@@ -2,6 +2,9 @@
 //! frame): conversations and info scenes, the HUD counters scripts drive, token reveals,
 //! sounds and particles they ask for, and the game's random stream. Each level's own script
 //! (`level1`, …) implements [`Script`] and derefs to its [`Common`].
+//!
+//! Co-op: scripts see player 1 only. A level's co-op behaviour goes in its own hook, after the
+//! level is signed off (rules in "Co-op progress", docs/developing.md).
 
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
@@ -116,6 +119,12 @@ pub struct Common {
     /// The game's random bytes (`rand.dat`) and read position.
     pub(crate) random: Vec<u8>,
     pub(crate) rpos: usize,
+    /// Co-op (deviation): the other players (position, level units, and whether they stand on
+    /// the floor), set by the caller each frame; empty in single-player.
+    pub partners: Vec<(glam::Vec3, bool)>,
+    /// Co-op: a boss fight has just started with this player in its arena (0: player 1, 1:
+    /// the first partner); the caller brings the others in.
+    pub arena: Option<usize>,
 }
 
 impl Common {
@@ -654,6 +663,10 @@ pub trait Script: std::ops::DerefMut<Target = Common> {
     fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes);
     /// The part that runs after the creatures' update. `coins` is Buzz's count.
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32);
+    /// Co-op (deviation): the parts of the frame script that act on whoever touches them
+    /// (springs, trampolines), for another player after each of their ticks. A level gets
+    /// this once it is signed off; until then other players get nothing from its script.
+    fn step_partner(&mut self, _world: &World, _specials: &mut Specials, _partner: &mut Player) {}
 }
 
 /// Sine table value (round(16384 · sin)) of a 12-bit angle, as 0x4FE788 holds it.

@@ -75,6 +75,10 @@ pub struct Level1 {
     /// Room 3's spring (0x52F4FC): 0 idle, counting up once stomped (throws Buzz at 7), then
     /// −0x20 counting back up to 0.
     spring: i32,
+    /// Co-op: the spring was stomped by a partner, so its throw is theirs (`spring_throw`
+    /// waits for their next step).
+    spring_partner: bool,
+    spring_throw: bool,
     /// Room 2's lift (special 6 carrying pole 8): speed (0x52F504: 0 waiting, −1 done), height
     /// and its lowest (0x52F5BC / 0x52F5B4), where it is across (0x52F5B8 / 0x52F5C0), and
     /// the pole's offset from it (0x52F530).
@@ -153,6 +157,8 @@ impl Level1 {
             armed: false,
             saw: Default::default(),
             spring: 0,
+            spring_partner: false,
+            spring_throw: false,
             lift_v: 0,
             lift,
             lift_max: lift[1] + 0xB800,
@@ -195,7 +201,13 @@ impl Level1 {
             self.hamm(cr, HAMM.0, HAMM.1, Some([0xE10, 0x6E0]), 0, coins);
         }
         self.race(room, player, cr);
-        self.tin_man(room, player, cr);
+        // Co-op: the fight starts for whichever player reaches the arena (room 5), and the
+        // others are brought in (`arena`). Single-player: player 1, as before.
+        let lead = if room == Some(5) { Some(0) } else { self.partners.iter().position(|(p, _)| world.room_at(*p) == Some(5)).map(|n| n + 1) };
+        let on_floor = player.on_floor || self.partners.iter().any(|(_, f)| *f);
+        let mut spots = vec![player.pos_obj()];
+        spots.extend(self.partners.iter().map(|(p, _)| p.to_array().map(|v| (v * 32.0) as i32)));
+        self.tin_man(if lead.is_some() { Some(5) } else { room }, on_floor, lead, &spots, cr);
         self.hint_character(cr, HINT_HAMM.0, HINT_HAMM.1);
         // 0x4A26F0(1, 0xB2): Bo Peep calls out while she still wants her sheep.
         self.call(cr, BO_PEEP.0, 0xB2, cr.sheep >= 0);
@@ -386,6 +398,7 @@ impl Level1 {
         if on && self.spring == 0 {
             if player.stomp != 0 {
                 self.spring = 2;
+                self.spring_partner = false;
                 count = true;
             }
         } else if self.spring < 0 {
@@ -398,8 +411,12 @@ impl Level1 {
             if self.spring < 0x21 {
                 if self.spring == 7 {
                     self.put_out.push((0, 1));
-                    player.launch(-0x1280, 0x11E);
-                    player.sounds.push(Sound { id: 0x1C, voice: false });
+                    if self.spring_partner {
+                        self.spring_throw = true;
+                    } else {
+                        player.launch(-0x1280, 0x11E);
+                        player.sounds.push(Sound { id: 0x1C, voice: false });
+                    }
                 }
             } else {
                 self.spring = -0x20;
@@ -420,7 +437,9 @@ impl Level1 {
     /// (standing) starts the challenge (list 0x1A, "ha ha ha ha…"); when it's over the fight
     /// script runs and he chases Buzz. He's kept up at his platform's height. His bar shows
     /// while Buzz is in the arena; his death gives token 4.
-    fn tin_man(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+    /// `on_floor`: a player stands on the floor; `lead`: the player in room 5, if one is;
+    /// `spots`: every player's position (object units), player 1's first.
+    fn tin_man(&mut self, room: Option<u8>, on_floor: bool, lead: Option<usize>, spots: &[[i32; 3]], cr: &mut Creatures) {
         if cr.slots.get(TIN_MAN.0).is_none_or(|c| c.id != 5) {
             return;
         }
@@ -431,7 +450,7 @@ impl Level1 {
         if b.state == 0 {
             b.last = health;
         }
-        if std::mem::take(&mut b.challenge) && b.state == 0 && player.on_floor && self.cutscene.is_none() {
+        if std::mem::take(&mut b.challenge) && b.state == 0 && on_floor && self.cutscene.is_none() {
             self.talk(TIN_MAN.0, TIN_MAN.1, TIN_MAN_TEXT, None, Some([0xE23, 0x700]));
             cr.boss.state = 1;
         }
@@ -442,6 +461,9 @@ impl Level1 {
         if room == Some(5) {
             if cr.boss.state == 1 && self.cutscene.is_none() {
                 cr.boss.state = 2;
+                if !self.partners.is_empty() {
+                    self.arena = lead;
+                }
                 let c = &mut cr.slots[TIN_MAN.0];
                 c.set_script(crate::creatures::TIN_MAN_FIGHT);
                 c.flags |= 8;
@@ -449,8 +471,27 @@ impl Level1 {
             let c = &mut cr.slots[TIN_MAN.0];
             c.pos[1] = c.pos[1].min(-0x2DE11);
         }
-        let [_, y, z] = player.pos_obj();
-        self.boss_hud = y > -0x436DC && z > -0x4725B && y < -0x21A16 && cr.boss.state == 2;
+        self.boss_hud = cr.boss.state == 2 && spots.iter().any(|&[_, y, z]| y > -0x436DC && z > -0x4725B && y < -0x21A16);
+    }
+
+    /// Room 4's trampoline (mover 3): landing on it bounces whoever lands (−0x980, −0xC00 from
+    /// a stomp).
+    fn trampoline(&mut self, room: Option<u8>, player: &mut Player) {
+        if room == Some(4)
+            && player.on_floor
+            && let Some((3, n)) = player.floor_mover
+            && n.y < -0.75
+        {
+            let vy = if player.stomp != 0 {
+                player.stomp = 0;
+                -0xC00
+            } else {
+                -0x980
+            };
+            self.put_out.push((1, 1));
+            player.start_jump(vy, JumpPhase::Released);
+            player.sounds.push(Sound { id: 0x1C, voice: false });
+        }
     }
 
     /// The creature parts of 0x417680, after the creatures' update.
@@ -546,7 +587,8 @@ impl Level1 {
         if room == Some(2) {
             self.lift(specials, player);
         }
-        if room == Some(3) {
+        // (Co-op: a spring a partner stomped runs on wherever player 1 is.)
+        if room == Some(3) || (self.spring_partner && self.spring != 0) {
             self.spring(specials, player);
         }
 
@@ -574,21 +616,7 @@ impl Level1 {
         }
 
         // Room 4: the trampoline (mover 3).
-        if room == Some(4)
-            && player.on_floor
-            && let Some((3, n)) = player.floor_mover
-            && n.y < -0.75
-        {
-            let vy = if player.stomp != 0 {
-                player.stomp = 0;
-                -0xC00
-            } else {
-                -0x980
-            };
-            self.put_out.push((1, 1));
-            player.start_jump(vy, JumpPhase::Released);
-            player.sounds.push(Sound { id: 0x1C, voice: false });
-        }
+        self.trampoline(room, player);
 
         // Room 2: tops and pop-ups.
         if room == Some(2) {
@@ -690,6 +718,21 @@ impl Script for Level1 {
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
         self.tick_creatures(world, specials, player, cr);
         self.tick_characters(world, player, cr, coins);
+    }
+
+    /// Co-op (level 1, the owner's request): the trampoline bounces any player.
+    fn step_partner(&mut self, world: &World, _specials: &mut Specials, partner: &mut Player) {
+        self.trampoline(world.room_at(partner.pos), partner);
+        // Room 3's spring: a partner stomping onto it starts the count (player 1's step runs
+        // it on), and at 7 it throws them.
+        if self.spring_throw {
+            self.spring_throw = false;
+            partner.launch(-0x1280, 0x11E);
+            partner.sounds.push(Sound { id: 0x1C, voice: false });
+        } else if self.spring == 0 && partner.on_floor && partner.surface == Some(8) && partner.stomp != 0 {
+            self.spring = 3;
+            self.spring_partner = true;
+        }
     }
 }
 
