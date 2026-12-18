@@ -1913,24 +1913,42 @@ impl Player {
     /// box pusher (0x433700), which steers his velocity and moves movers.
     pub fn update_with(&mut self, world: &World, input: Input, dt: f32, pre_move: &mut PreMove<'_>) -> u32 {
         let mut ticks = 0;
+        self.latch(input);
+        self.accum = (self.accum + dt * TICKS).min(MAX_TICKS_PER_UPDATE);
+        while self.accum >= 1.0 {
+            self.accum -= 1.0;
+            self.input_tick(world, input, pre_move);
+            ticks += 1;
+        }
+        ticks
+    }
+
+    /// Co-op: runs exactly `ticks` ticks with `input`. The players after the first run as many
+    /// ticks as player 1's update did, so every player moves on the same game ticks.
+    pub fn run_ticks(&mut self, world: &World, input: Input, ticks: u32, pre_move: &mut PreMove<'_>) {
+        self.latch(input);
+        for _ in 0..ticks {
+            self.input_tick(world, input, pre_move);
+        }
+    }
+
+    /// Keeps this update's presses until a tick sees them.
+    fn latch(&mut self, input: Input) {
         self.jump_latch |= input.jump;
         self.stomp_latch |= input.stomp;
         self.circle_held = input.stomp_held;
         self.fire_latch |= input.fire;
         self.fire_held = input.fire_held;
         self.look_latch |= input.look;
-        self.accum = (self.accum + dt * TICKS).min(MAX_TICKS_PER_UPDATE);
-        while self.accum >= 1.0 {
-            self.accum -= 1.0;
-            let held = input.jump_held || self.jump_latch;
-            let pressed = self.jump_latch;
-            let stomp = self.stomp_latch;
-            self.jump_latch = false;
-            self.stomp_latch = false;
-            self.tick_pad_with(world, input.move_xz, input.dpad, held, pressed, stomp, pre_move);
-            ticks += 1;
-        }
-        ticks
+    }
+
+    fn input_tick(&mut self, world: &World, input: Input, pre_move: &mut PreMove<'_>) {
+        let held = input.jump_held || self.jump_latch;
+        let pressed = self.jump_latch;
+        let stomp = self.stomp_latch;
+        self.jump_latch = false;
+        self.stomp_latch = false;
+        self.tick_pad_with(world, input.move_xz, input.dpad, held, pressed, stomp, pre_move);
     }
 
     /// How far the next tick has come (0..1): the time left over after the last update's
