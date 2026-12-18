@@ -32,14 +32,22 @@ impl Rewards {
 
     /// One tick; `camera` in object units.
     pub fn tick(&mut self, camera: [i32; 3], particles: &mut Particles) {
+        self.tick_near(&[camera], particles);
+    }
+
+    /// `tick` with several cameras (co-op): a point twinkles when it is near any of them.
+    pub fn tick_near(&mut self, cameras: &[[i32; 3]], particles: &mut Particles) {
         self.clock = self.clock.wrapping_add(1);
         if !self.clock.is_multiple_of(16) || self.points.is_empty() {
             return;
         }
         for i in (self.next..self.points.len()).step_by(4) {
             let Some(p) = self.points[i] else { continue };
-            let d = [0, 1, 2].map(|k| (camera[k] - p[k]) >> 8);
-            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 360_000 {
+            let near = |camera: &[i32; 3]| {
+                let d = [0, 1, 2].map(|k| (camera[k] - p[k]) >> 8);
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 360_000
+            };
+            if cameras.iter().any(near) {
                 particles.spawn(p, if i < self.split { 0x71 } else { 0x73 }, 2);
             }
         }

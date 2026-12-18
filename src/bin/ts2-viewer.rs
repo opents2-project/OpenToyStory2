@@ -38,6 +38,8 @@ use winit::window::{Window, WindowId};
 
 #[path = "ts2-viewer/capture.rs"]
 mod capture;
+#[path = "ts2-viewer/coop.rs"]
+mod coop;
 #[path = "ts2-viewer/gamepad.rs"]
 mod gamepad;
 
@@ -56,6 +58,65 @@ fn shot_size() -> [u32; 2] {
 static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Deviation (mod): the mods named by `OPENTS2_MODS` and `--mod`, loaded once at start-up.
 static MODS: std::sync::OnceLock<Vec<ts2::modding::Mod>> = std::sync::OnceLock::new();
+
+/// Deviation (co-op): the characters the character select offers after Buzz: each `[play_as]`
+/// mod loaded, then each one the launcher lists in `OPENTS2_CHARACTERS` (installed, not
+/// enabled), once each by id. Their models come from the player's own game files when a
+/// level loads, as for player 1's play-as.
+static CHARACTERS: std::sync::OnceLock<Vec<ts2::modding::Mod>> = std::sync::OnceLock::new();
+
+fn characters() -> &'static [ts2::modding::Mod] {
+    CHARACTERS.get().map_or(&[], Vec::as_slice)
+}
+
+/// The character list: the loaded mods' play-as ones, then those in `listed` not loaded.
+fn gather_characters(loaded: &[ts2::modding::Mod], listed: Option<&std::ffi::OsStr>) -> Vec<ts2::modding::Mod> {
+    let mut out: Vec<ts2::modding::Mod> = loaded.iter().filter(|m| m.manifest.play_as.is_some()).cloned().collect();
+    for d in ts2::modding::mod_dirs(listed, &[]) {
+        match ts2::modding::load_mod(&d) {
+            Ok(m) if m.manifest.play_as.is_some() && !out.iter().any(|o| o.manifest.id == m.manifest.id) => out.push(m),
+            Ok(_) => {}
+            Err(e) => eprintln!("co-op: {e}"),
+        }
+    }
+    // The owner's choice (6 Dec 2026): co-op offers Buzz and Woody only.
+    out.retain(|m| m.manifest.play_as.as_ref().is_some_and(|p| COOP_CHARACTERS.iter().any(|c| p.creature.eq_ignore_ascii_case(c))));
+    out
+}
+
+/// The play-as creatures co-op offers after Buzz.
+const COOP_CHARACTERS: [&str; 1] = ["WOODY"];
+
+/// A character's name as the select shows it: its creature's name, in the menu font's letters.
+fn character_name(m: &ts2::modding::Mod) -> String {
+    let c = m.manifest.play_as.as_ref().map_or("", |p| p.creature.as_str());
+    let name: String = c.to_ascii_lowercase().chars().map(|ch| if ch.is_ascii_lowercase() || ch == '\'' { ch } else { ' ' }).collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() { m.manifest.id.clone() } else { name }
+}
+
+/// Deviation (co-op): `coop.txt` beside the saves: each player's last character, by mod id
+/// (`buzz` for Buzz), as `p1=` and `p2=` lines. Picks no longer in the list go back to Buzz.
+fn load_picks() -> [usize; 2] {
+    let text = std::fs::read_to_string(ts2::save::dir().join("coop.txt")).unwrap_or_default();
+    let mut picks = [0; 2];
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let slot = match k.trim() {
+            "p1" => 0,
+            "p2" => 1,
+            _ => continue,
+        };
+        picks[slot] = characters().iter().position(|m| m.manifest.id == v.trim()).map_or(0, |i| i + 1);
+    }
+    picks
+}
+
+fn save_picks(picks: [usize; 2]) {
+    let id = |k: usize| k.checked_sub(1).and_then(|i| characters().get(i)).map_or("buzz".to_string(), |m| m.manifest.id.clone());
+    let _ = std::fs::create_dir_all(ts2::save::dir());
+    let _ = std::fs::write(ts2::save::dir().join("coop.txt"), format!("p1={}\np2={}\n", id(picks[0]), id(picks[1])));
+}
 
 /// Deviation (mod): the player drawn as another creature (`[play_as]`, mods/README.md).
 /// Buzz's controller, collision and camera are unchanged; only the drawn model differs.
@@ -289,6 +350,66 @@ fn build_skate(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>) -> Option<Ska
     Some(SkateState { spec: spec.clone(), clips, board, anchor, push_ticks, clock: 0.0, air: 0.0, current: spec.ride.clone(), from: None, blend: 0.0, pose, pitch: 0.0, roll: 0.0, on: false, mount: 0.0, lift, half })
 }
 
+/// Deviation (mod): a play-as creature drawn at `origin` facing `yaw` in place of player `p`:
+/// the bounce gait from its own animations (the hop one stretched over the airtime, else its
+/// idle or walk), else `buzz_pose` (Buzz's pose as drawn) retargeted onto it, with any weapon
+/// in its hand. Player 1 and the co-op players draw through here.
+fn play_as_batches(ngn: &ngn::Ngn, pa: &PlayAsState, p: &game::Player, origin: [f32; 3], yaw: f32, buzz_pose: impl FnOnce() -> NodeMatrices, batches: &mut Vec<scene::Batch>) {
+    if pa.mode == ts2::modding::AnimationMode::Hop {
+        let airborne = !p.on_floor && pa.air > 0.0;
+        let (ai, f) = if airborne {
+            let a = &pa.anims[pa.hop];
+            let total = if p.hop_low { HOP_AIR_LOW * pa.hop_speed } else { HOP_AIR_FULL };
+            (pa.hop, (pa.air / total).min(1.0) * (a.frame_count.max(2) - 1) as f32)
+        } else if !pa.auto_hop && p.vel[0].abs() + p.vel[2].abs() > 0x40 {
+            // Deviation (mod): no auto-hop: it glides along in its walk animation.
+            let a = &pa.anims[pa.walk];
+            (pa.walk, (pa.clock * ANIM_FPS) % (a.frame_count.max(2) - 1) as f32)
+        } else {
+            let a = &pa.anims[pa.idle];
+            (pa.idle, (pa.clock * ANIM_FPS) % (a.frame_count.max(2) - 1) as f32)
+        };
+        scene::merge(
+            batches,
+            scene::creature_batches_scaled(ngn, &pa.creature, origin, [0.0, yaw, 0.0], pa.scale, Some((&pa.anims[ai], f))),
+        );
+        return;
+    }
+    let matrices = pa.retarget.matrices(&buzz_pose());
+    scene::merge(batches, scene::creature_batches_matrices(ngn, &pa.creature, origin, yaw, pa.scale, &matrices));
+    // Deviation (mod): the gun follows the hand's final matrix.
+    if let Some(w) = &pa.weapon {
+        let hand = matrices.get(w.spec.hand).and_then(|m| m.as_ref());
+        let mut gun = vec![None; w.creature.nodes.len()];
+        let mut held = w.spec.matrix(hand);
+        // Deviation (mod): with a `grip`, the gun is held level with the
+        // body at the hand, not turned by the wrist (Buzz's hand poses
+        // tumble it); while firing it points straight ahead.
+        if let Some(grip) = w.spec.grip {
+            let c = w.hand_centre;
+            let at = hand.map_or(c, |h| std::array::from_fn(|k| h[3][k] + c[0] * h[0][k] + c[1] * h[1][k] + c[2] * h[2][k]));
+            held = w.spec.held_matrix(grip, at, p.laser != 0);
+        } else if p.laser != 0 {
+            // Deviation (mod): while firing (Buzz's laser arm timer), the
+            // gun stays in the hand but points straight ahead.
+            for (i, row) in held.iter_mut().enumerate().take(3) {
+                for (j, v) in row.iter_mut().enumerate().take(3) {
+                    *v = if i == j { 1.0 } else { 0.0 };
+                }
+            }
+        }
+        for &n in &w.spec.nodes {
+            if let Some(slot) = gun.get_mut(n) {
+                *slot = Some(held);
+            }
+        }
+        scene::merge(batches, scene::creature_batches_matrices(ngn, &w.creature, origin, yaw, pa.scale, &gun));
+        let m = w.muzzle_local;
+        let muzzle: [f32; 3] = std::array::from_fn(|k| held[3][k] + m[0] * held[0][k] + m[1] * held[1][k] + m[2] * held[2][k]);
+        w.muzzle.set(Some(scene::creature_point(origin, yaw, pa.scale, muzzle)));
+    }
+}
+
 /// Deviation (mod): `[play_as.weapon]`, loaded.
 struct WeaponState {
     spec: ts2::modding::Weapon,
@@ -347,12 +468,24 @@ fn find_creature(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>, want: &str,
 fn build_play_as(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>) -> Option<PlayAsState> {
     let mods = MODS.get()?;
     let (m, pa) = ts2::modding::active_play_as(mods)?;
+    build_play_as_from(ngn, game, m, pa, "mod:")
+}
+
+/// Deviation (co-op): character `pick` (0: Buzz, else `characters()[pick - 1]`), loaded as a
+/// play-as, its textures under `prefix` (each player's apart).
+fn character_look(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>, pick: usize, prefix: &str) -> Option<PlayAsState> {
+    let m = characters().get(pick.checked_sub(1)?)?;
+    build_play_as_from(ngn, game, m, m.manifest.play_as.as_ref()?, prefix)
+}
+
+/// [`build_play_as`] for a given mod's `[play_as]`, its textures under `prefix`.
+fn build_play_as_from(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>, m: &ts2::modding::Mod, pa: &ts2::modding::PlayAs, prefix: &str) -> Option<PlayAsState> {
     println!("play_as: {} from mod {} ({})", pa.creature, m.manifest.id, m.dir.display());
     if !ngn.creatures.iter().any(|c| c.id == 0) {
         println!("play_as: this scene has no Buzz; playing as Buzz");
         return None;
     }
-    let Some(creature) = find_creature(ngn, game, &pa.creature, pa.model.as_deref(), "mod:") else {
+    let Some(creature) = find_creature(ngn, game, &pa.creature, pa.model.as_deref(), prefix) else {
         println!("play_as: no creature named {} found; playing as Buzz", pa.creature);
         return None;
     };
@@ -365,7 +498,7 @@ fn build_play_as(ngn: &mut ngn::Ngn, game: Option<&std::path::Path>) -> Option<P
             println!("play_as: a weapon needs animation = \"retarget\"; none drawn");
             return None;
         }
-        let mut gun = find_creature(ngn, game, &w.creature, w.model.as_deref(), "mod:w:")?;
+        let mut gun = find_creature(ngn, game, &w.creature, w.model.as_deref(), &format!("{prefix}w:"))?;
         let parts = bounds(&gun);
         let held = w.nodes.iter().filter_map(|&n| parts.get(n).copied().flatten()).reduce(|a, b| ts2::modding::Bounds::of([a.lo, a.hi, b.lo, b.hi]).unwrap_or(a));
         let Some(held) = held else {
@@ -542,9 +675,19 @@ struct Display {
     fullscreen: bool,
     resolution: [u32; 2],
     windowed: [u32; 2],
+    /// Co-op: split screen side by side; otherwise one view above the other (the default).
+    split_side: bool,
+    /// Deviation (owner's request): the field of view setting, 0–10 (`pause::fov_degrees`),
+    /// from the pause menu's camera mode; one setting for every view.
+    fov: i32,
 }
 
-static DISPLAY: std::sync::Mutex<Display> = std::sync::Mutex::new(Display { fullscreen: false, resolution: [1280, 720], windowed: [1280, 720] });
+static DISPLAY: std::sync::Mutex<Display> = std::sync::Mutex::new(Display { fullscreen: false, resolution: [1280, 720], windowed: [1280, 720], split_side: false, fov: ts2::pause::FOV_DEFAULT });
+
+/// The vertical field of view in force.
+fn fov() -> f32 {
+    ts2::pause::fov_degrees(display().fov).to_radians()
+}
 
 fn display() -> Display {
     *DISPLAY.lock().unwrap_or_else(|e| e.into_inner())
@@ -566,6 +709,8 @@ fn load_display() {
             Some(("fullscreen", v)) => d.fullscreen = v.trim() == "1",
             Some(("resolution", v)) => d.resolution = if v.trim() == "native" { [0, 0] } else { size(v).unwrap_or(d.resolution) },
             Some(("windowed", v)) => d.windowed = size(v).unwrap_or(d.windowed),
+            Some(("split", v)) => d.split_side = v.trim() == "side",
+            Some(("fov", v)) => d.fov = v.trim().parse::<i32>().map_or(d.fov, |f| f.clamp(0, 10)),
             _ => {}
         }
     }
@@ -575,7 +720,8 @@ fn load_display() {
 fn save_display(d: Display) {
     *DISPLAY.lock().unwrap_or_else(|e| e.into_inner()) = d;
     let res = if d.resolution == [0, 0] { "native".to_string() } else { format!("{}x{}", d.resolution[0], d.resolution[1]) };
-    let text = format!("fullscreen={}\nresolution={res}\nwindowed={}x{}\n", d.fullscreen as u8, d.windowed[0], d.windowed[1]);
+    let split = if d.split_side { "side" } else { "stacked" };
+    let text = format!("fullscreen={}\nresolution={res}\nwindowed={}x{}\nsplit={split}\nfov={}\n", d.fullscreen as u8, d.windowed[0], d.windowed[1], d.fov);
     if let Some(dir) = display_path().parent() {
         let _ = fs::create_dir_all(dir);
     }
@@ -691,6 +837,40 @@ const OWNED_TICKS: i32 = 0x10;
 const OWNER_BUZZ: u32 = 0;
 const OWNER_OBJECT: u32 = 1;
 const OWNER_CREATURES: u32 = 2;
+/// Co-op: player 2 (their own looping sounds, apart from player 1's).
+const OWNER_PARTNER: u32 = 3;
+
+/// Where a sound is heard from: a camera's position (game space, level units) and its right
+/// and forward directions.
+type Ear = (Vec3, Vec3, Vec3);
+
+fn ear(cam: &Camera) -> Ear {
+    let g = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
+    let f = cam.forward();
+    (Vec3::from(world_to_game(cam.pos)), g(f.cross(Vec3::Y)).normalize_or_zero(), g(f).normalize_or_zero())
+}
+
+/// Co-op (owner's request): every player's camera is an ear, and a sound in the world is
+/// heard from the nearer one, so each player hears what is around them. Single-player has
+/// player 1's alone, as before.
+struct Ears(Vec<Ear>);
+
+/// Where sounds are heard from: player 1's camera `cam`, then each other player's.
+fn ears(cam: &Camera, coop: Option<&coop::Coop>) -> Ears {
+    let mut list = vec![ear(cam)];
+    if let Some(c) = coop {
+        list.extend(c.views.iter().map(|(_, now)| ear(now)));
+    }
+    Ears(list)
+}
+
+impl Ears {
+    /// The sound at `at` (game space) as heard: relative to the nearest ear, and its directions.
+    fn near(&self, at: Vec3) -> Ear {
+        let (p, r, f) = self.0.iter().copied().min_by(|a, b| a.0.distance_squared(at).total_cmp(&b.0.distance_squared(at))).unwrap_or((at, Vec3::X, Vec3::Z));
+        (at - p, r, f)
+    }
+}
 /// The HUD's own sounds (owned sounds played with obj 0).
 const OWNER_HUD: u32 = u32::MAX;
 
@@ -1000,6 +1180,14 @@ struct Viewer {
     buzz: Option<buzz::BuzzAnimator>,
     /// Deviation (mod): draw the player as another creature.
     play_as: Option<PlayAsState>,
+    /// Deviation (co-op): each controller's buttons at the character select, for presses.
+    lobby_pads: Vec<gamepad::State>,
+    /// Co-op: player 1 holding warp (G, or a controller's View / Select, which recordings keep
+    /// as G), and whether that controller button is down.
+    warp1: ts2::coop::WarpHold,
+    warp_pad: bool,
+    /// Deviation (co-op): the other players' characters (None: Buzz), loaded with the scene.
+    partner_looks: Vec<Option<PlayAsState>>,
     /// Deviation (mod): `[skate]`.
     skate: Option<SkateState>,
     audio: Option<AudioOut>,
@@ -1131,6 +1319,22 @@ struct Viewer {
     /// A recording being played back (`replay:` in `--shot`): its inputs, the next to apply,
     /// its length in ticks.
     replay: Option<(capture::InputLog, usize, u64)>,
+    /// `digest:<file>` (capture tool): the file, its lines so far and the last tick hashed.
+    digest: Option<(String, Vec<String>, u64)>,
+    /// Co-op (deviation): how many players play (`--players N`, or a recording's header), and
+    /// the players after the first while in a level (None in single-player).
+    players: usize,
+    coop: Option<coop::Coop>,
+    /// Split screen: the view being built (0: player 1's) and its aspect ratio.
+    view_index: usize,
+    view_aspect: Option<f32>,
+    /// Split screen: the view's width and height as fractions of the window.
+    view_fraction: Option<[f32; 2]>,
+    /// Split screen: views one above the other instead of side by side.
+    split_horizontal: bool,
+    /// Co-op: the scene staging next (`staging`) was started by this partner (a hint they
+    /// touched), so it places them and leaves player 1 where he is.
+    stage_partner: Option<usize>,
     /// `only:token` / `token:appear` (capture tools): the one special object still drawn.
     isolate: Option<i32>,
 }
@@ -1166,6 +1370,8 @@ struct Front {
     acc: f32,
     /// The music track playing.
     track: Option<usize>,
+    /// Deviation (co-op): the device that claimed each seat at the character select.
+    devices: [ts2::coop::Device; 2],
 }
 
 fn depth_view(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
@@ -1300,7 +1506,7 @@ fn update_rooms(cull: &mut Option<RoomCull>, world: &game::World, cam: &Camera, 
     c.mask = match c.last {
         // No room yet, or no portals: everything (0x4BC720's path).
         Some(r) if !c.portals.links.is_empty() => {
-            let vp = Mat4::perspective_infinite_reverse_rh(60f32.to_radians(), aspect, 0.05) * cam.view();
+            let vp = Mat4::perspective_infinite_reverse_rh(fov(), aspect, 0.05) * cam.view();
             c.portals.visible_rooms(r, |p| vp * game_to_world(p).extend(1.0), c.level == 10)
         }
         _ => u64::MAX,
@@ -1877,7 +2083,28 @@ impl Gfx {
     }
 
     fn render(&mut self, uniforms: &Uniforms) {
-        let Ok(frame) = self.acquire() else { return };
+        let Some((frame, view)) = self.begin_frame() else { return };
+        self.render_into(&view, uniforms, None, true);
+        if let Some(f) = frame {
+            f.present();
+        }
+    }
+
+    /// The frame to draw into: the window's next picture, or the offscreen target.
+    fn begin_frame(&mut self) -> Option<(Option<wgpu::SurfaceTexture>, wgpu::TextureView)> {
+        let frame = self.acquire().ok()?;
+        let view = match (&frame, &self.target) {
+            (Some(f), _) => f.texture.create_view(&Default::default()),
+            (None, Some(t)) => t.create_view(&Default::default()),
+            (None, None) => return None,
+        };
+        Some((frame, view))
+    }
+
+    /// Draws the built batches into `view`, within `viewport` (x, y, width, height in pixels;
+    /// None: all of it). `clear` clears the whole picture first (the first view of a frame).
+    /// Each call submits its own commands, so the uniforms written here are the ones it uses.
+    fn render_into(&mut self, view: &wgpu::TextureView, uniforms: &Uniforms, viewport: Option<[u32; 4]>, clear: bool) {
         // Far set beyond FAR_FROM, detailed set within NEAR_TO, everything else unclipped.
         let s = uniforms.params[2];
         let ranges = [[0.0, f32::MAX], [0.0, uniforms.range[1] * s], [0.0, f32::MAX]];
@@ -1894,11 +2121,6 @@ impl Gfx {
             range: [0.0, f32::MAX, 0.0, uniforms.range[3]],
         };
         self.queue.write_buffer(&self.uniform_bufs[3], 0, bytemuck::bytes_of(&hud));
-        let view = match (&frame, &self.target) {
-            (Some(f), _) => f.texture.create_view(&Default::default()),
-            (None, Some(t)) => t.create_view(&Default::default()),
-            (None, None) => return,
-        };
         let mut enc = self.device.create_command_encoder(&Default::default());
         let order = [scene::Blend::Opaque, scene::Blend::Alpha, scene::Blend::Additive, scene::Blend::Darken];
         // Two passes, depth cleared in between, as 0x4CDDD0 does.
@@ -1918,10 +2140,10 @@ impl Gfx {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: if first { wgpu::LoadOp::Clear(wgpu::Color { r: self.clear[0], g: self.clear[1], b: self.clear[2], a: 1.0 }) } else { wgpu::LoadOp::Load },
+                        load: if first && clear { wgpu::LoadOp::Clear(wgpu::Color { r: self.clear[0], g: self.clear[1], b: self.clear[2], a: 1.0 }) } else { wgpu::LoadOp::Load },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1933,6 +2155,10 @@ impl Gfx {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            if let Some([x, y, w, h]) = viewport {
+                pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+                pass.set_scissor_rect(x, y, w, h);
+            }
             // Opaque first, then the blended modes (which test but don't write depth).
             for (i, mode) in order.iter().enumerate() {
                 for &(u, batches, level) in draws {
@@ -1947,9 +2173,6 @@ impl Gfx {
             }
         }
         self.queue.submit([enc.finish()]);
-        if let Some(f) = frame {
-            f.present();
-        }
     }
 }
 
@@ -2071,6 +2294,17 @@ impl Viewer {
                     self.volumes = (music, sfx);
                     self.apply_volumes();
                 }
+                Out::Fov(f) => {
+                    let mut d = display();
+                    d.fov = f;
+                    save_display(d);
+                }
+                Out::Split(side) => {
+                    self.split_horizontal = !side;
+                    let mut d = display();
+                    d.split_side = side;
+                    save_display(d);
+                }
             }
         }
     }
@@ -2106,6 +2340,18 @@ impl Viewer {
 
     /// The controller's state, from the real one or a `--shot` script's.
     fn read_pad(&mut self, state: gamepad::State) {
+        // Co-op: View / Select held is player 1's warp, kept (and recorded) as the G key.
+        let select = state.buttons & gamepad::bit::SELECT != 0;
+        if self.coop.is_some() && self.player.is_some() && select != self.warp_pad {
+            self.warp_pad = select;
+            let k = KeyCode::KeyG;
+            self.record(if select { capture::Ev::Down(k) } else { capture::Ev::Up(k) });
+            if select {
+                self.keys.insert(k);
+            } else {
+                self.keys.remove(&k);
+            }
+        }
         let (state, fresh) = self.pad.bindings(state, self.pad_context(), &self.pad_buttons);
         // The options' controller page takes the next button; Start leaves the row as it was.
         if let Some(f) = self.front.as_mut()
@@ -2167,7 +2413,8 @@ impl Viewer {
         // Start (fresh): 0x49DFE0 pauses unless a level is ending.
         if std::mem::take(&mut self.pause_pressed) && self.pause.is_none() && self.player.is_some() && !self.level_ended && !self.out_of_lives && self.demo.is_none() {
             self.stop_recording("paused");
-            self.pause = Some(ts2::pause::Pause::new(self.volumes.0, self.volumes.1));
+            let split = self.coop.is_some().then_some(!self.split_horizontal);
+            self.pause = Some(ts2::pause::Pause::new(self.volumes.0, self.volumes.1).with_camera(display().fov, split));
             if let Some(a) = self.audio.as_mut() {
                 a.play_flat(0x3D);
                 if let Some(m) = a.music.as_ref() {
@@ -2210,6 +2457,7 @@ impl Viewer {
                 self.keys.clear();
                 self.fire_held = false;
                 self.player = None;
+            self.coop = None;
                 if let Some(f) = self.front.as_mut() {
                     f.state.demo_done();
                 }
@@ -2228,6 +2476,7 @@ impl Viewer {
         {
             f.state.game_over();
             self.player = None;
+            self.coop = None;
         }
         self.front_update(dt);
         // The keyboard and the controller together.
@@ -2371,6 +2620,84 @@ impl Viewer {
                 }
             });
             self.ticks_run += ticks as u64;
+            // Co-op: the other players run the same ticks, after player 1.
+            if let Some(c) = self.coop.as_mut() {
+                // A boss after a partner holds that partner's camera on itself (the one
+                // nearest where the boss saw them), not player 1's.
+                let focus = self.creatures.as_mut().and_then(|cr| cr.partner_focus.take());
+                let near = focus.and_then(|(_, at)| {
+                    let d = |q: &ts2::coop::Partner| {
+                        let p = q.player.pos_obj();
+                        [0, 1, 2].map(|k| ((p[k] - at[k]) as i64).pow(2)).iter().sum::<i64>()
+                    };
+                    (0..c.partners.len()).min_by_key(|&n| d(&c.partners[n]))
+                });
+                for (n, q) in c.partners.iter_mut().enumerate() {
+                    q.camera.focus = if Some(n) == near && q.player.first_person == 0 { focus.map(|(f, _)| f) } else { None };
+                }
+                // The level script acts on them too, where it has a co-op hook.
+                let (script, specials, world) = (&mut self.script, &mut self.specials, &self.world);
+                let warps = c.step(world, ticks, &mut |p| {
+                    if let Some(l) = script.as_mut() {
+                        l.step_partner(world, specials, p);
+                    }
+                });
+                for (q, pa) in c.partners.iter().zip(&mut self.partner_looks) {
+                    if let Some(pa) = pa.as_mut() {
+                        pa.clock += dt;
+                        pa.air = if q.player.on_floor { 0.0 } else { pa.air + dt };
+                    }
+                }
+                // Co-op (stage 4): warping, and a down player coming back, beside the partner.
+                // No warps in a boss fight or a scene file's course.
+                let fight = self.creatures.as_ref().is_some_and(|cr| cr.boss.state == 2) || self.course.is_some();
+                let held = self.keys.contains(&KeyCode::KeyG);
+                let mut p1_warp = false;
+                for _ in 0..ticks {
+                    p1_warp |= self.warp1.tick(held);
+                }
+                for (n, q) in c.partners.iter_mut().enumerate() {
+                    let moved = if ts2::coop::down(&q.player) {
+                        // Their lives are the shared pool, which player 1 keeps.
+                        let back = ts2::coop::revive(player, player.lives);
+                        if let Some((at, facing)) = back {
+                            q.player.respawn(at, facing);
+                            player.lives -= 1;
+                            println!("co-op: player {} is back beside player 1: {} lives left", n + 2, player.lives);
+                        }
+                        back.is_some()
+                    } else if warps.contains(&n) && !fight && q.player.health >= 0 && q.player.dying == 0 {
+                        let to = ts2::coop::landing(player);
+                        if let Some((at, facing)) = to {
+                            ts2::coop::put(&mut q.player, at, facing);
+                            println!("co-op: player {} warped to player 1", n + 2);
+                        }
+                        to.is_some()
+                    } else {
+                        false
+                    };
+                    if moved {
+                        q.placed();
+                    }
+                    q.player.lives = player.lives;
+                }
+                if p1_warp
+                    && !fight
+                    && player.health >= 0
+                    && player.dying == 0
+                    && player.first_person == 0
+                    && let Some((at, facing)) = c.partners.first().and_then(|q| ts2::coop::landing(&q.player))
+                {
+                    ts2::coop::put(player, at, facing);
+                    buzz_before = player.pos;
+                    if let Some(oc) = self.orig_cam.as_mut() {
+                        let d = oc.target_distance;
+                        *oc = ts2::camera::Camera::new(player);
+                        oc.target_distance = d;
+                    }
+                    println!("co-op: player 1 warped to player 2");
+                }
+            }
             if ticks > 0 {
                 self.interp.buzz_prev = Some(buzz_before);
                 self.interp.facing_prev = Some(facing_before);
@@ -2464,6 +2791,20 @@ impl Viewer {
             // Sounds come from Buzz; the listener is the camera.
             let sounds: Vec<game::Sound> = player.sounds.drain(..).collect();
             let sounds_at: Vec<(game::Sound, Vec3)> = player.sounds_at.drain(..).collect();
+            // Co-op: the other players' sound effects, from where they are. Only player 1's
+            // voice lines play (the owner's decision).
+            // Each is heard from that player's own camera, wherever player 1 is.
+            let partner_sounds: Vec<(game::Sound, Vec3, u32, Ear)> = self.coop.as_mut().map_or_else(Vec::new, |c| {
+                let mut out = Vec::new();
+                for (q, (_, view)) in c.partners.iter_mut().zip(&c.views) {
+                    let at = q.player.pos;
+                    let e = ear(view);
+                    out.extend(q.player.sounds.drain(..).map(|s| (s, at, OWNER_PARTNER, e)));
+                    out.extend(q.player.sounds_at.drain(..).map(|(s, a)| (s, a, OWNER_OBJECT, e)));
+                }
+                out.retain(|(s, _, _, _)| !s.voice);
+                out
+            });
             if let Some(audio) = self.audio.as_mut() {
                 let to_game = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
                 let listener = Vec3::from(world_to_game(self.cam.pos));
@@ -2475,6 +2816,9 @@ impl Viewer {
                 }
                 for (s, at) in sounds_at {
                     audio.play(s.id, s.voice, OWNER_OBJECT, at - listener, right_g, fwd_g);
+                }
+                for (s, at, owner, (from, r, f)) in partner_sounds {
+                    audio.play(s.id, false, owner, at - from, r, f);
                 }
                 audio.tick_owned(ticks as i32);
             }
@@ -2631,8 +2975,12 @@ impl Viewer {
                         water,
                     );
                 }
-                self.rewards
-                    .tick(self.particles.camera, &mut self.particles);
+                // Co-op: the reward sparkles show near any player's camera.
+                let mut cams = vec![self.particles.camera];
+                if let Some(c) = self.coop.as_ref() {
+                    cams.extend(c.partners.iter().map(|q| q.camera.position().to_array().map(|v| (v * 32.0) as i32)));
+                }
+                self.rewards.tick_near(&cams, &mut self.particles);
                 if let Some(b) = self.boxes.as_mut() {
                     for k in b.put_out.drain(..) {
                         self.rewards.put_out(k, 0, &mut self.particles);
@@ -2690,6 +3038,9 @@ impl Viewer {
                     collected: challenge_count(self.script.as_deref(), self.pickups.as_ref()),
                 };
                 self.hud_state.tick(&hud_status);
+                if let Some(c) = self.coop.as_mut() {
+                    c.tick_huds(&hud_status);
+                }
                 // 0x49FD40: the countdown's tick (owned sound 0x5E, fixed volumes).
                 if self.hud_state.countdown_ticking(&hud_status)
                     && let Some(a) = self.audio.as_mut()
@@ -2719,8 +3070,18 @@ impl Viewer {
                     if k + 1 == ticks {
                         self.interp.creatures_prev = cr.slots.iter().map(|c| c.pos).collect();
                     }
+                    if let Some(c) = self.coop.as_ref() {
+                        cr.set_others(&c.positions());
+                        let cams: Vec<[i32; 3]> = c.partners.iter().map(|q| q.camera.position().to_array().map(|v| (v * 32.0) as i32)).collect();
+                        cr.set_other_cameras(&cams);
+                    }
                     cr.tick(&self.world, cam_obj, player.pos_obj());
                     cr.contact(player);
+                    if let Some(c) = self.coop.as_mut() {
+                        for p in &mut c.partners {
+                            cr.contact(&mut p.player);
+                        }
+                    }
                 }
                 for r in cr.particles.drain(..) {
                     self.particles.create(r.pos, r.vel, r.gravity, r.angle, r.spin, r.typ);
@@ -2733,6 +3094,12 @@ impl Viewer {
                 // Routines that hurt Buzz, and beams they draw this frame.
                 for (angle, mode) in cr.hurts.drain(..) {
                     player.hurt(angle, mode);
+                }
+                // Co-op: a routine aimed at a partner hurts that partner.
+                for (angle, mode, at) in cr.partner_hurts.drain(..) {
+                    if let Some(q) = self.coop.as_mut().and_then(|c| c.partners.iter_mut().find(|q| q.player.pos_obj() == at)) {
+                        q.player.hurt(angle, mode);
+                    }
                 }
                 if ticks > 0 {
                     self.lasers.ribbons = cr
@@ -2809,6 +3176,8 @@ impl Viewer {
                         self.potato_part = -1;
                     }
                     l.tokens = self.pickups.as_ref().map_or(0, |p| p.tokens);
+                    // Co-op: where the others are, for the parts of the script that look.
+                    l.partners = self.coop.as_ref().map_or_else(Vec::new, |c| c.partners.iter().map(|q| (q.player.pos, q.player.on_floor)).collect());
                     for t in 0..ticks {
                         l.step_creatures(&self.world, &mut self.specials, player, cr, coins);
                         if !std::mem::take(&mut l.look_ticked) {
@@ -2818,9 +3187,16 @@ impl Viewer {
                         // A conversation starting: Buzz and the character take their places.
                         if let Some((at, facing, slot)) = l.staging.take() {
                             let g = Vec3::from(at[0].map(|v| v as f32 / 32.0));
-                            player.pos = self.world.floor_below(g.x, g.z, g.y - 600.0).map_or(g, |y| Vec3::new(g.x, y, g.z));
-                            player.vel = [0; 3];
-                            player.set_facing(facing[0]);
+                            let g = self.world.floor_below(g.x, g.z, g.y - 600.0).map_or(g, |y| Vec3::new(g.x, y, g.z));
+                            // Co-op: a scene a partner started (a hint) places that partner.
+                            let reader = self.stage_partner.take().and_then(|n| self.coop.as_mut()?.partners.get_mut(n)).map(|q| &mut q.player);
+                            let who = match reader {
+                                Some(q) => q,
+                                None => &mut *player,
+                            };
+                            who.pos = g;
+                            who.vel = [0; 3];
+                            who.set_facing(facing[0]);
                             if let Some(c) = cr.slots.get_mut(slot) {
                                 c.pos = at[1];
                                 c.angles[1] = facing[1];
@@ -2829,6 +3205,28 @@ impl Viewer {
                             if let Some(a) = self.audio.as_mut() {
                                 a.play_flat(0x1D);
                             }
+                        }
+                        // Co-op: a boss fight started with one player in its arena; the others
+                        // are brought in beside them.
+                        if let Some(lead) = l.arena.take()
+                            && let Some(c) = self.coop.as_mut()
+                        {
+                            if lead == 0 {
+                                let (at, facing) = ts2::coop::beside_somehow(player);
+                                for q in &mut c.partners {
+                                    ts2::coop::put(&mut q.player, at, facing);
+                                    q.placed();
+                                }
+                            } else if let Some(q) = c.partners.get(lead - 1) {
+                                let (at, facing) = ts2::coop::beside_somehow(&q.player);
+                                ts2::coop::put(player, at, facing);
+                                if let Some(oc) = self.orig_cam.as_mut() {
+                                    let d = oc.target_distance;
+                                    *oc = ts2::camera::Camera::new(player);
+                                    oc.target_distance = d;
+                                }
+                            }
+                            println!("co-op: the boss fight brings everyone beside player {}", lead + 1);
                         }
                         if let Some(cs) = l.cutscene.as_mut() {
                             let (j, q) = if t == 0 { (std::mem::take(&mut self.talk_jump), std::mem::take(&mut self.talk_square)) } else { (false, false) };
@@ -2885,8 +3283,8 @@ impl Viewer {
                         }
                     }
                     let (voices, slots): (Vec<u16>, Vec<(u16, i32, [i32; 3])>) = (l.voices.drain(..).collect(), l.slots.drain(..).collect());
+                    let ears = ears(&self.cam, self.coop.as_ref());
                     if let Some(a) = self.audio.as_mut() {
-                        let listener = Vec3::from(world_to_game(self.cam.pos));
                         let f = self.cam.forward();
                         let g = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
                         let (rg, fg) = (g(f.cross(Vec3::Y)).normalize_or_zero(), g(f).normalize_or_zero());
@@ -2894,7 +3292,8 @@ impl Viewer {
                             a.play(id, true, OWNER_BUZZ, Vec3::ZERO, rg, fg);
                         }
                         for (slot, vol, at) in slots {
-                            a.play_slot(slot, vol, Vec3::from(at.map(|v| v as f32 / 32.0)) - listener, rg, fg);
+                            let (rel, r, f) = ears.near(Vec3::from(at.map(|v| v as f32 / 32.0)));
+                            a.play_slot(slot, vol, rel, r, f);
                         }
                     }
                 }
@@ -2937,7 +3336,21 @@ impl Viewer {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
             }
             // Death (0x52B7DC = 2): after the countdown, back at the start with a life fewer.
-            if player.health < 0 && player.dying == 0 && player.lives == 0 && self.front.is_some() && self.course.is_none() {
+            // Co-op (stage 4): player 1 comes back beside player 2 while the shared pool has a
+            // life, and waits while player 2 is up but can't take him (in the air, or no lives
+            // left). With both down, it's as in single-player: the start, or game over.
+            let partner = self.coop.as_ref().and_then(|c| c.partners.first()).map(|q| (ts2::coop::revive(&q.player, player.lives), q.player.health < 0));
+            let coop_handled = match partner {
+                Some((Some((at, facing)), _)) if ts2::coop::down(player) => {
+                    player.respawn(at, facing);
+                    println!("co-op: player 1 is back beside player 2: {} lives left", player.lives);
+                    true
+                }
+                Some((None, false)) if ts2::coop::down(player) => true,
+                _ => false,
+            };
+            if coop_handled {
+            } else if player.health < 0 && player.dying == 0 && player.lives == 0 && self.front.is_some() && self.course.is_none() {
                 // No lives left: game over (the front end takes it from here).
                 self.out_of_lives = true;
             } else if player.health < 0 && player.dying == 0 {
@@ -2955,15 +3368,13 @@ impl Viewer {
                 println!("Buzz lost a life: {} left", player.lives);
             }
             // Pickups and jingles, one 60 Hz tick at a time (0x440F70 / 0x4A0F80 / 0x49E9D0).
-            let to_game = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
-            let f = self.cam.forward();
-            let (right_g, fwd_g) = (to_game(f.cross(Vec3::Y)).normalize_or_zero(), to_game(f).normalize_or_zero());
-            let listener = Vec3::from(cam_game);
+            let ears = ears(&self.cam, self.coop.as_ref());
             let mut creature_sounds: Vec<(u16, [i32; 3])> = self.creatures.as_mut().map(|c| c.sounds.drain(..).collect()).unwrap_or_default();
             let owned: Vec<(u16, [i32; 3], usize)> = self.creatures.as_mut().map(|c| c.owned_sounds.drain(..).collect()).unwrap_or_default();
             if let Some(a) = self.audio.as_mut() {
                 for (id, at, slot) in owned {
-                    a.play(id, false, OWNER_CREATURES + 1 + slot as u32, Vec3::from(at.map(|v| v as f32 / 32.0)) - listener, right_g, fwd_g);
+                    let (rel, r, f) = ears.near(Vec3::from(at.map(|v| v as f32 / 32.0)));
+                    a.play(id, false, OWNER_CREATURES + 1 + slot as u32, rel, r, f);
                 }
             }
             if let (Some(cr), Some(a)) = (self.creatures.as_mut(), self.audio.as_ref()) {
@@ -3038,7 +3449,8 @@ impl Viewer {
                         self.jingles.push(Jingle { steps: a.bank.jingle(id as i16 as i32).to_vec(), next: 0, timer: 0, pos });
                         continue;
                     }
-                    a.play(id, false, OWNER_CREATURES, Vec3::from(at.map(|v| v as f32 / 32.0)) - listener, right_g, fwd_g);
+                    let (rel, r, f) = ears.near(Vec3::from(at.map(|v| v as f32 / 32.0)));
+                    a.play(id, false, OWNER_CREATURES, rel, r, f);
                 }
             }
             let mut bursts: Vec<[i32; 3]> = Vec::new();
@@ -3054,17 +3466,38 @@ impl Viewer {
                     // Hooks (0x882938) are spent by Buzz and picked up here.
                     pk.ammo_a = player.hook_ammo;
                     pk.ammo_b = player.disc_ammo;
-                    let evs = pk.tick(player.pos.to_array(), cam_game);
+                    // Co-op: pickups near any player's camera are there to collect.
+                    if let Some(c) = self.coop.as_ref() {
+                        pk.set_other_cameras(c.partners.iter().map(|q| q.camera.position().to_array()).collect());
+                    }
+                    #[allow(unused_mut)]
+                    let mut evs = pk.tick(player.pos.to_array(), cam_game);
+                    // Co-op: what the others pick up counts for everyone. (Health they pick up
+                    // still goes to player 1 until the shared rules, stage 4.)
+                    // Health is each player's own: what a partner picks up heals them.
+                    let mut evs: Vec<(Option<usize>, ts2::pickups::Event)> = evs.into_iter().map(|e| (None, e)).collect();
+                    if let Some(c) = self.coop.as_mut() {
+                        let mine = pk.health;
+                        for (n, p) in c.partners.iter_mut().enumerate().filter(|(_, p)| p.player.health >= 0) {
+                            pk.health = p.player.health;
+                            evs.extend(pk.collect_at(p.player.pos.to_array()).into_iter().map(|e| (Some(n), e)));
+                            if p.player.dying == 0 {
+                                p.player.health = pk.health;
+                            }
+                        }
+                        pk.health = mine;
+                    }
                     let speed = (player.vel[0] as f32).hypot(player.vel[2] as f32) as i32;
                     pk.follow_shield(player.pos_obj(), cam_game.map(|v| (v * 32.0) as i32), player.facing, speed);
-                    if player.dying == 0 {
+                    // (Co-op: a player 1 down and waiting to come back stays down.)
+                    if player.dying == 0 && !(self.coop.is_some() && player.health < 0) {
                         player.health = pk.health;
                     }
                     player.lives = pk.lives;
                     player.shield = pk.shield;
                     player.hook_ammo = pk.ammo_a;
                     player.disc_ammo = pk.ammo_b;
-                    for ev in evs {
+                    for (who, ev) in evs {
                         match ev {
                             ts2::pickups::Event::TokenBurst(at) => {
                                 let at = at.map(|v| v * 32);
@@ -3088,6 +3521,7 @@ impl Viewer {
                                     if !self.script.as_mut().zip(id).is_some_and(|(l, id)| l.info(id)) {
                                         continue;
                                     }
+                                    self.stage_partner = who;
                                 }
                                 println!("picked up {kind:?}: {}", pk.summary());
                                 // Every pickup plays jingle −1 (PICKUP5 with echoes) from where it was.
@@ -3140,7 +3574,8 @@ impl Viewer {
                         // (the user's comparison: pickups, level 4's paint), so it's skipped.
                         let repeat = j.next > 0 && j.steps[j.next - 1].slot == s.slot;
                         if !repeat && let Some(a) = self.audio.as_mut() {
-                            a.play_slot(s.slot, s.volume, j.pos - listener, right_g, fwd_g);
+                            let (rel, r, f) = ears.near(j.pos);
+                            a.play_slot(s.slot, s.volume, rel, r, f);
                         }
                         j.timer = s.delay;
                         j.next += 1;
@@ -3151,7 +3586,8 @@ impl Viewer {
             // A token appearing: sound 0x33 and sixteen sparkles (0x2B) from the burst table.
             for at in bursts {
                 if let Some(a) = self.audio.as_mut() {
-                    a.play(0x33, false, OWNER_OBJECT, Vec3::from(at.map(|v| v as f32 / 32.0)) - listener, right_g, fwd_g);
+                    let (rel, r, f) = ears.near(Vec3::from(at.map(|v| v as f32 / 32.0)));
+                    a.play(0x33, false, OWNER_OBJECT, rel, r, f);
                 }
                 let table = self.pickups.as_ref().map(|p| p.burst.clone()).unwrap_or_default();
                 for v in table {
@@ -3346,11 +3782,38 @@ impl Viewer {
             self.cam.pos += v.normalize_or_zero() * speed * dt;
         }
         self.apply_view(dt);
+        self.write_digest();
 
         self.anim_time += dt * ANIM_FPS * self.speed;
         if let Some(a) = self.creature_anim.get_mut(self.creature_idx) {
             *a = self.anim_idx;
         }
+        // Co-op: split screen builds each view as it draws it (`draw`).
+        if !self.split() {
+            self.build_frame();
+        }
+    }
+
+    /// Co-op split screen: two players in a level.
+    fn split(&self) -> bool {
+        self.coop.is_some() && self.player.is_some() && !self.whole_screen()
+    }
+
+    /// Co-op (stage 4): what both players watch together takes the whole window, once, from
+    /// player 1's view: the pause menu, cutscenes, and the level's exit, results and game over.
+    fn whole_screen(&self) -> bool {
+        self.pause.is_some() || self.exit_tick.is_some() || self.level_ended || self.out_of_lives || self.script.as_ref().is_some_and(|l| l.cutscene.is_some())
+    }
+
+    /// The aspect ratio of the view being built (one half in split screen).
+    fn view_aspect(&self, gfx: &Gfx) -> f32 {
+        self.view_aspect.unwrap_or(gfx.config.width as f32 / gfx.config.height as f32)
+    }
+
+    /// Builds what a view draws, from `self.cam`: models, pickups, effects, the HUD. In split
+    /// screen `draw` runs it once per view (`view_index`).
+    fn build_frame(&mut self) {
+        let aspect = self.gfx.as_ref().map_or(1.0, |g| self.view_aspect(g));
         let Some(gfx) = self.gfx.as_mut() else { return };
         // (creature index, position, yaw, animation)
         let mut placed: Vec<(usize, [f32; 3], f32, usize)> =
@@ -3473,65 +3936,12 @@ impl Viewer {
                             scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, origin, yaw, 1.0, &nodes));
                             scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, &sk.board, origin, yaw, 1.0, &[Some(sk.board_matrix())]));
                         }
-                        // Deviation (mod): the bounce gait, drawn from the creature's own
-                        // animations: the hop one stretched over the airtime, else its idle.
-                        Some(pa) if pa.mode == ts2::modding::AnimationMode::Hop => {
-                            let airborne = !p.on_floor && pa.air > 0.0;
-                            let (ai, f) = if airborne {
-                                let a = &pa.anims[pa.hop];
-                                let total = if p.hop_low { HOP_AIR_LOW * pa.hop_speed } else { HOP_AIR_FULL };
-                                (pa.hop, (pa.air / total).min(1.0) * (a.frame_count.max(2) - 1) as f32)
-                            } else if !pa.auto_hop && p.vel[0].abs() + p.vel[2].abs() > 0x40 {
-                                // Deviation (mod): no auto-hop: it glides along in its walk animation.
-                                let a = &pa.anims[pa.walk];
-                                (pa.walk, (pa.clock * ANIM_FPS) % (a.frame_count.max(2) - 1) as f32)
-                            } else {
-                                let a = &pa.anims[pa.idle];
-                                (pa.idle, (pa.clock * ANIM_FPS) % (a.frame_count.max(2) - 1) as f32)
-                            };
-                            scene::merge(
-                                &mut batches,
-                                scene::creature_batches_scaled(&self.ngn, &pa.creature, self.interp.buzz(p.pos).to_array(), [0.0, yaw, 0.0], pa.scale, Some((&pa.anims[ai], f))),
-                            );
-                        }
-                        // Deviation (mod): Buzz's pose retargeted onto the substitute creature.
+                        // Deviation (mod): the creature in his place (`play_as_batches`).
                         Some(pa) => {
                             let exit = self.exit_tick.and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
-                            let buzz_pose = self.interp.player_pose(exit.unwrap_or_else(|| scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay))));
-                            let matrices = pa.retarget.matrices(&buzz_pose);
                             let origin = self.interp.buzz(p.pos).to_array();
-                            scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, &pa.creature, origin, yaw, pa.scale, &matrices));
-                            // Deviation (mod): the gun follows the hand's final matrix.
-                            if let Some(w) = &pa.weapon {
-                                let hand = matrices.get(w.spec.hand).and_then(|m| m.as_ref());
-                                let mut gun = vec![None; w.creature.nodes.len()];
-                                let mut held = w.spec.matrix(hand);
-                                // Deviation (mod): with a `grip`, the gun is held level with the
-                                // body at the hand, not turned by the wrist (Buzz's hand poses
-                                // tumble it); while firing it points straight ahead.
-                                if let Some(grip) = w.spec.grip {
-                                    let c = w.hand_centre;
-                                    let at = hand.map_or(c, |h| std::array::from_fn(|k| h[3][k] + c[0] * h[0][k] + c[1] * h[1][k] + c[2] * h[2][k]));
-                                    held = w.spec.held_matrix(grip, at, p.laser != 0);
-                                } else if p.laser != 0 {
-                                    // Deviation (mod): while firing (Buzz's laser arm timer), the
-                                    // gun stays in the hand but points straight ahead.
-                                    for (i, row) in held.iter_mut().enumerate().take(3) {
-                                        for (j, v) in row.iter_mut().enumerate().take(3) {
-                                            *v = if i == j { 1.0 } else { 0.0 };
-                                        }
-                                    }
-                                }
-                                for &n in &w.spec.nodes {
-                                    if let Some(slot) = gun.get_mut(n) {
-                                        *slot = Some(held);
-                                    }
-                                }
-                                scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, &w.creature, origin, yaw, pa.scale, &gun));
-                                let m = w.muzzle_local;
-                                let muzzle: [f32; 3] = std::array::from_fn(|k| held[3][k] + m[0] * held[0][k] + m[1] * held[1][k] + m[2] * held[2][k]);
-                                w.muzzle.set(Some(scene::creature_point(origin, yaw, pa.scale, muzzle)));
-                            }
+                            let buzz_pose = || self.interp.player_pose(exit.unwrap_or_else(|| scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay))));
+                            play_as_batches(&self.ngn, pa, p, origin, yaw, buzz_pose, &mut batches);
                         }
                         None => {
                             // Deviation (owner's request): the exit's stance and flight.
@@ -3542,6 +3952,38 @@ impl Viewer {
                     }
                 }
                 (preview, _) => placed.push((ci, p.pos.to_array(), yaw, preview.unwrap_or(0))),
+            }
+        }
+        // Co-op: the other players, from the same move table as player 1, drawn between their
+        // last two ticks, as Buzz or as the character they picked.
+        if let (Some(co), Some(ci)) = (self.coop.as_ref(), self.player_creature) {
+            let alpha = self.interp.alpha;
+            for (n, q) in co.partners.iter().enumerate() {
+                let p = &q.player;
+                let Some(pose) = p.anim.as_ref().and_then(|a| a.pose()) else { continue };
+                // Blinking while invulnerable after a hit.
+                if p.hurt_timer > 0 && p.hurt_timer < 0x44 && (p.hurt_timer >> 2) & 1 == 1 {
+                    continue;
+                }
+                let layer = |(ai, f): (usize, f32)| self.anims[ci].get(ai).map(|a| (a, f));
+                let mut overlay = pose.overlay;
+                if pose.base.0 != pose.overlay.0 {
+                    if p.spin > 0 {
+                        overlay = (9, (0x30 - p.spin) as f32 / 2.0);
+                    }
+                    if let Some(f) = p.laser_pose(&self.laser_pose) {
+                        overlay = (0x1A, f);
+                    }
+                }
+                let c = &self.ngn.creatures[ci];
+                let matrices = || scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay));
+                let at = if q.before.distance(p.pos) < 256.0 { q.before.lerp(p.pos, alpha) } else { p.pos };
+                let d = ((p.facing - q.facing_before + 0x800) & 0xFFF) - 0x800;
+                let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + self.player_yaw_offset;
+                match self.partner_looks.get(n).and_then(Option::as_ref) {
+                    Some(pa) => play_as_batches(&self.ngn, pa, p, at.to_array(), yaw, matrices, &mut batches),
+                    None => scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, at.to_array(), yaw, 1.0, &matrices())),
+                }
             }
         }
         // Deviation (mod): first person with a weapon: the arm and the gun in view.
@@ -3654,7 +4096,7 @@ impl Viewer {
         // Their billboards join that layer's.
         let mut special_bb = [Vec::new(), Vec::new()];
         let (mut special_near, mut special_far) = (Vec::new(), Vec::new());
-        let rooms = update_rooms(&mut self.cull, &self.world, &self.cam, gfx.config.width as f32 / gfx.config.height as f32);
+        let rooms = update_rooms(&mut self.cull, &self.world, &self.cam, aspect);
         gfx.rooms = rooms;
         let eye = Vec3::from(world_to_game(self.cam.pos));
         for (&id, s) in &self.specials.objects {
@@ -3679,7 +4121,9 @@ impl Viewer {
         }
         gfx.creature = upload(&gfx.device, &batches, gfx.texture_bgs.len() - 1);
         // The HUD, in play mode.
-        let hud = match &self.player {
+        // Split screen: each view's HUD is its own player's.
+        let partner = self.view_index.checked_sub(1).and_then(|n| self.coop.as_ref()?.partners.get(n).map(|q| &q.player));
+        let hud = match partner.or(self.player.as_ref()) {
             Some(p) => {
                 let status = ts2::hud::Status {
                     lives: p.lives,
@@ -3705,14 +4149,24 @@ impl Viewer {
                     let (w, h, _) = ngn.textures[i].dimensions()?;
                     Some((i, [(w as f32).abs(), (h as f32).abs()]))
                 };
-                let mut q = self.hud_state.quads(&status, &self.hud_sprites);
+                let hud_state = match self.view_index.checked_sub(1).and_then(|n| self.coop.as_ref()?.huds.get(n)) {
+                    Some((h, _)) => h,
+                    None => &self.hud_state,
+                };
+                let mut q = hud_state.quads(&status, &self.hud_sprites);
+                // Split screen: the HUD in the view's corners, three quarters of its size.
+                if let Some([w, h]) = self.view_fraction {
+                    ts2::hud::fit_view(&mut q, w, h, 0.75);
+                }
                 for (k, line) in self.course.iter().flat_map(|c| c.text()).enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0x10 + 12 * k as i32, &line, [0x80, 0x80, 0]);
                 }
                 if let Some(c) = self.script.as_ref().and_then(|l| l.cutscene.as_ref()) {
                     q.extend(c.dialog.quads());
                 }
-                self.hud_frames = self.hud_frames.wrapping_add(1);
+                if self.view_index == 0 {
+                    self.hud_frames = self.hud_frames.wrapping_add(1);
+                }
                 let mut flare_batches = Vec::new();
                 if self.lens_flare && self.player.is_some() {
                     // 0x44F200: the lamps, then the particles; at most 8 pass, tested from the
@@ -3724,8 +4178,7 @@ impl Viewer {
                     if let Some(cr) = self.creatures.as_ref() {
                         flares.extend_from_slice(&cr.flares);
                     }
-                    let aspect = gfx.config.width as f32 / gfx.config.height as f32;
-                    let m = Mat4::perspective_infinite_reverse_rh(60f32.to_radians(), aspect, 0.05) * self.cam.view();
+                    let m = Mat4::perspective_infinite_reverse_rh(fov(), aspect, 0.05) * self.cam.view();
                     let mut shown = 0;
                     let mut quads = Vec::new();
                     for f in flares {
@@ -3820,6 +4273,7 @@ impl Viewer {
         if self.player.is_some() {
             self.stop_recording("play stopped");
             self.player = None;
+            self.coop = None;
             println!("free camera");
             return;
         }
@@ -3846,6 +4300,41 @@ impl Viewer {
         self.orig_cam = Some(ts2::camera::Camera::new(&player));
         self.hud_state.level_start();
         self.hud_last = [player.lives, player.health, self.pickups.as_ref().map_or(0, |p| p.coins)];
+        // Co-op (deviation): from the front end, "co-op" in the main menu plays levels with
+        // two players (never the attract demo); a level opened directly takes `--players`.
+        if let Some(f) = self.front.as_ref() {
+            self.players = if f.state.coop && matches!(f.state.screen, ts2::frontend::Screen::Play(_)) { 2 } else { 1 };
+        }
+        // Co-op (deviation): the other players stand beside player 1, set up as he is.
+        self.coop = (self.players > 1).then(|| {
+            let partners = (1..self.players)
+                .map(|n| {
+                    let (at, facing) = ts2::coop::beside(&player);
+                    let mut p = ts2::coop::Partner::new(at, facing);
+                    p.player.anim = self.buzz.clone();
+                    if let Some(r) = &self.random_table {
+                        p.player.set_random_table(r.clone());
+                    }
+                    p.player.set_poles(self.poles.clone());
+                    p.player.set_ledges(self.ledges.0.clone(), self.ledges.1.clone());
+                    // Their character's rules, as player 1's play-as sets his.
+                    if let Some(pa) = self.partner_looks.get(n - 1).and_then(Option::as_ref) {
+                        p.player.hop_gait = pa.mode == ts2::modding::AnimationMode::Hop && pa.auto_hop;
+                        p.player.hop_vy = (game::HOP_VY as f32 * pa.hop_speed).round() as i32;
+                        p.player.touch_reach = pa.touch_reach;
+                        p.camera.target_distance = pa.camera_distance;
+                        p.no_fire = !pa.laser && pa.weapon.is_none();
+                    }
+                    p
+                })
+                .collect();
+            let mut c = coop::Coop::new(partners);
+            // Player 2's controller, if they claimed one at the character select.
+            if let Some(f) = self.front.as_ref() {
+                c.p2_pad = f.devices[1].checked_sub(ts2::coop::controller(0)).map(usize::from);
+            }
+            c
+        });
         self.player = Some(player);
         self.creature_idx = ci;
         self.anim_preview = None;
@@ -3857,6 +4346,9 @@ impl Viewer {
         if let Some(r) = self.recorder.as_mut().filter(|r| !r.on && !r.done) {
             r.on = true;
             r.log.header.push(("camera".into(), camera.into()));
+            if self.players > 1 {
+                r.log.header.push(("players".into(), self.players.to_string()));
+            }
             println!("recording input to {} (F9 stops)", r.path);
         }
         println!(
@@ -4076,6 +4568,7 @@ impl Viewer {
         if let Some(f) = self.front.as_mut() {
             f.state.options.fullscreen = d.fullscreen;
             f.state.options.resolution = d.resolution;
+            f.state.options.split_side = d.split_side;
         }
         if let Some(w) = self.gfx.as_ref().and_then(|g| g.window.as_ref()) {
             apply_display(w, d);
@@ -4097,6 +4590,77 @@ impl Viewer {
     }
 
     /// One input the game is about to get, into the recording.
+    /// `digest:` (capture tool): after each update that ran game ticks, one line of the tick
+    /// count and an FNV-1a hash of the game state (players, follow camera, creatures, special
+    /// objects, pickups), so two builds can be compared tick for tick.
+    fn write_digest(&mut self) {
+        let Some((_, lines, last)) = self.digest.as_mut() else { return };
+        if self.ticks_run == *last {
+            return;
+        }
+        *last = self.ticks_run;
+        let mut s = format!("{:?}{:?}", self.player, self.orig_cam);
+        if let Some(c) = &self.creatures {
+            s += &format!("{:?}", c.slots);
+        }
+        let mut ids: Vec<_> = self.specials.objects.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            s += &format!("{:?}", self.specials.objects[&id]);
+        }
+        if let Some(p) = &self.pickups {
+            s += &format!("{:?}{:?}", p.items, [p.coins, p.health, p.lives, p.tokens as i32, p.collectables, p.shield, p.timer]);
+        }
+        if let Some(c) = &self.coop {
+            for p in &c.partners {
+                s += &format!("{:?}{:?}", p.player, p.camera);
+            }
+        }
+        let hash = s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        lines.push(format!("{} {hash:016x}", self.ticks_run));
+    }
+
+    /// Co-op: player 2's controller, recorded when it changes.
+    /// Co-op: the character select is open.
+    fn at_character_select(&self) -> bool {
+        self.front.as_ref().is_some_and(|f| f.state.screen == ts2::frontend::Screen::Characters)
+    }
+
+    /// The character select: each controller's presses, as its own device.
+    fn lobby_pads(&mut self, states: Vec<gamepad::State>) {
+        let Some(f) = self.front.as_mut() else { return };
+        self.lobby_pads.resize(states.len(), gamepad::State::default());
+        for (i, (before, now)) in self.lobby_pads.iter_mut().zip(&states).enumerate() {
+            for b in coop::lobby_buttons(before, now) {
+                f.state.lobby_press(ts2::coop::controller(i), b);
+            }
+            *before = *now;
+        }
+    }
+
+    fn coop_pad(&mut self, state: gamepad::State) {
+        let Some(c) = self.coop.as_mut() else { return };
+        // Either player's Start pauses (the pause menu is player 1's to work).
+        if state.buttons & !c.pad.buttons & gamepad::bit::START != 0 {
+            self.pause_pressed = true;
+        }
+        if c.pad != state {
+            c.pad = state;
+            self.record(capture::Ev::PlayerPad(1, state));
+        }
+    }
+
+    /// Co-op: one of player 2's keys down or up.
+    fn coop_key(&mut self, k: KeyCode, down: bool) {
+        if let Some(c) = self.coop.as_mut() {
+            if down {
+                c.keys.insert(k);
+            } else {
+                c.keys.remove(&k);
+            }
+        }
+    }
+
     fn record(&mut self, ev: capture::Ev) {
         let tick = self.ticks_run;
         if self.player.is_some()
@@ -4137,6 +4701,7 @@ impl Viewer {
             println!("replay: recorded in {l}");
         }
         self.active_camera = log.header("camera") != Some("passive");
+        self.players = log.header("players").and_then(|n| n.parse().ok()).unwrap_or(1);
         self.toggle_play();
         self.replay = Some((log, 0, ticks));
         Ok(())
@@ -4166,6 +4731,9 @@ impl Viewer {
                 }
                 capture::Ev::Rmb(b) => self.looking = b,
                 capture::Ev::Pad(p) => self.set_pad(p),
+                capture::Ev::PlayerDown(_, k) => self.coop_key(k, true),
+                capture::Ev::PlayerUp(_, k) => self.coop_key(k, false),
+                capture::Ev::PlayerPad(_, p) => self.coop_pad(p),
                 capture::Ev::Move(dx, dy) => self.device_event_inner(DeviceEvent::MouseMotion { delta: (dx, dy) }),
             }
         }
@@ -4264,6 +4832,29 @@ impl Viewer {
                     if event.state == ElementState::Pressed && !event.repeat && self.capture_key(raw) {
                         return;
                     }
+                    // Co-op: at the character select each side of the keyboard is a device.
+                    if self.at_character_select() {
+                        if event.state == ElementState::Pressed
+                            && !event.repeat
+                            && let Some((d, b)) = coop::lobby_key(&coop::load_binds(), raw)
+                            && let Some(f) = self.front.as_mut()
+                        {
+                            f.state.lobby_press(d, b);
+                        }
+                        return;
+                    }
+                    // Co-op: player 2's keys (through their bindings) go to player 2.
+                    if self.player.is_some()
+                        && self.pause.is_none()
+                        && let Some(k) = self.coop.as_ref().and_then(|c| c.translate(raw))
+                    {
+                        if !event.repeat {
+                            let down = event.state == ElementState::Pressed;
+                            self.record(if down { capture::Ev::PlayerDown(1, k) } else { capture::Ev::PlayerUp(1, k) });
+                            self.coop_key(k, down);
+                        }
+                        return;
+                    }
                     // In a level the keys go through the player's bindings (0x49C420).
                     let code = if self.player.is_some() && self.pause.is_none() { self.controls.translate(raw) } else { Some(raw) };
                     let Some(code) = code else { return };
@@ -4315,7 +4906,25 @@ impl Viewer {
                 if self.recorder.as_ref().is_some_and(|r| r.on) {
                     dt = dt.min(1.0 / game::TICKS);
                 }
-                if let Some(state) = self.controllers.as_mut().map(gamepad::Controllers::read)
+                // Co-op: player 2's controller (claimed at the character select; else the
+                // second) is theirs, the others player 1's. Otherwise all of them are player
+                // 1's, as in single-player. At the character select each controller is its own.
+                let p2_pad = self.coop.as_ref().and_then(|c| c.p2_pad).filter(|&i| self.controllers.as_ref().is_some_and(|c| c.count() > i));
+                if self.at_character_select() {
+                    if let Some(states) = self.controllers.as_mut().map(gamepad::Controllers::read_each)
+                        && self.focused
+                    {
+                        self.lobby_pads(states);
+                    }
+                } else if let Some(p2) = p2_pad {
+                    if let Some(states) = self.controllers.as_mut().map(gamepad::Controllers::read_each)
+                        && self.focused
+                    {
+                        let (one, two) = coop::split_pads(&states, p2);
+                        self.read_pad(one);
+                        self.coop_pad(two);
+                    }
+                } else if let Some(state) = self.controllers.as_mut().map(gamepad::Controllers::read)
                     && self.focused
                 {
                     self.read_pad(state);
@@ -4366,17 +4975,66 @@ impl Viewer {
             return;
         }
         let aspect = g.config.width as f32 / g.config.height as f32;
+        if self.split() {
+            self.draw_split();
+            return;
+        }
+        let Some(u) = self.view_uniforms(aspect) else { return };
+        if let Some(g) = self.gfx.as_mut() {
+            g.render(&u);
+        }
+    }
+
+    /// Co-op (deviation): the window split in two, side by side (or one above the other), each
+    /// half built and drawn from its player's camera with their HUD.
+    fn draw_split(&mut self) {
+        let Some(g) = self.gfx.as_mut() else { return };
+        let [w, h] = [g.config.width, g.config.height];
+        let Some((frame, target)) = g.begin_frame() else { return };
+        let rects = if self.split_horizontal {
+            [[0, 0, w, h / 2], [0, h / 2, w, h - h / 2]]
+        } else {
+            [[0, 0, w / 2, h], [w / 2, 0, w - w / 2, h]]
+        };
+        let own = self.cam;
+        for (v, r) in rects.into_iter().enumerate() {
+            self.view_index = v;
+            self.view_aspect = Some(r[2] as f32 / r[3].max(1) as f32);
+            self.view_fraction = Some([r[2] as f32 / w.max(1) as f32, r[3] as f32 / h.max(1) as f32]);
+            if v > 0
+                && let Some(c) = self.coop.as_ref().and_then(|c| c.view(v - 1, self.interp.alpha))
+            {
+                self.cam = c;
+            }
+            self.build_frame();
+            let Some(u) = self.view_uniforms(r[2] as f32 / r[3].max(1) as f32) else { break };
+            if let Some(g) = self.gfx.as_mut() {
+                g.render_into(&target, &u, Some(r), v == 0);
+            }
+        }
+        self.cam = own;
+        self.view_index = 0;
+        self.view_aspect = None;
+        self.view_fraction = None;
+        if let Some(f) = frame {
+            f.present();
+        }
+    }
+
+    /// The sky for `self.cam` at `aspect`, and the uniforms to draw a view with.
+    fn view_uniforms(&mut self, aspect: f32) -> Option<Uniforms> {
+        let g = self.gfx.as_mut()?;
         // Reversed depth (near 1, far 0) with an infinite far plane: a float depth
         // buffer then keeps its precision far out, so near-coplanar faces (a box lid
         // left ajar, a lamp's layered panels) don't fight.
-        let proj = Mat4::perspective_infinite_reverse_rh(60f32.to_radians(), aspect, 0.05);
+        let proj = Mat4::perspective_infinite_reverse_rh(fov(), aspect, 0.05);
         g.sky = self.backdrop.map_or_else(Vec::new, |b| upload(&g.device, &sky_batch(&b, proj * self.cam.view(), self.cam.forward(), self.backdrop_image.as_ref().map(|_| self.ngn.textures.len()), aspect), g.texture_bgs.len() - 1));
         let u = Uniforms {
             view_proj: (proj * self.cam.view()).to_cols_array_2d(),
             params: [self.color_mode as f32, if self.alpha_test { 1.0 } else { 0.0 }, WORLD_SCALE, self.script.as_ref().and_then(|l| l.ambient).map_or(1.0, |a| a as f32 / 128.0)],
             range: [0.0, DETAIL[self.detail.clamp(0, 2) as usize].0, 0.0, 1.0 + self.gamma as f32 * 0.25],
         };
-        g.render(&u);
+        Some(u)
     }
 
     /// `--shot`: runs a script of frames and key presses at 60 Hz without a window, then
@@ -4525,9 +5183,14 @@ impl Viewer {
                         p.footprints = 0xB4 << 16 | 3;
                     }
                 }
+                ShotStep::PlayerKey(k, down) => {
+                    self.record(if *down { capture::Ev::PlayerDown(1, *k) } else { capture::Ev::PlayerUp(1, *k) });
+                    self.coop_key(*k, *down);
+                }
+                ShotStep::Digest(f) => self.digest = Some((f.clone(), Vec::new(), self.ticks_run)),
                 ShotStep::Report => {
                     if let Some(f) = self.front.as_ref() {
-                        println!("screen {:?}{}", f.state.screen, if self.pause.is_some() { ", paused" } else { "" });
+                        println!("screen {:?}{}{}", f.state.screen, if self.pause.is_some() { ", paused" } else { "" }, if f.state.coop { ", co-op" } else { "" });
                     }
                     if let Some(p) = self.player.as_ref() {
                         println!("buzz at {:.1?} facing {} health {} on floor {} surface {:?} prints {:x} flat particles {}", p.pos, p.facing, p.health, p.on_floor, p.surface, p.footprints, self.particles.slots.iter().filter(|q| q.life > 0 && q.flags & 0x10 != 0).count());
@@ -4561,6 +5224,10 @@ impl Viewer {
         self.stop_recording("shot ended");
         self.feed_replay();
         self.update(1.0 / 60.0);
+        if let Some((path, lines, _)) = self.digest.take() {
+            fs::write(&path, lines.join("\n") + "\n").expect("write digest");
+            println!("digest: {} ticks to {path}", lines.len());
+        }
         if let Some(c) = shot.cam {
             self.cam = c;
         }
@@ -4570,6 +5237,9 @@ impl Viewer {
         println!("shot written to {} (camera {:.1?} yaw {:.3} pitch {:.3})", shot.out, self.cam.pos, self.cam.yaw, self.cam.pitch);
         if let Some(p) = self.player.as_ref() {
             println!("buzz at {:.1?} facing {} health {} on floor {}", p.pos, p.facing, p.health, p.on_floor);
+        }
+        for (n, p) in self.coop.iter().flat_map(|c| &c.partners).enumerate() {
+            println!("player {} at {:.1?} facing {} health {} on floor {}", n + 2, p.player.pos, p.player.facing, p.player.health, p.player.on_floor);
         }
     }
 
@@ -4711,7 +5381,9 @@ impl Viewer {
     fn switch_scene(&mut self, scene: (usize, u8)) {
         let Some(mut front) = self.front.take() else { return };
         let path = ts2::campaign::variant_path(&front.game, scene.0, scene.1);
-        match load(&path.to_string_lossy(), None) {
+        // Co-op: a level for two loads each player's character.
+        let cast = (front.state.coop && matches!(front.state.screen, ts2::frontend::Screen::Play(_))).then_some(front.state.picks);
+        match load_with(&path.to_string_lossy(), None, cast) {
             Ok(mut next) => {
                 let attached = self.gfx.is_some();
                 let window = self.gfx.take().and_then(|g| g.window);
@@ -4807,6 +5479,17 @@ impl Viewer {
                     }
                     pending_display = Some(d);
                 }
+                Event::Cast { picks, devices } => {
+                    save_picks(picks);
+                    f.devices = devices;
+                    println!("co-op: characters {picks:?}, devices {devices:?}");
+                }
+                Event::Split { side } => {
+                    self.split_horizontal = !side;
+                    let mut d = display();
+                    d.split_side = side;
+                    save_display(d);
+                }
                 Event::ControlsReset => (self.controls, self.pad_buttons) = (load_controls(), load_pad().0),
                 Event::ControlsSave => {
                     save_controls(&self.controls);
@@ -4893,6 +5576,7 @@ impl Viewer {
             f.state.level_done(result);
         }
         self.player = None;
+        self.coop = None;
     }
 }
 
@@ -5033,6 +5717,11 @@ enum ShotStep {
     Teleport([f32; 3], Option<i32>),
     /// `?`: prints Buzz's position, health and floor.
     Report,
+    /// `digest:<file>`: from here on, writes one hash of the game state per game tick to the
+    /// file (capture tool), so a refactor can prove a replay plays out the same.
+    Digest(String),
+    /// `+p2:Key` / `-p2:Key`: one of player 2's keys (co-op, `--players 2`).
+    PlayerKey(KeyCode, bool),
     /// `victory`: the level exit's "To infinity, and beyond!" where Buzz stands.
     Victory,
     Oily,
@@ -5069,6 +5758,7 @@ impl Shot {
                     "KeyE" => KeyCode::KeyE,
                     "KeyQ" => KeyCode::KeyQ,
                     "KeyB" => KeyCode::KeyB,
+                    "KeyG" => KeyCode::KeyG,
                     _ => return None,
                 })
             };
@@ -5119,6 +5809,10 @@ impl Shot {
                 shot.script.push(ShotStep::Play);
             } else if w == "?" {
                 shot.script.push(ShotStep::Report);
+            } else if let Some((down, k)) = w.strip_prefix("+p2:").map(|k| (true, k)).or_else(|| w.strip_prefix("-p2:").map(|k| (false, k))).and_then(|(d, k)| Some((d, capture::key_code(k)?))) {
+                shot.script.push(ShotStep::PlayerKey(k, down));
+            } else if let Some(f) = w.strip_prefix("digest:") {
+                shot.script.push(ShotStep::Digest(f.to_string()));
             } else if w == "victory" {
                 shot.script.push(ShotStep::Victory);
             } else if w == "oily" {
@@ -5263,6 +5957,20 @@ fn main() {
         }
     }
     load_display();
+    // `--players N` (co-op, deviation; for testing a level opened directly): N players.
+    let mut players = 1;
+    // Co-op split screen: one view above the other unless the graphics page (display.txt)
+    // says side by side; `--split side|stacked` overrides it for this run.
+    let mut split_horizontal = !display().split_side;
+    if let Some(i) = args.iter().position(|a| a == "--split") {
+        let words: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
+        split_horizontal = words.get(1).is_none_or(|w| w != "side");
+        DISPLAY.lock().unwrap_or_else(|e| e.into_inner()).split_side = !split_horizontal;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--players") {
+        let words: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
+        players = words.get(1).and_then(|n| n.parse().ok()).unwrap_or(1).clamp(1, 2);
+    }
     if let Some(i) = args.iter().position(|a| a == "--fullscreen") {
         args.remove(i);
         START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -5311,6 +6019,7 @@ fn main() {
     }).map(|d| ts2::modding::load_mod(d)).collect();
     match loaded {
         Ok(mods) => {
+            let _ = CHARACTERS.set(gather_characters(&mods, env::var_os("OPENTS2_CHARACTERS").as_deref()));
             let _ = MODS.set(mods);
         }
         Err(e) => {
@@ -5349,6 +6058,8 @@ fn main() {
             process::exit(1);
         });
         let mut front = ts2::frontend::FrontEnd::new(ts2::frontend::Tables::read(&exe));
+        front.characters = std::iter::once("buzz".to_string()).chain(characters().iter().map(character_name)).collect();
+        front.picks = load_picks();
         // New saves start with the controls and settings of the game's slot 0.
         front.defaults = fs::read(game.join("data").join("Toy200.sav")).ok().and_then(|b| ts2::save::Save::parse(&b)).map(|s| s.state).unwrap_or_default();
         println!("saves: {}", front.save_dir.display());
@@ -5357,9 +6068,11 @@ fn main() {
             eprintln!("{e}");
             process::exit(1);
         });
-        viewer.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None });
+        viewer.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2] });
         viewer.enter_front_scene();
         println!("front end: arrows or WASD move, Space or Enter picks, Escape goes back");
+        viewer.players = players;
+        viewer.split_horizontal = split_horizontal;
         run(viewer, shot);
         return;
     }
@@ -5367,7 +6080,7 @@ fn main() {
         eprintln!("usage: ts2-viewer [game_dir]\n       ts2-viewer <path\\to\\levelNN\\level.ngn> [creature]\n       ts2-viewer --level <1..15> [game_dir]");
         process::exit(2);
     };
-    let viewer = load(path, args.get(2).map(String::as_str));
+    let viewer = load_with(path, args.get(2).map(String::as_str), (players > 1).then(load_picks));
     let mut viewer = viewer.unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
@@ -5396,6 +6109,8 @@ fn main() {
         viewer.start = Some(player_start(s));
         viewer.toggle_play();
     }
+    viewer.players = players;
+    viewer.split_horizontal = split_horizontal;
     run(viewer, shot);
 }
 
@@ -5405,6 +6120,12 @@ fn player_start(s: ts2::scenefile::Start) -> exe::PlayerStart {
 
 /// Loads a level (or a front-end scene) from its `.ngn` and the files beside it.
 fn load(path: &str, creature: Option<&str>) -> Result<Viewer, String> {
+    load_with(path, creature, None)
+}
+
+/// [`load`], and with `cast` (co-op) each player's character (`characters()` index + 1, 0:
+/// Buzz) in place of the play-as mod in force.
+fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Result<Viewer, String> {
     let bytes = fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let mut ngn = ngn::parse(&bytes).map_err(|e| format!("cannot parse {path}: {e}"))?;
     // The original keeps one texture table that each scene's file only partly fills, so the
@@ -5444,7 +6165,19 @@ fn load(path: &str, creature: Option<&str>) -> Result<Viewer, String> {
         eprintln!("scene file: {w}");
     }
     // Deviation (mod): a play-as creature's textures join the level's table before it is uploaded.
-    let play_as = build_play_as(&mut ngn, std::path::Path::new(path).ancestors().nth(3));
+    let game_root = std::path::Path::new(path).ancestors().nth(3);
+    let (play_as, partner_looks) = match cast {
+        None => (build_play_as(&mut ngn, game_root), Vec::new()),
+        // Deviation (co-op): each player's character, timed (a borrowed one is read from
+        // another level's file).
+        Some(picks) => {
+            let t = Instant::now();
+            let one = character_look(&mut ngn, game_root, picks[0], "mod:");
+            let two = character_look(&mut ngn, game_root, picks[1], "mod:p2:");
+            println!("co-op: characters {picks:?} loaded in {} ms", t.elapsed().as_millis());
+            (one, vec![two])
+        }
+    };
     let skate = build_skate(&mut ngn, std::path::Path::new(path).ancestors().nth(3));
     let anims: Vec<Vec<anim::Animation>> =
         ngn.creatures.iter().map(|c| c.animations.iter().filter_map(|a| anim::parse(a).ok()).collect()).collect();
@@ -5666,6 +6399,10 @@ fn load(path: &str, creature: Option<&str>) -> Result<Viewer, String> {
         player: None,
         player_creature,
         play_as,
+        lobby_pads: Vec::new(),
+        warp1: Default::default(),
+        warp_pad: false,
+        partner_looks,
         skate,
         start,
         buzz,
@@ -5786,6 +6523,16 @@ fn load(path: &str, creature: Option<&str>) -> Result<Viewer, String> {
         ticks_run: 0,
         recorder: None,
         replay: None,
+        digest: None,
+        players: 1,
+        coop: None,
+        view_index: 0,
+        view_aspect: None,
+        view_fraction: None,
+        // Kept in display.txt (the graphics page or the character select), so it lasts across
+        // scene changes; `--split` overrides it for the run.
+        split_horizontal: !display().split_side,
+        stage_partner: None,
         isolate: None,
         level_ended: false,
     };
@@ -5991,6 +6738,193 @@ mod scenery_tests {
 mod front_tests {
     use super::*;
 
+    /// Co-op: a sound is heard from the nearer player's camera, so a player far from the
+    /// other still hears what is around them; one ear (single-player) hears everything.
+    #[test]
+    fn a_sound_is_heard_from_the_nearer_camera() {
+        let one = (Vec3::ZERO, Vec3::X, Vec3::Z);
+        let two = (Vec3::new(1000.0, 0.0, 0.0), -Vec3::X, -Vec3::Z);
+        let ears = Ears(vec![one, two]);
+        let (rel, right, _) = ears.near(Vec3::new(990.0, 0.0, 0.0));
+        assert_eq!((rel, right), (Vec3::new(-10.0, 0.0, 0.0), -Vec3::X), "beside player 2: heard by player 2");
+        let (rel, right, _) = ears.near(Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!((rel, right), (Vec3::new(10.0, 0.0, 0.0), Vec3::X));
+        let (rel, _, _) = Ears(vec![one]).near(Vec3::new(990.0, 0.0, 0.0));
+        assert_eq!(rel, Vec3::new(990.0, 0.0, 0.0), "single-player: from player 1, as before");
+    }
+
+    /// Co-op (level 1, the owner's request): player 2 bounces on room 4's trampoline (mover
+    /// 3), as player 1 does; before the partner hook they landed on it and stayed.
+    #[test]
+    fn player_two_bounces_on_level_ones_trampoline() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(1).unwrap().path(&game);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        v.players = 2;
+        v.toggle_play();
+        // A point over the trampoline's own surface, near its pivot.
+        let pivot = v.world.mover_pos(3).expect("the trampoline");
+        let top = (-60..=60)
+            .flat_map(|i| (-60..=60).map(move |k| (i, k)))
+            .find_map(|(i, k)| {
+                let (x, z) = (pivot.x + i as f32 * 8.0, pivot.z + k as f32 * 8.0);
+                match v.world.floor_below_obj(x, z, pivot.y - 600.0) {
+                    Some((y, Some(3))) => Some(Vec3::new(x, y, z)),
+                    _ => None,
+                }
+            })
+            .expect("the trampoline's surface");
+        let q = &mut v.coop.as_mut().expect("two players").partners[0];
+        q.player.pos = top - Vec3::Y * 8.0;
+        q.placed();
+        // Dropped 8 units onto it, they would come to rest on it without the bounce; with it,
+        // they are thrown well above where they were dropped from.
+        let start = top.y - 8.0;
+        let mut highest = start;
+        for _ in 0..240 {
+            v.update(1.0 / 60.0);
+            highest = highest.min(v.coop.as_ref().unwrap().partners[0].player.pos.y);
+        }
+        assert!(start - highest > 40.0, "thrown {} units above the drop (ticks {})", start - highest, v.ticks_run);
+    }
+
+    /// Co-op (level 1, the owner's request): player 2 jumping and stomping onto room 3's
+    /// spring (surface 8) is thrown by it, as player 1 is, with player 1 elsewhere.
+    #[test]
+    fn player_two_is_thrown_by_level_ones_spring() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(1).unwrap().path(&game);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        v.players = 2;
+        v.toggle_play();
+        let home = v.specials.home_obj(0x17).expect("the spring");
+        let c = Vec3::from(home.map(|k| k as f32 / 32.0));
+        // A point on the spring's surface (8).
+        let top = (-40..=40)
+            .flat_map(|i| (-40..=40).map(move |k| (i, k)))
+            .find_map(|(i, k)| {
+                let (x, z) = (c.x + i as f32 * 8.0, c.z + k as f32 * 8.0);
+                match v.world.floor_below_full(x, z, c.y - 800.0) {
+                    Some((y, _, Some(8), _)) => Some(Vec3::new(x, y, z)),
+                    _ => None,
+                }
+            })
+            .expect("the spring's surface");
+        assert_ne!(v.world.room_at(v.player.as_ref().unwrap().pos - Vec3::Y), Some(3), "player 1 starts away from the spring");
+        let q = &mut v.coop.as_mut().expect("two players").partners[0];
+        q.player.pos = top - Vec3::Y * 4.0;
+        q.placed();
+        for _ in 0..30 {
+            v.update(1.0 / 60.0);
+        }
+        let floor = v.coop.as_ref().unwrap().partners[0].player.pos.y;
+        // Jump (Numpad0), then stomp (Numpad1) in the air.
+        v.coop_key(KeyCode::Numpad0, true);
+        for _ in 0..6 {
+            v.update(1.0 / 60.0);
+        }
+        v.coop_key(KeyCode::Numpad0, false);
+        for _ in 0..6 {
+            v.update(1.0 / 60.0);
+        }
+        v.coop_key(KeyCode::Numpad1, true);
+        for _ in 0..4 {
+            v.update(1.0 / 60.0);
+        }
+        v.coop_key(KeyCode::Numpad1, false);
+        let mut highest = floor;
+        for _ in 0..240 {
+            v.update(1.0 / 60.0);
+            highest = highest.min(v.coop.as_ref().unwrap().partners[0].player.pos.y);
+        }
+        assert!(floor - highest > 400.0, "thrown {} units above the spring", floor - highest);
+    }
+
+    /// Co-op (level 1, the owner's request): player 2 touching a hint plays it with player 2
+    /// placed for it; player 1 stays where he is.
+    #[test]
+    fn a_hint_player_two_reads_leaves_player_one_where_he_is() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(1).unwrap().path(&game);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        v.players = 2;
+        v.toggle_play();
+        for _ in 0..30 {
+            v.update(1.0 / 60.0);
+        }
+        let pk = v.pickups.as_ref().unwrap();
+        let hint = pk.items.iter().find(|i| i.kind == ts2::pickups::Kind::Cutscene && !i.removed).expect("a hint in level 1").pos;
+        let start = v.player.as_ref().unwrap().pos;
+        let q = &mut v.coop.as_mut().expect("two players").partners[0];
+        q.player.pos = Vec3::new(hint[0] as f32, (hint[1] + 0xE6) as f32, hint[2] as f32);
+        q.placed();
+        for _ in 0..4 {
+            v.update(1.0 / 60.0);
+        }
+        assert!(v.script.as_ref().unwrap().cutscene.is_some(), "the hint plays");
+        let moved = v.player.as_ref().unwrap().pos.distance(start);
+        assert!(moved < 4.0, "player 1 moved {moved} units");
+    }
+
+    /// Co-op (level 1): player 2 reaching the Tin Man starts his fight with player 1 far
+    /// away, and player 1 ends up in the arena beside them. (The talk itself brings player 1
+    /// over; this passed before the stage 4 fixes too, so it guards the route rather than
+    /// proving the owner's report, which wasn't reproduced.)
+    #[test]
+    fn player_two_starts_the_tin_man_fight_and_player_one_is_brought_in() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(1).unwrap().path(&game);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        v.players = 2;
+        v.toggle_play();
+        let tin = Vec3::from(v.creatures.as_ref().unwrap().slots[8].pos.map(|c| c as f32 / 32.0));
+        // A floor in room 5 a little way from him.
+        let spot = (-30..=30)
+            .flat_map(|i| (-30..=30).map(move |k| (i, k)))
+            .filter(|(i, k)| i * i + k * k > 100)
+            .find_map(|(i, k)| {
+                let (x, z) = (tin.x + i as f32 * 8.0, tin.z + k as f32 * 8.0);
+                let y = v.world.floor_below(x, z, tin.y - 200.0)?;
+                let at = Vec3::new(x, y, z);
+                (v.world.room_at(at - Vec3::Y) == Some(5)).then_some(at)
+            })
+            .expect("a floor in room 5");
+        // Player 1 stands far off, in room 4 (on the trampoline's frame), his camera with him.
+        let pivot = v.world.mover_pos(3).unwrap();
+        let far = v.world.floor_below(pivot.x, pivot.z + 200.0, pivot.y - 600.0).map(|y| Vec3::new(pivot.x, y, pivot.z + 200.0)).unwrap();
+        {
+            let p1 = v.player.as_mut().unwrap();
+            ts2::coop::put(p1, far, 0);
+            let c = ts2::camera::Camera::new(p1);
+            v.cam = follow_view(&c);
+            v.orig_cam = Some(c);
+        }
+        assert_ne!(v.world.room_at(v.player.as_ref().unwrap().pos), Some(5), "player 1 is elsewhere");
+        assert!(v.player.as_ref().unwrap().pos.distance(tin) > 1500.0, "and far from him");
+        let q = &mut v.coop.as_mut().unwrap().partners[0];
+        q.player.pos = spot - Vec3::Y * 2.0;
+        q.placed();
+        let mut state = 0;
+        for f in 0..3600 {
+            // Player 1 presses jump now and then, to read the talk through.
+            if f % 20 == 0 {
+                v.talk_jump = true;
+            }
+            v.update(1.0 / 60.0);
+            state = v.creatures.as_ref().unwrap().boss.state;
+            if state == 2 {
+                break;
+            }
+        }
+        assert_eq!(state, 2, "the fight started");
+        let (p1, p2) = (v.player.as_ref().unwrap().pos, v.coop.as_ref().unwrap().partners[0].player.pos);
+        assert!(p1.distance(p2) < 20.0, "player 1 was brought in: {p1:?} and {p2:?}");
+    }
+
     /// The controller and what it holds outlive a scene change (it once died after the title).
     #[test]
     fn the_controller_outlives_a_scene_change() {
@@ -6000,7 +6934,7 @@ mod front_tests {
         let front = ts2::frontend::FrontEnd::new(ts2::frontend::Tables::read(&exe));
         let path = ts2::campaign::scene_path(&game, ts2::campaign::FRONT);
         let mut v = load(&path.to_string_lossy(), None).unwrap();
-        v.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None });
+        v.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2] });
         v.controllers = gamepad::Controllers::open();
         assert!(v.controllers.is_some(), "the controller library starts");
         v.set_pad(gamepad::State { left: [0, 0x8000], ..Default::default() });
