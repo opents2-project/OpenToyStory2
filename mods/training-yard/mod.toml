@@ -1,0 +1,6 @@
+id = "training-yard"
+name = "Training Yard"
+version = "0.1.0"
+authors = ["OpenToyStory2"]
+description = "A separate level (see Custom Levels) made of plain blocks: an example of what a level made in Blender can have."
+engine = "0.1"

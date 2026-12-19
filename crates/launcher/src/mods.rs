@@ -106,6 +106,7 @@ pub fn install_examples(bundled: &Path, user: &Path, offered: &[String]) -> Vec<
             if newer(&ours, &theirs) {
                 let _ = std::fs::copy(to.join(MANIFEST), to.join("mod.toml.old"));
                 let _ = copy_dir(&m.dir, &to);
+                retire_scenes(&m.dir, &to);
             }
             continue;
         }
@@ -117,6 +118,16 @@ pub fn install_examples(bundled: &Path, user: &Path, offered: &[String]) -> Vec<
         }
     }
     copied
+}
+
+/// Puts aside (as `.toml.old`) the scene files in the player's copy `to` that the example no
+/// longer has: they would go on changing the game's level.
+fn retire_scenes(from: &Path, to: &Path) {
+    for p in std::fs::read_dir(to.join("scenes")).into_iter().flatten().flatten().map(|e| e.path()) {
+        if p.extension().is_some_and(|x| x == "toml") && p.file_name().is_some_and(|n| !from.join("scenes").join(n).exists()) {
+            let _ = std::fs::rename(&p, p.with_extension("toml.old"));
+        }
+    }
 }
 
 fn scan_one(dir: &Path) -> Option<Mod> {
@@ -285,9 +296,13 @@ angles = [0.0, 0.0, 80.0]
         install_examples(&bundled, &user, &["t".into()]);
         assert!(std::fs::read_to_string(user.join("t").join(MANIFEST)).unwrap().contains("Mine"), "same version: the player's edits stay");
         write_mod(&bundled, "t", "id = \"t\"\nname = \"T2\"\nversion = \"0.10.0\"\n");
+        let scenes = user.join("t").join("scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        std::fs::write(scenes.join("level02.toml"), "").unwrap();
         assert!(install_examples(&bundled, &user, &["t".into()]).is_empty());
         assert!(std::fs::read_to_string(user.join("t").join(MANIFEST)).unwrap().contains("T2"));
         assert!(std::fs::read_to_string(user.join("t").join("mod.toml.old")).unwrap().contains("Mine"));
+        assert!(scenes.join("level02.toml.old").is_file() && !scenes.join("level02.toml").exists(), "a scene the example dropped is put aside");
         assert!(newer("0.10.0", "0.9.1") && !newer("1.0", "1.0.0") && newer("1.0.1", ""));
         let _ = std::fs::remove_dir_all(&root);
     }

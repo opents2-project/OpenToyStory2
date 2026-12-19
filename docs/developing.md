@@ -10,6 +10,8 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 | [docs/capture.md](capture.md) | Offscreen screenshots, video, camera paths, input recording |
 | [docs/opents2-design.md](opents2-design.md) | The launcher and installer's design, and the plans for the mod file system and level editor |
 | [mods/README.md](../mods/README.md) | The mod format |
+| [docs/modding-levels.md](modding-levels.md) | Making your own levels, in Blender or the level editor |
+| [AGENTS.md](../AGENTS.md) | Working rules for AI agents |
 | [docs/formats/](formats/) | The game's file formats |
 | [docs/re/functions.md](re/functions.md) | Every identified exe function and global |
 
@@ -32,9 +34,11 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 
 - **Level 1 (Andy's House)** is signed off by the project's playtester and is the regression reference.
 - **Levels 2–15** have been through nine rounds of playtest reports. Every report that could be reproduced has been fixed against the original's code, with a regression test. A full sign-off is still to come.
-- **OpenToyStory2 phase 1** (the launcher and installer) is done. Mods are supported through `mod.toml` files; four example mods ship with the launcher.
+- **OpenToyStory2 phase 1** (the launcher and installer) is done. Mods are supported through `mod.toml` files; the example mods in `mods/` ship with the launcher.
 
-**Local co-op** (Dec 2026) is in progress: stages 1–3 of 4 are done, stage 4's generic rules are in, and level 1 has its first player-2 hooks. The owner has hand-tested it twice; the fixes from the second test (8 Dec) are not yet hand-tested or committed. See [Co-op progress](#co-op-progress): its "Where it stands" paragraph is the handover, and its rules apply before changing Buzz, creatures, pickups or level scripts.
+**Separate custom levels** (Dec 2026) are built in all three planned stages, with moving objects. The owner has built a level with Blender and played it; a full hand test is still to come. Not in a release yet. See [Custom levels progress](#custom-levels-progress).
+
+**Local co-op** (Dec 2026) is playable but **not signed off**: the engine, split screen, character select and shared rules are in, and level 1 has its first player-2 hooks. Not in a release yet. See [Co-op progress](#co-op-progress): "Where it stands" has the hand test and the known gaps, and its rules apply before changing Buzz, creatures, pickups or level scripts.
 
 **Controller support** (Dec 2026) is built and tested with a simulated controller, through `gilrs`. **No physical controller has been tried** (the owner has none), so still unverified: Xbox and PlayStation pads, plugging one in mid-game, how the camera speed and dead zone feel. There is no rumble, and the skateboard mod has no controller button. The controls are in README.md.
 
@@ -86,6 +90,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 - With a low ceiling just above Buzz the follow camera can drift through it (the exe does the same).
 - Level 5's stomp-started machine and its bubbles, and underwater fog. Level 8's "cannon" is still to be checked against the original.
 - Health isn't carried between levels, and the volume settings aren't saved.
+- **About 1 in 100 `ts2-viewer --shot` runs crashes while closing** (exit code 0xC0000409), after the picture is written. Release 0.2.0 does it too (3 of 200 runs; 2 of 208 in Dec 2026). It can fail `crates/launcher/tests/launch.rs` at random: run it again. The cause isn't known, nor whether closing the game's window can do it.
 
 ## Ground rules
 
@@ -105,6 +110,12 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 | The game disc | Music (23 WAVs in `audio\`) and movies (22 MPEG-1 streams named `.dll` in `rtlibs\`). |
 
 Campaign order differs from the exe's internal level ids: campaign 3 (Bombs Away) is internal 6, and campaign 6 (Slime Time) is internal 3. Levels 11–15 are `level1.*` files in folders `level01`–`level05` (0x452FC0 subtracts 10); the `level11`–`level15` folders only hold converter configurations. See `src/campaign.rs`.
+
+### Branches and what isn't in the repository
+
+- Work goes to `dev`, and reaches `main` by pull request. Nothing is pushed straight to `main`.
+- You need to bring or make these yourself: your installed copy of the game, the Ghidra output in `re/` ([how to make it](#the-decompiler-output), only for work on the original's behaviour) and a [replay baseline](#replay-digests).
+- The README's download is the last release. `dev` and `main` can be ahead of it; "Status" above says what isn't released.
 
 ## Building and running
 
@@ -170,11 +181,13 @@ src/
   level1.rs … 15.rs   each level's start-up and frame script, by internal id
   campaign.rs         campaign order and scene paths
   frontend.rs, save.rs, pause.rs, controls.rs
-  bin/ts2-viewer/     gamepad.rs (controllers), capture.rs (recordings, camera paths)
+  bin/ts2-viewer/     gamepad.rs (controllers), capture.rs (recordings, camera paths), coop.rs (player 2's keys)
   pickups.rs, boxes.rs, rewards.rs, particles.rs, laser.rs
   hud.rs, dialog.rs, cutscene.rs
   audio.rs, music.rs, fmv.rs
   scene.rs, specials.rs, shadows.rs, flares.rs, lights.rs, texanim.rs, rain.rs
+  coop.rs             co-op's game state: partners, the character select, coming back, warping
+  custom.rs, glb.rs   mods' own levels: level.toml, goals, records; the .glb reader and a small writer
   modding.rs          mod.toml: [play_as], [first_person], [skate]
   exit_pose.rs        the level exit's "To infinity and beyond" pose
   bin/ts2-viewer.rs   the game: wgpu renderer, winit window, rodio audio, input, glue
@@ -185,7 +198,7 @@ examples/             diagnostics (see Tools)
 tests/                integration tests against a real install
 mods/                 the example mods and the mod format's guide
 assets/               the icon and the README's pictures
-tools/                icon generator, Inno Setup installer, Ghidra dump script
+tools/                replay digests, icon generator, Inno Setup installer, Ghidra dump script
 ```
 
 Rendering is wgpu + winit, sound rodio, movie video `oxideav-mpeg12video` and movie sound Symphonia. The launcher uses egui (eframe on the same wgpu and winit), rfd for folder pickers, and serde with toml for settings.
@@ -215,9 +228,26 @@ set TS2_GAME_DIR=C:\Program Files\Disney Interactive\Toy Story 2
 cargo test --release --workspace
 ```
 
-About 310 tests cover parsing every level, movement and collision, combat and every boss's attacks, races and challenges, gadgets, the front end, saves and movie decoding. A skipped test isn't coverage, and a passing simulation isn't proof that a level plays correctly: check visual changes with a `--shot` render, and have a person play anything that matters.
+About 430 tests cover parsing every level, movement and collision, combat and every boss's attacks, races and challenges, gadgets, the front end, saves and movie decoding. A skipped test isn't coverage, and a passing simulation isn't proof that a level plays correctly: check visual changes with a `--shot` render, and have a person play anything that matters.
 
 If the game is running, cargo can't replace `ts2-viewer.exe`; build into another folder with `--target-dir`.
+
+### Replay digests
+
+A change to gameplay must leave single-player exactly as it was, tick for tick, unless changing it is the point. `tools/digests/digests.sh` (in Git Bash) plays a scripted run of all 15 levels and three recordings, and hashes the game state on every tick. It takes about 15 seconds.
+
+The first time, make a baseline from a build without your changes. It depends on your copy of the game, so it isn't in the repository:
+
+```bash
+cargo build --release --target-dir target/claude --bin ts2-viewer
+sh tools/digests/digests.sh target/claude/release/ts2-viewer.exe target/digests/base
+```
+
+Then, after a change, build again and compare. It should say "18 of 18 match":
+
+```bash
+sh tools/digests/digests.sh target/claude/release/ts2-viewer.exe target/digests/now target/digests/base
+```
 
 ## Tools
 
@@ -309,6 +339,8 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - Local co-op (the owner's decision, Dec 2026, because players asked for it): two players on one PC, split screen, with console co-op rules. Single-player is unchanged, which the replay digests check. Built in stages; see [Co-op progress](#co-op-progress).
 - Mods can also carry level editor output: `scenes/levelNN.toml` (spawns, pickups and level pieces added, moved or removed; spawns and pickups retyped; spawns and pieces turned and resized) and `textures/levelNN/<name>.png` (a level texture replaced). Both apply only with the mod enabled; see `src/scenefile.rs`.
 
+- Mods can add separate levels (`levels/<folder>/level.toml`): a "custom levels" row in the main menu, shown only when there are any, then a list. They use their own goals, lives and records, give Buzz every ability, and never write to the game's saves. See [modding-levels.md](modding-levels.md).
+
 ## Roadmap
 
 1. **Finish the port:** sign off levels 2–15 and close the known issues above.
@@ -317,19 +349,24 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 
 ### Co-op progress
 
-**Where it stands (13 Dec 2026), the handover:**
-- **Works and owner-tested:** the co-op menu entry and character select (Buzz, or Woody from the play-as-woody mod); split screen, one view above the other by default ("horizontal") or side by side ("vertical"), switchable from the character select, the pause menu's camera mode and the graphics page; a HUD per view; player 2 on keys (arrows, Numpad0–3, rebindable in `coop-keys.txt`) or their own controller; each player's sounds heard from their own camera; one field-of-view bar for both views; shared coins and collectables; one shared pool of lives with respawn beside the partner; warp to partner (hold G / Numpad3 / View); the trampoline in level 1 for player 2.
-- **Built 8 Dec, tested by code only, waiting for the owner's hand test:** attacks hurt whoever they hit (health was already per player, but creature attacks all went to player 1); the Tin Man's camera focus and attacks go to the player he's fighting, not player 1; a hint player 2 reads places player 2, not player 1; room 3's spring (the sofa) throws player 2, and its sparkle shows near either camera; split options renamed "vertical" / "horizontal". Details in the 8 Dec record below.
-- **Not committed:** all co-op work since `864ab83` (Release 0.2.0) is in the working tree only: `src/coop.rs`, `src/bin/ts2-viewer/coop.rs` (new) and changes across the viewer, front end, pause menu, creatures, pickups, rewards, scripts, level 1, the launcher and these docs. Stage files by name; `assets/readme/*.png` are the owner's and stay untracked.
-- **To test:** build with `cargo build --release --target-dir target/claude` and start `target/claude/release/opents2.exe` (it runs the `ts2-viewer.exe` beside it). Pick "co op" in the main menu.
+**Where it stands (19 Dec 2026):** playable, but **not signed off**. It's in `dev` and `main`, and not in a release yet (0.2.0 doesn't have it).
+
+- **Works and owner-tested:** the co-op menu entry and character select (Buzz, or Woody from the play-as-woody mod); split screen, one view above the other by default ("horizontal") or side by side ("vertical"), switchable from the character select, the pause menu's camera mode and the graphics page; a HUD per view; player 2 on keys (arrows, Numpad0–3, rebindable in `coop-keys.txt`); each player's sounds heard from their own camera; one field-of-view bar for both views; shared coins and collectables; one shared pool of lives with respawn beside the partner; warp to partner (hold G / Numpad3 / View); the trampoline in level 1 for player 2.
+- **Tested by code only, waiting for the owner's hand test:** everything in the two fix records of 8 and 19 Dec below.
+- **Hand test before signing off** (build with `cargo build --release --target-dir target/claude`, start `target/claude/release/opents2.exe`, pick "co op"):
+  1. Player 2 takes a hit from an enemy, an enemy's shot and level 1's drill bits: only their own health goes down.
+  2. Player 2 beats an enemy well away from player 1 and picks up the coin.
+  3. Each player dies in turn and comes back beside the other, for a life from the shared pool. While one is down, enemies go for the other.
+  4. The Tin Man fight, started by player 2 and with player 1 walking off.
+  5. The sofa spring for player 2, and a hint read by player 2.
+  6. Pause, the end of the level and the results in split screen.
+  7. A Woody partner's look, and a real controller.
 - **Known gaps, in the order to take them:**
-  1. Projectiles (`particles::Event::Hurt`) and level hazards (level 1's vent and drill bits) check player 1 only, so player 2 can't be hurt by them.
-  2. Level 1's other player-2 hooks: the shelf plank, the see-saw and the lift.
-  3. The stage 4 "Not yet" list: shared counters drawn once across the top, speech boxes and course text across both views, creatures ignoring a down player, a down player 1 still collecting pickups.
-  4. Player 2 on the options' controls page (today only `coop-keys.txt`).
-  5. Every other level's co-op hook (triggers, races and bosses seeing player 2), one level at a time after the owner signs it off.
-  6. README section on co-op, after the owner signs co-op off.
-- **Never verified:** real controllers (the owner has none); how a Woody partner looks (checked by load logs and tests only, by the owner's rule); coming back after a death and the pause and exit screens in split screen, in a level.
+  1. Level 1's other player-2 hooks: the shelf plank, the see-saw and the lift.
+  2. Shared counters drawn once across the top, and speech boxes and course text across both views (today both views show them).
+  3. Player 2 on the options' controls page (today only `coop-keys.txt`).
+  4. Every other level's co-op hook (triggers, hazards, races and bosses seeing player 2), one level at a time after the owner signs it off. The level scripts' own hazards in levels 11 and 14 still check player 1 only.
+- **Never verified:** real controllers (the owner has none), and how a Woody partner looks (checked by load logs and tests only, by the owner's rule).
 
 The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz or a character from an installed play-as mod, with shared collectables, pause, exits and results. Online play comes later. The design that was agreed:
 
@@ -348,7 +385,7 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
 
 1. A fix to Buzz (`game.rs`), creatures or pickups applies to every player as it is. Don't add co-op special cases to it.
 2. Level scripts see player 1 in `Script::step`. Parts of a level that act on whoever touches them get a co-op hook in that level's `Script::step_partner` (run on each partner after each of their ticks; level 1 has the trampoline and the spring), and `Common::partners` gives scripts the partners' positions. Add a level's hooks only after the owner signs that level off.
-3. Every change to gameplay must leave the single-player replay digests unchanged, unless it changes behaviour on purpose. Run `sh local/digests/digest-all.sh target/claude/release/ts2-viewer.exe <out>` and compare with `local/digests/base/`. Do the same for `local/digests/r*.ts2in`, replayed with `digest:<file> replay:<rec> ff:1000`. The baseline is per machine (it comes from the owner's game data), and a deliberate change means a new baseline, noted in the commit.
+3. Every change to gameplay must leave the single-player replay digests unchanged, unless it changes behaviour on purpose. See [Replay digests](#replay-digests). A deliberate change means a new baseline, noted in the commit.
 4. Recordings without a `players` header line are single-player and read as they always did. Co-op recordings have `players 2` in the header and `pN down/up Key` lines for players after the first.
 
 **Stage 1, the engine holds several players: done (5 Dec 2026).**
@@ -410,7 +447,7 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
   - New tests: warp needs a second's hold and a partner on the ground; a down player comes back from the pool, or stays out with it empty; the select's split switch.
   - In level 1 with `--players 2` (a scripted run, positions from `?`): a 40-tick hold of player 2's warp did nothing and a 70-tick hold put them 6 units beside player 1. Then, after player 2 walked off, G held for 70 ticks put player 1 beside player 2.
   - The 18 single-player digests match the stage 1 baseline. (Level 14's run once exited non-zero after writing its shot, as level 11's did before; its digest is whole and matches.)
-- **Not yet:** the shared counters drawn once across the top (both views show them); speech boxes and course text across both views; creatures still go for a player who is down; a down player 1 can still collect pickups where he lies. Coming back after a death, and the pause and exit screens in split screen, are untested in a level (the rules are tested in `coop.rs`).
+- **Not yet:** the shared counters drawn once across the top (both views show them); speech boxes and course text across both views.
 
 **Fixes after the owner's stage 4 test (7 Dec 2026):**
 - **Each player hears their own surroundings:** sounds were all placed against player 1's camera, so player 2 far away heard nothing. Every player's camera is now an ear (`Ears`, `ear` in ts2-viewer.rs): a player's own sounds are heard from their own camera, and a sound in the world (creatures, scripts, jingles, pickups) from the nearer camera. Single-player has one ear, as before.
@@ -421,7 +458,7 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
 - **Checks:** `cargo test --release --workspace` with `TS2_GAME_DIR` set: 400 passed, 0 failed, 1 ignored. New tests: the camera mode's view bar and split row, the nearer ear, player 2 on the trampoline, player 2 starting the Tin Man fight. The 18 single-player digests match the stage 1 baseline.
 
 **Fixes after the owner's second stage 4 test (8 Dec 2026):**
-- **Separate health:** health was already kept per player, but a creature's attack routines (`Creatures::hurts`, such as the Tin Man's beam) were all given to player 1, even when the creature was after player 2 (in co-op `buzz` is the nearest player). So player 2 being hit cost player 1 health. A routine's hurt now goes to the player it was aimed at (`Creatures::hurt_buzz`, `partner_hurts`, handed out in the viewer). The pool of lives stays shared. Not changed: projectiles (`particles::Event::Hurt`) and level hazards (level 1's vent, drills) still check player 1 only, so they miss player 2.
+- **Separate health:** health was already kept per player, but a creature's attack routines (`Creatures::hurts`, such as the Tin Man's beam) were all given to player 1, even when the creature was after player 2 (in co-op `buzz` is the nearest player). So player 2 being hit cost player 1 health. A routine's hurt now goes to the player it was aimed at (`Creatures::hurt_buzz`, `partner_hurts`, handed out in the viewer). The pool of lives stays shared. (Projectiles and level 1's hazards followed on 19 Dec.)
 - **Tin Man fight with player 1 gone:** with the boss after player 2, his camera focus still went to player 1's camera, swinging player 1's view back to a fight he had walked away from, and his attacks hurt player 1. The focus now goes to the camera of the player he is after (`Creatures::focus_on`, `partner_focus`), and his attacks to them (above). Not reproduced in a test; the fix follows the code.
 - **Hints:** a hint (info pickup) player 2 touched placed player 1 at its spot. Pickup events now carry who collected them, and a scene a partner started places that partner (`Viewer::stage_partner`). A test has player 2 touch level 1's first hint; it fails without the fix (player 1 moved 8337 units).
 - **Room 3's spring (the sofa) for player 2:** a partner jumping and stomping onto it starts its count (`Level1::step_partner`, `spring_partner`), the count runs on wherever player 1 is, and at 7 it throws that partner (`spring_throw`). A test drives player 2's Numpad0 and Numpad1 onto it; it fails without the hook (only a jump's 315 units).
@@ -429,7 +466,30 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
 - **Split names:** the pause menu, the character select and the graphics page now say "vertical" (side by side) and "horizontal" (one above the other). `display.txt` keeps `split=side|stacked`.
 - **Checks:** `cargo test --release --workspace` with `TS2_GAME_DIR` set: 402 passed, 0 failed, 1 ignored. The 18 single-player digests match the stage 1 baseline.
 
-**Resume:** the owner's hand test of the 8 Dec fixes, then the known gaps in "Where it stands" above, in order.
+**Loose ends (19 Dec 2026), found by reviewing the code for places that only looked at player 1:**
+- **Shots, and coins dropped by enemies,** only touched player 1. `Particles::touch` now runs for every player who is up, and `Event::Hurt` says who was hit.
+- **Shots and coins far from player 1's camera** disappeared, so player 2 alone in another room met none. They now last near any player's camera (`Particles::other_cameras`).
+- **Homing shots** always steered at player 1. They now go for the nearest player who is up.
+- **Level 1's hot spot and drill bits** hurt player 2 as well (`Level1::step_partner`).
+- **A down player** is left alone by creatures and shots (`creatures::nearest_up`), and a down player 1 no longer collects pickups where he lies.
+- **Now tested in a level:** either player coming back after a death, staying down with no lives left, and pausing stopping both players and filling the window.
+- **Checks:** `cargo test --release --workspace` with `TS2_GAME_DIR` set: 429 passed, 0 failed, 1 ignored. The new viewer tests failed before the fixes (except the pause test, which is a guard). The homing, camera-distance and targeting rules have unit tests. The 18 single-player digests match the stage 1 baseline. Not hand-tested.
+
+**Resume:** the hand test in "Where it stands" above, then its known gaps, in order.
+
+### Custom levels progress
+
+The owner's request (Dec 2026): make it as easy as possible to add new, separate levels, instead of mods changing the game's own. Format and behaviour: [opents2-design.md](opents2-design.md), "Separate levels". Player's guide: [modding-levels.md](modding-levels.md).
+
+- **Built:** the level folder, menu, list, goals and best times; blank levels with `.glb` geometry, markers and surfaces; the launcher's Custom Levels page, which checks each level; "New level" in the editor; two example levels (Bunnyhop, moved from a scene file, and Training Yard).
+- **How it fits together:** the front end's `Screen::Custom`, `LoadingCustom` and `PlayCustom(n)`; the viewer's `load_with(.., custom)` builds the level and `finish_level` / `out_of_lives` return to the list. `campaign::CUSTOM + n` is its scene id there.
+- **Checks:** unit tests in `custom.rs`, `glb.rs` and `frontend.rs`; `a_custom_level_is_played_to_its_goal_and_recorded` (viewer: from the list to the goal and back with keys, campaign progress unchanged); `tests/training_yard.rs` (a bot finishes it; the pole, wire, ledge and floors work); `a_custom_level_is_edited` and `a_new_level_is_made_and_opened` (editor); `custom_level_starts` (the launcher's command lines against the real engine).
+- A level imported into and exported from Blender 5.1 (19 Dec 2026), with a 33-object sculpture of the owner's added, loads, draws and checks clean.
+- **Moving objects** (19 Dec 2026, asked for by the owner): an object whose node, or a parent, has location, rotation or scale keys in the `.glb` plays them in a loop (`glb::Motion`, drawn by `custom::Moving`). They are for show: not solid, and a warning says so unless they're named `ghost …`. Time is the level's ticks, so it stops with the pause menu. Bones and shape keys don't move. The editor shows them still. Checked with the owner's sculpture (six planets on turning pivots): screenshots 1.5 s apart show the planets further round and the rest unchanged.
+- The owner put a sculpture of their own into a level with Blender and played it (19 Dec 2026).
+- **Not verified:** Training Yard, the New level form and the launcher's Custom Levels page by hand, and the moment a moving object's animation starts again.
+- **Limits:** one player; no scripted missions, races, bosses, conversations or moving platforms in a blank level.
+- `examples/training_yard.rs` writes Training Yard's geometry.
 
 ### Level editor progress
 
@@ -465,7 +525,7 @@ The owner chose (Dec 2026) to make the editor a section of the launcher rather t
   - A changed piece also goes into the low-detail set, drawn far away, and its old low-detail twin is hidden. Where that set merges several pieces into one, a moved or deleted piece still shows from afar.
   - Checks: game-data tests on all 15 levels (pieces put where they already are keep their bounds; copied floors hold), editor tests (copy, resize, move, delete, undo, save, reopen; the panel's buttons clicked). In `ts2-viewer`, Level 2: Buzz stood on a raised copied floor, a copied fence stopped him, he walked off the edge; robots at 50%, 100% and 200%.
   - Not verified: the tab by hand, fighting resized creatures, bosses resized, copies in Level 4's rooms.
-- **Bunnyhop, a test of the tools: built and tested, the owner signed it off.** `mods/bunnyhop` is a rocket-boot course over Level 2, made of copied level pieces and added pickups. It needed the `[course]` table (`src/course.rs`), and added pickups are no longer locked behind a move.
+- **Bunnyhop, a test of the tools: built and tested, the owner signed it off.** `mods/bunnyhop` is a rocket-boot course over Level 2 (since Dec 2026 a separate level, `levels/bunnyhop`), made of copied level pieces and added pickups. It needed the `[course]` table (`src/course.rs`), and added pickups are no longer locked behind a move.
   - Checks: `tests/bunnyhop.rs` plays it with a bot, exactly and up to 2 ticks early or late: all 8 runs finish, in about 18 seconds. In `ts2-viewer`: the boots, hopping with Space held, the timer, falling and restarting, the finish (Buzz placed there).
   - Not verified: played by a person, so the difficulty and how the camera feels on the turns.
   - Gaps it showed: the editor has no controls for a course but its start; pieces can't be borrowed from other levels; the level's boundary walls aren't shown, though they stop Buzz at any height; no checkpoints; no speed gained from hopping or steering in the air, as Source has. A newer version of an example mod overwrites the player's edits to it.

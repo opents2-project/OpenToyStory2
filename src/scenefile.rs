@@ -568,6 +568,25 @@ pub fn load_scenes(mod_dirs: &[PathBuf], number: usize) -> Vec<Scene> {
         .collect()
 }
 
+/// Replaces each texture of `ngn` that `dir` has a `<name>.png` for (a custom level's
+/// `textures` folder). Returns the names replaced, and reports PNGs that can't be read.
+pub fn apply_texture_folder(ngn: &mut crate::formats::ngn::Ngn, dir: &Path) -> Vec<String> {
+    let files: Vec<PathBuf> = std::fs::read_dir(dir).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let mut done = Vec::new();
+    for path in files.iter().filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))) {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(t) = ngn.textures.iter_mut().find(|t| t.name.eq_ignore_ascii_case(&stem)) else { continue };
+        match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| decode_png(&b)) {
+            Ok(img) => {
+                t.bmp = crate::bmp::encode_rgba32(&img);
+                done.push(t.name.clone());
+            }
+            Err(e) => eprintln!("{}: {e}", path.display()),
+        }
+    }
+    done
+}
+
 /// Decodes a PNG to RGBA8.
 pub fn decode_png(bytes: &[u8]) -> Result<crate::bmp::Image, String> {
     let mut decoder = ::png::Decoder::new(std::io::Cursor::new(bytes));

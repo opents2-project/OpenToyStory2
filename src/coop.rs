@@ -8,7 +8,8 @@
 //!
 //! What the other players share is kept where it already was: pickups count in
 //! `pickups::Pickups` whoever collects them (`Pickups::collect_at`), and creatures target the
-//! nearest player (`Creatures::set_others`). Level scripts see player 1 only.
+//! nearest player who is up (`creatures::nearest_up`). Level scripts see player 1, except for what
+//! a level does in `Script::step_partner`.
 
 use crate::camera::Camera;
 use crate::game::{self, Input, Player, World};

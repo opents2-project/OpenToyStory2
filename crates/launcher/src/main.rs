@@ -46,9 +46,16 @@ enum Tab {
     Play,
     GameFiles,
     Mods,
+    Custom,
     LevelTester,
     Editor,
     About,
+}
+
+/// A mod's own level (`ts2::custom`): what is worth knowing about it, or why it can't be played.
+struct CustomLevel {
+    entry: ts2::custom::Entry,
+    check: Result<Vec<String>, String>,
 }
 
 struct Launcher {
@@ -60,6 +67,8 @@ struct Launcher {
     image: Option<(PathBuf, u64)>,
     copying: Option<DiscCopy>,
     found_mods: Vec<mods::Mod>,
+    /// The mods' own levels, and what is wrong with each; None until looked at.
+    customs: Option<Vec<CustomLevel>>,
     running: Option<(Child, &'static str)>,
     status: String,
     logo: Option<egui::TextureHandle>,
@@ -97,6 +106,7 @@ impl Launcher {
             image: None,
             copying: None,
             found_mods: Vec::new(),
+            customs: None,
             running: None,
             status,
             logo,
@@ -125,6 +135,7 @@ impl Launcher {
             self.config.examples.extend(copied);
         }
         self.found_mods = mods::scan(&paths::mods_dir());
+        self.customs = None;
         self.config.mods = mods::reconcile(&self.config.mods, &self.found_mods);
         self.save();
     }
@@ -152,6 +163,11 @@ impl Launcher {
         let characters: Vec<_> = self.found_mods.iter().filter(|m| m.manifest.as_ref().is_ok_and(|x| x.play_as.is_some())).map(|m| m.dir.clone()).collect();
         if !characters.is_empty() {
             plan.env.push(("OPENTS2_CHARACTERS", std::env::join_paths(characters).unwrap_or_default()));
+        }
+        // So does the menu's list of custom levels, with every mod's.
+        let levels: Vec<_> = self.found_mods.iter().map(|m| m.dir.clone()).filter(|d| d.join(ts2::custom::FOLDER).is_dir()).collect();
+        if !levels.is_empty() {
+            plan.env.push(("OPENTS2_LEVELS", std::env::join_paths(levels).unwrap_or_default()));
         }
         match plan.spawn(&paths::log_file()) {
             Ok(child) => {
@@ -226,11 +242,14 @@ impl Launcher {
                 (Tab::Play, "Play"),
                 (Tab::GameFiles, "Game Files"),
                 (Tab::Mods, "Mods"),
+                (Tab::Custom, "Custom Levels"),
                 (Tab::LevelTester, "Level Tester"),
                 (Tab::Editor, "Level Editor"),
                 (Tab::About, "About"),
             ] {
-                ui.selectable_value(&mut self.tab, tab, name);
+                if ui.selectable_value(&mut self.tab, tab, name).clicked() && tab == Tab::Custom {
+                    self.customs = None;
+                }
             }
         });
     }
@@ -306,7 +325,12 @@ impl Launcher {
             dirs.push(d);
         }
         let [x, y, z] = p.start.pos;
-        self.start(Mode::PlayFrom(p.level, dirs, format!("{x},{y},{z},{}", p.start.facing)), "Level Editor's game");
+        let at = format!("{x},{y},{z},{}", p.start.facing);
+        let mode = match p.custom {
+            Some(level) => Mode::Custom(level, dirs, Some(at)),
+            None => Mode::PlayFrom(p.level, dirs, at),
+        };
+        self.start(mode, "Level Editor's game");
     }
 
     fn game_files_tab(&mut self, ui: &mut egui::Ui) {
@@ -404,7 +428,7 @@ impl Launcher {
     fn mods_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading("Mods");
         ui.label("Each mod is a folder with a mod.toml, kept outside the game. Tick the ones you want, then Play Full Game Modded (here or on Play) or use the Level Tester. Later mods override earlier ones.");
-        ui.label("The engine loads play-as mods (one character at a time) and the Level Editor's mods. Replacing the game's files is coming later.");
+        ui.label("The engine loads play-as mods (one character at a time) and the Level Editor's mods. Separate levels are on the Custom Levels page, ticked or not. Replacing the game's files is coming later.");
         ui.horizontal(|ui| {
             ui.label(format!("Folder: {}", paths::mods_dir().display()));
             if ui.button("Open").clicked() {
@@ -481,6 +505,71 @@ impl Launcher {
         }
     }
 
+    /// The mods' own levels: every installed mod's, enabled or not.
+    fn custom_tab(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Custom Levels");
+        ui.label("Separate levels from your installed mods. They don't change the game's own levels or progress. They are also in the game's main menu.");
+        ui.horizontal(|ui| {
+            if ui.button("Check again").on_hover_text("After changing a level's files").clicked() {
+                self.refresh();
+            }
+            if ui.button("Make one…").on_hover_text("Opens the Level Editor: pick or make a mod, then New level").clicked() {
+                self.tab = Tab::Editor;
+            }
+            ui.hyperlink_to("How to make a level", ts2::custom::GUIDE);
+        });
+        ui.separator();
+        let game = self.config.game_dir.clone().filter(|_| self.game.is_ok());
+        let customs = self.customs.get_or_insert_with(|| {
+            let dirs: Vec<PathBuf> = self.found_mods.iter().map(|m| m.dir.clone()).collect();
+            let check = |e: &ts2::custom::Entry| match &game {
+                Some(g) => ts2::custom::check(e, g),
+                None => e.level.as_ref().map(|_| Vec::new()).map_err(Clone::clone),
+            };
+            ts2::custom::find(&dirs).into_iter().map(|entry| CustomLevel { check: check(&entry), entry }).collect()
+        });
+        if customs.is_empty() {
+            ui.label("None installed. A mod with levels goes in the mods folder (see Mods).");
+        }
+        let ready = game.is_some() && self.running.is_none();
+        let (mut play, mut show) = (None, None);
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            for c in customs.iter() {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(ready && c.check.is_ok(), play_button("▶  Play")).clicked() {
+                        play = Some(c.entry.dir.clone());
+                    }
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(c.entry.name()).strong());
+                            let by = c.entry.level.as_ref().map(|l| l.author.as_str()).unwrap_or_default();
+                            let by = if by.is_empty() { String::new() } else { format!("by {by}, ") };
+                            ui.weak(format!("{by}from {}", c.entry.from));
+                            if ui.small_button("Folder").clicked() {
+                                show = Some(c.entry.dir.clone());
+                            }
+                        });
+                        if let Some(d) = c.entry.level.as_ref().ok().map(|l| &l.description).filter(|d| !d.is_empty()) {
+                            ui.label(d);
+                        }
+                        match &c.check {
+                            Ok(notes) => notes.iter().for_each(|n| drop(ui.colored_label(ui.visuals().warn_fg_color, n))),
+                            Err(e) => drop(ui.colored_label(ui.visuals().error_fg_color, format!("Can't be played: {e}"))),
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
+        if let Some(dir) = show {
+            open_folder(&dir);
+        }
+        if let Some(dir) = play {
+            let mods = self.enabled_mod_dirs();
+            self.start(Mode::Custom(dir, mods, None), "Custom level");
+        }
+    }
+
     fn level_tester_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading("Level Tester");
         ui.label("Opens one level in a free camera. WASD flies, F plays as Buzz and back, Escape closes.");
@@ -552,10 +641,14 @@ impl eframe::App for Launcher {
             Tab::Play => self.play_tab(ui),
             Tab::GameFiles => self.game_files_tab(ui),
             Tab::Mods => self.mods_tab(ui),
+            Tab::Custom => self.custom_tab(ui),
             Tab::LevelTester => self.level_tester_tab(ui),
             Tab::Editor => {
                 let game = self.config.game_dir.clone().filter(|_| self.game.is_ok());
                 let r = self.editor.ui(ui, frame, game.as_deref(), &paths::mods_dir(), &mut self.config.level, self.running.is_some());
+                if let Some(d) = r.show {
+                    open_folder(&d);
+                }
                 if let Some(p) = r.play {
                     self.play_here(p);
                 }
