@@ -1,0 +1,16 @@
+# opents2 input v1
+level data/level05/level1.ngn
+camera active
+ticks 724
+0 down KeyW
+120 down Space
+130 up Space
+134 down Space
+144 up Space
+204 down KeyD
+264 up KeyD
+264 lmb 1
+304 lmb 0
+404 down KeyE
+424 up KeyE
+524 up KeyW

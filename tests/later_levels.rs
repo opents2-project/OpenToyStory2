@@ -488,9 +488,9 @@ impl Fight {
         p.tick(&l.world, stick, false, spin);
         parts.camera = p.pos_obj();
         parts.tick(&l.world, (p.pos_obj(), p.facing));
-        parts.touch(p.pos_obj(), p.spin > 0x14 || p.super_spinning());
+        parts.touch(0, p.pos_obj(), p.spin > 0x14 || p.super_spinning());
         for e in parts.events.drain(..).collect::<Vec<_>>() {
-            if let ts2::particles::Event::Hurt(at) = e {
+            if let ts2::particles::Event::Hurt { at, .. } = e {
                 let (b, h) = (p.pos_obj(), p.health);
                 p.hurt(ts2::boxes::angle12((b[0] - at[0]) as f32, (b[2] - at[2]) as f32), 3);
                 self.particle_hurts += (p.health < h) as usize;

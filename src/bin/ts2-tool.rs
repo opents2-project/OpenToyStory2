@@ -15,6 +15,9 @@ const OBJ_SCALE: f32 = 1.0 / 256.0;
 fn main() {
     let args: Vec<String> = env::args().collect();
     let result = match args.get(1).map(String::as_str) {
+        Some("new-level") if args.len() == 5 => new_level(Path::new(&args[2]), &args[3], &args[4]),
+        Some("check-level") if args.len() == 4 => check_level(Path::new(&args[2]), Path::new(&args[3])),
+        Some("level-kit") if args.len() == 3 => level_kit(Path::new(&args[2])),
         Some("audit-levels") if args.len() == 3 => audit_levels(Path::new(&args[2])),
         Some("scan-models") if args.len() == 3 => scan_models(Path::new(&args[2])),
         Some("export-obj") if args.len() == 4 => export_obj(Path::new(&args[2]), Path::new(&args[3])),
@@ -26,7 +29,7 @@ fn main() {
         Some("export-pose") if args.len() == 7 => export_pose(Path::new(&args[2]), &args[3], &args[4], &args[5], Path::new(&args[6])),
         _ => {
             eprintln!(
-                "usage:\n  ts2-tool audit-levels <game_dir>\n  ts2-tool scan-models <game_dir>\n  ts2-tool export-obj <file.all> <out.obj>\n  ts2-tool export-all <game_dir> <out_dir>\n  \
+                "usage:\n  ts2-tool new-level <mod_dir> <name> <base 1..15>\n  ts2-tool check-level <level_dir> <game_dir>\n  ts2-tool level-kit <game_dir>\n  ts2-tool audit-levels <game_dir>\n  ts2-tool scan-models <game_dir>\n  ts2-tool export-obj <file.all> <out.obj>\n  ts2-tool export-all <game_dir> <out_dir>\n  \
                  ts2-tool scan-ngn <game_dir>\n  ts2-tool export-level <file.ngn> <out_dir>\n  ts2-tool export-level-raw <file.ngn> <out_dir>   (meshes untransformed)\n  \
                  ts2-tool export-pose <file.ngn> <creature> <anim|all> <frame|all> <out_dir>
   ts2-tool anim-info <file.ngn> <creature>"
@@ -41,6 +44,46 @@ fn main() {
 }
 
 type Res = Result<(), Box<dyn std::error::Error>>;
+
+/// Deviation (mod): makes a blank level of a mod's own (`custom`), with the starter geometry.
+fn new_level(mod_dir: &Path, name: &str, base: &str) -> Res {
+    let dir = ts2::custom::create(mod_dir, name, base.parse()?, true)?;
+    println!("made {}", dir.display());
+    Ok(())
+}
+
+/// Deviation (mod): what each level lends a blank one built on it: the pickups, and the
+/// creatures that behave by themselves.
+fn level_kit(game: &Path) -> Res {
+    use ts2::pickups::Kind;
+    let kinds = [("coin", Kind::Coin), ("battery", Kind::Battery), ("life", Kind::Life), ("laser", Kind::Timer), ("discs", Kind::AmmoB), ("grapple", Kind::AmmoA), ("hover boots", Kind::HoverBoots), ("rocket boots", Kind::Launch), ("shield", Kind::Shield)];
+    for l in &ts2::campaign::LEVELS {
+        let path = l.path(game);
+        let base = ts2::custom::Base::read(&fs::read(path.with_extension("dat"))?);
+        let has: Vec<&str> = kinds.iter().filter(|(_, k)| base.pickup(*k).is_some()).map(|(n, _)| *n).collect();
+        let spawns: Vec<_> = ts2::formats::packets::parse(&fs::read(path.with_extension("raw"))?)?.iter().flat_map(ts2::formats::packets::spawns).collect();
+        let ngn = ts2::formats::ngn::parse(&fs::read(&path)?)?;
+        let names: Vec<&str> = ngn
+            .creatures
+            .iter()
+            .filter(|c| u8::try_from(c.id).is_ok_and(|id| ts2::scenefile::template(&spawns, id).is_some_and(|t| ts2::scenefile::stands_alone(&spawns[t]))))
+            .map(|c| c.name.as_str())
+            .collect();
+        println!("| {} | {} | {} | {} |", l.number, l.name, has.join(", "), names.join(", "));
+    }
+    Ok(())
+}
+
+/// Deviation (mod): says what is wrong with a mod's level.
+fn check_level(dir: &Path, game: &Path) -> Res {
+    let id = dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let problems = ts2::custom::check(&ts2::custom::Entry::read(id, dir.to_owned(), String::new()), game)?;
+    for p in &problems {
+        println!("- {p}");
+    }
+    println!("{}", if problems.is_empty() { "no problems found" } else { "it can be played, but look at these" });
+    Ok(())
+}
 
 fn model_files(game_dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
     let data = game_dir.join("data");

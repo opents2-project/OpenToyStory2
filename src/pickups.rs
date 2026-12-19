@@ -231,6 +231,8 @@ pub struct Pickups {
     /// Co-op (deviation): the other players' cameras (level units). A pickup near any
     /// player's camera is shown and can be collected; empty in single-player.
     others: Vec<[f32; 3]>,
+    /// Co-op: player 1 is down, and collects nothing until he's back.
+    pub first_down: bool,
 }
 
 impl Pickups {
@@ -291,6 +293,7 @@ impl Pickups {
         let sprites = (0..0x30u8).map(|i| exe.and_then(|e| sprite_def(e, i))).collect();
         let mut p = Pickups {
             others: Vec::new(),
+            first_down: false,
             items,
             sprites,
             coins: 0,
@@ -596,18 +599,20 @@ impl Pickups {
         }
         let mut events: Vec<Event> = returned.map(Event::Returned).into_iter().collect();
         self.tick_appearing(&mut events);
-        events.extend(self.collect_at(buzz));
+        if !self.first_down {
+            events.extend(self.collect_at(buzz));
+        }
         events
     }
 
-    /// Collection: around a point 230 units above Buzz's feet, in steps of 8 units. `tick`
-    /// runs it for player 1; co-op runs it for each other player after that (what they pick
-    /// up counts for both, as the counts are kept here).
     /// Co-op: the other players' cameras (level units) for the next `tick`'s visibility.
     pub fn set_other_cameras(&mut self, cameras: Vec<[f32; 3]>) {
         self.others = cameras;
     }
 
+    /// Collection: around a point 230 units above Buzz's feet, in steps of 8 units. `tick`
+    /// runs it for player 1; co-op runs it for each other player after that (what they pick
+    /// up counts for both, as the counts are kept here).
     pub fn collect_at(&mut self, buzz: [f32; 3]) -> Vec<Event> {
         let b = buzz.map(|v| v.floor() as i32);
         let mut events = Vec::new();

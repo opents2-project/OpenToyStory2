@@ -23,6 +23,7 @@ fn shoot(mode: Mode, frames: &str) -> Option<PathBuf> {
         Mode::Modded(_) => "modded".to_string(),
         Mode::LevelTester(n, _) => format!("level{n}"),
         Mode::PlayFrom(n, _, _) => format!("play{n}"),
+        Mode::Custom(..) => "custom".to_string(),
     };
     let shot = home.join(format!("{name}.png"));
     let _ = std::fs::remove_file(&shot);
@@ -51,6 +52,19 @@ fn modded_game_starts() {
 #[test]
 fn level_tester_starts() {
     shoot(Mode::LevelTester(4, vec![]), "30");
+}
+
+/// The example level, as the Custom Levels page and the editor's Play from here start it: the
+/// engine says so in its log, and that Buzz is where he was asked to be.
+#[test]
+fn custom_level_starts() {
+    let level = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/training-yard/levels/training-yard");
+    for (start, at) in [(None, "z"), (Some("0,-30,2560,90"), "2560.0")] {
+        let Some(shot) = shoot(Mode::Custom(level.clone(), vec![], start.map(str::to_owned)), "30") else { return };
+        let log = std::fs::read_to_string(shot.with_file_name("custom.log")).unwrap();
+        assert!(log.contains("custom level training-yard: Training Yard"), "{log}");
+        assert!(start.is_none() || log.lines().any(|l| l.starts_with("buzz at") && l.contains(at)), "{log}");
+    }
 }
 
 #[test]

@@ -8,8 +8,15 @@ Each folder is a mod: a `mod.toml` that names assets from your own Toy Story 2 i
 | `first-person` | First-Person Mod: Buzz in first person (Q) as a shooter. W/A/S/D run at full speed (strafing), Space jumps and double jumps, and ledges, zip lines, poles, the mantle, the hook and the boots work without leaving it; the mouse aims with no smoothing. His arms and laser stay; no glass helmet or breathing. |
 | `play-as-zurg-robot` | Plays as one of Zurg's red spring robots (level 1's hopping enemy, ZURG1): hold a direction to bounce along; Space is Buzz's full jump and double jump. No laser. |
 | `play-as-tinman` | Plays as the level 1 boss at full size: hold a direction to bounce along in low hops; touching enemies knocks them out. Camera further back. No laser. |
-| `bunnyhop` | A rocket-boot course in the sky over Andy's Neighborhood (level 2): run into the boots, hold Space to keep hopping and steer from platform to platform. Falling puts you back at the start. The run is timed. |
+| `bunnyhop` | A separate level (Custom Levels): a rocket-boot course in the sky over Andy's Neighborhood. Run into the boots, hold Space to keep hopping and steer from platform to platform. Falling puts you back at the start. The run is timed. |
+| `training-yard` | A separate level (Custom Levels) made of plain blocks: one of everything a level made in Blender can have. Find 8 coins, then climb the steps. |
 | `pit` | Elevator Hop (level 10): Buzz starts on a plank over a pit of 100 enemies, from six levels. Dying puts him back on the plank. |
+
+## Making a level
+
+A mod can hold separate levels of its own, in `levels/<folder>/level.toml`. See [Making your own level](../docs/modding-levels.md). They are in the game's main menu under "custom levels" and on the launcher's Custom Levels page, whether or not the mod is ticked.
+
+From a checkout: `ts2-viewer --custom mods\training-yard\levels\training-yard` plays one, `ts2-tool new-level <mod folder> <name> <base 1-15>` makes one and `ts2-tool check-level <level folder> <game folder>` says what's wrong with one.
 
 ## Trying one
 

@@ -348,14 +348,11 @@ impl Level1 {
                 self.spawns.push((v, 0x10, 10, 0, Some(life)));
             }
         }
-        let hot = [0xB74DC, 0x23F3E, -0x6634A];
-        if near(hot, buzz, 0x280) {
-            if near(hot, buzz, 30) {
-                player.hurt(0, 2);
-            }
+        if near(HOT_SPOT, buzz, 0x280) {
+            burn(player);
             if self.every(8) {
                 let spin = (self.rand() - 0x80) >> 3;
-                self.spawns.push((hot, 0x11, 10, spin, None));
+                self.spawns.push((HOT_SPOT, 0x11, 10, spin, None));
             }
         }
     }
@@ -721,8 +718,11 @@ impl Script for Level1 {
     }
 
     /// Co-op (level 1, the owner's request): the trampoline bounces any player.
-    fn step_partner(&mut self, world: &World, _specials: &mut Specials, partner: &mut Player) {
+    fn step_partner(&mut self, world: &World, specials: &mut Specials, partner: &mut Player) {
         self.trampoline(world.room_at(partner.pos), partner);
+        // The hazards that hurt whoever touches them.
+        burn(partner);
+        drill_touch(specials, partner);
         // Room 3's spring: a partner stomping onto it starts the count (player 1's step runs
         // it on), and at 7 it throws them.
         if self.spring_throw {
@@ -748,7 +748,6 @@ impl Level1 {
     /// cycle. They have no collision; touching means within 200 across and overlapping
     /// Buzz's height (450).
     fn drills(&mut self, specials: &mut Specials, player: &mut Player) {
-        let b = player.pos;
         for (k, &special) in DRILLS.iter().enumerate() {
             let Some(home) = specials.home_obj(special) else { continue };
             let phase = (self.clock as f32 / 180.0 + k as f32 / 3.0) * std::f32::consts::TAU;
@@ -756,10 +755,35 @@ impl Level1 {
             self.drill_lift[k] = lift;
             let at = [home[0] as f32 / 32.0, home[1] as f32 / 32.0 - lift, home[2] as f32 / 32.0];
             specials.set_pos(special, at.map(|v| v as i32));
-            let (dx, dz) = (b.x - at[0], b.z - at[2]);
-            if dx * dx + dz * dz < 200.0 * 200.0 && b.y > at[1] && b.y - 450.0 < at[1] + DRILL_LENGTH && player.hurt_timer == 0 {
-                player.hurt(crate::boxes::angle12(dx, dz), 3);
-            }
+            touch_drill(at, player);
         }
+    }
+}
+
+/// Hurts a player touching the drill bit at `at` (level units).
+fn touch_drill(at: [f32; 3], player: &mut Player) {
+    let b = player.pos;
+    let (dx, dz) = (b.x - at[0], b.z - at[2]);
+    if dx * dx + dz * dz < 200.0 * 200.0 && b.y > at[1] && b.y - 450.0 < at[1] + DRILL_LENGTH && player.hurt_timer == 0 {
+        player.hurt(crate::boxes::angle12(dx, dz), 3);
+    }
+}
+
+/// Co-op: the drill bits where player 1's tick left them, on another player.
+fn drill_touch(specials: &Specials, partner: &mut Player) {
+    for special in DRILLS {
+        if let Some(at) = specials.pos_obj(special) {
+            touch_drill(at.map(|v| v as f32 / 32.0), partner);
+        }
+    }
+}
+
+/// The hot spot by room 4's fountain (object units).
+const HOT_SPOT: [i32; 3] = [0xB74DC, 0x23F3E, -0x6634A];
+
+/// Within 30 × 256 of it a player is burnt (0x4071E0 mode 2).
+fn burn(player: &mut Player) {
+    if near(HOT_SPOT, player.pos_obj(), 30) {
+        player.hurt(0, 2);
     }
 }

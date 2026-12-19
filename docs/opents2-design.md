@@ -110,6 +110,7 @@ mods/<id>/
   models/<creature>.gltf           replaces a creature's meshes (same node names)
   sounds/<id>.wav                  replaces a sound effect or voice
   scenes/levelNN.toml              editor changes for that level (§4)
+  levels/<folder>/level.toml       a separate level (§4, "Separate levels")
   scripts/*.rhai                   behaviour changes (phase 3; language to decide)
 ```
 
@@ -199,6 +200,25 @@ Implemented in `src/scenefile.rs` (Dec 2026, milestones 2, 3 and 5). This replac
 separate `[[move]]` / `[[remove]]` tables with one entry per object. Paths (`level.dat` lists)
 aren't editable yet. The engine applies these after loading the level's original lists, so they
 survive game updates and combine with other mods in load order.
+
+### Separate levels
+
+Dec 2026 (the owner's request): a mod can add levels instead of changing the game's. The player's
+guide is [modding-levels.md](modding-levels.md); the code is `src/custom.rs` and `src/glb.rs`.
+
+- `mods/<id>/levels/<folder>/level.toml` holds the name, the `base` level (1 to 15), `blank`,
+  `geometry` (a `.glb`), `music`, `lives` and `[goal]`, then the scene file's tables above. Its id is
+  `<mod id>/<folder>`.
+- The level runs in its base's scene, read from the player's own game, so nothing of the game's is in
+  the mod. `blank` hides the base's pieces, collision, creatures, pickups and script, and leaves its
+  sky, music, sounds and models to borrow.
+- The `.glb` is drawn and collided with as it is. Object names make markers (start, goal, pickups,
+  creatures, poles, ledges, zip lines, hooks), and material names make surfaces.
+- Scenes apply in this order: what empties the base, the markers, the file's tables. Other mods'
+  scene and texture changes to the base don't apply.
+- Every installed mod's levels are listed, enabled or not (`OPENTS2_LEVELS`). Best times go in
+  `custom-levels.toml` beside the saves; the game's saves aren't touched.
+- The editor edits the tables and replaced textures only. The geometry is Blender's.
 
 Decided Dec 2026: the editor is a section of the launcher ("Level Editor"), not a separate
 program. Its code is its own library, `crates/editor` (`opents2-editor`), built on the engine

@@ -27,6 +27,7 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 - **Made for modern PCs.** It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
 - **Your saves still work.** Saves use the original game's format, so you can carry them over in either direction.
 - **A friendly launcher.** It finds your installed game for you, sets up the music and movies from your disc or disc image, and lets you jump straight into any level.
+- **Two players (coming in the next release).** Local split-screen co-op; see [below](#co-op).
 - **Mods.** Play as Woody with a revolver, as one of Zurg's bouncing robots or as the giant Tin Man boss, or turn first person into a full shooter. You turn mods on and off with a tick box.
 
 ![The OpenToyStory2 launcher](assets/readme/ui.jpg)
@@ -81,6 +82,22 @@ Your settings and mods are kept in `%APPDATA%\OpenToyStory2` and your saves in `
 
 You can change the buttons, and the keyboard keys, under Options, Configure Controller.
 
+### Co-op:
+
+Local split-screen co-op isn't in the 0.2.0 download; it's coming in the next release. It's still being tested, and not every gadget in the levels works for player 2 yet.
+
+Pick **co op** in the main menu. Each player presses jump to join, left or right to choose a character (Buzz, or Woody if you have the Play as Woody mod), and jump again when ready. Up or down switches how the screen is split. You share coins and lives, and have your own health.
+
+| Player 2 | What it does |
+|---|---|
+| Arrow keys | Move |
+| Numpad 0 | Jump |
+| Numpad 1 | Spin attack; in the air, stomp |
+| Numpad 2 | Fire the wrist laser |
+| Hold Numpad 3 | Warp to the other player |
+
+Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in `%APPDATA%\ts2-rust`; it appears the first time you play co-op.
+
 ## Mods:
 
 Mods come with the launcher. Open the **Mods** tab, tick the ones you want and press **Play Full Game Modded**. You can also try them on a single level with the **Level Tester**.
@@ -93,6 +110,8 @@ Mods come with the launcher. Open the **Mods** tab, tick the ones you want and p
 | **Play as the Tin Man** | Stomp around as the giant level 1 boss and knock out anything you walk into. |
 
 Want to make your own? Mods are small text files that point at the game's own characters and objects. See the [modding guide](mods/README.md).
+
+Coming in the next release: you can also [make your own level](docs/modding-levels.md): build it in Blender, or change a copy of one of the game's levels in the launcher's editor. Custom levels are separate, so the original ones stay as they are.
 
 ![The Play as Woody mod](assets/readme/modgameplay.png)
 

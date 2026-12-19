@@ -1,4 +1,11 @@
-# Made with the OpenToyStory2 level editor. Indices are positions in the level's own lists.
+# A course in the sky over the game's level 2. How to make a level:
+# https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
+name = "Bunnyhop"
+author = "lewiloon2k"
+description = "Run into the rocket boots, hold jump and steer from platform to platform. Fall and you start again."
+base = 2
+
+# The rest is the level editor's. Indices are positions in the base level's own lists.
 
 [[new_pickup]]
 pos = [-10800, -21130, -10500]

@@ -1,8 +1,8 @@
 id = "bunnyhop"
 name = "Bunnyhop"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["lewiloon2k"]
-description = "A rocket-boot bunnyhop course in the sky over Andy's Neighborhood (level 2). Hold jump and steer. Fall and you start again."
+description = "A separate level (see Custom Levels): a rocket-boot bunnyhop course in the sky over Andy's Neighborhood. Hold jump and steer. Fall and you start again."
 engine = "0.1"
 
 [editor]
