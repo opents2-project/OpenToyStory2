@@ -84,6 +84,15 @@ fn gather_characters(loaded: &[ts2::modding::Mod], listed: Option<&std::ffi::OsS
     out
 }
 
+/// Deviation (mod): the mods' own levels (`custom`): those of every mod loaded and of each the
+/// launcher lists in `OPENTS2_LEVELS` (installed, not necessarily enabled), and the one given
+/// to `--custom` by its folder.
+static CUSTOM_LEVELS: std::sync::OnceLock<Vec<ts2::custom::Entry>> = std::sync::OnceLock::new();
+
+fn custom_levels() -> &'static [ts2::custom::Entry] {
+    CUSTOM_LEVELS.get().map_or(&[], Vec::as_slice)
+}
+
 /// The play-as creatures co-op offers after Buzz.
 const COOP_CHARACTERS: [&str; 1] = ["WOODY"];
 
@@ -1175,6 +1184,10 @@ struct Viewer {
     placed: Option<ts2::scenefile::Start>,
     /// Deviation (mod): the course scene files put in this level.
     course: Option<ts2::course::Run>,
+    /// Deviation (mod): the mod's own level being played (`custom`).
+    own: Option<ts2::custom::Run>,
+    /// Deviation (mod): the things in it that move by themselves.
+    moving: Vec<ts2::custom::Moving>,
     /// Animation indices for idle, run and jump. Placeholders until the real ones are identified.
     /// Buzz's move table from toy2.exe; drives his animations in play mode.
     buzz: Option<buzz::BuzzAnimator>,
@@ -1372,6 +1385,8 @@ struct Front {
     track: Option<usize>,
     /// Deviation (co-op): the device that claimed each seat at the character select.
     devices: [ts2::coop::Device; 2],
+    /// Deviation (mod): `--start` with `--custom`: where the first level played starts.
+    start_at: Option<ts2::scenefile::Start>,
 }
 
 fn depth_view(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
@@ -2474,7 +2489,12 @@ impl Viewer {
         if std::mem::take(&mut self.out_of_lives)
             && let Some(f) = self.front.as_mut()
         {
-            f.state.game_over();
+            // Deviation (mod): a mod's level costs the game nothing: back to the list.
+            if self.own.is_some() {
+                f.state.custom_over(None);
+            } else {
+                f.state.game_over();
+            }
             self.player = None;
             self.coop = None;
         }
@@ -2952,6 +2972,11 @@ impl Viewer {
             self.rocket_on |= player.rocket > 0;
             self.particles.buzz_vel = player.vel;
             self.particles.camera = cam_game.map(|v| (v * 32.0) as i32);
+            if let Some(c) = self.coop.as_ref() {
+                self.particles.other_cameras = c.partners.iter().map(|q| q.camera.position().to_array().map(|v| (v * 32.0) as i32)).collect();
+                self.particles.others = c.positions();
+                self.particles.first_down = player.health < 0;
+            }
             for _ in 0..ticks {
                 if let Some(cr) = self.creatures.as_ref() {
                     self.particles.aims = cr.aims();
@@ -3010,7 +3035,13 @@ impl Viewer {
                         }
                     }
                 }
-                self.particles.touch(player.pos_obj(), player.spin > 0x14 || player.super_spinning());
+                // (Co-op: a player 1 down and waiting to come back touches nothing.)
+                if self.coop.is_none() || player.health >= 0 {
+                    self.particles.touch(0, player.pos_obj(), player.spin > 0x14 || player.super_spinning());
+                }
+                for (n, q) in self.coop.iter().flat_map(|c| &c.partners).enumerate().filter(|(_, q)| q.player.health >= 0) {
+                    self.particles.touch(n + 1, q.player.pos_obj(), q.player.spin > 0x14 || q.player.super_spinning());
+                }
                 self.lasers.tick();
                 let coins = self.pickups.as_ref().map_or(0, |p| p.coins);
                 let now = [player.lives, player.health, coins];
@@ -3072,6 +3103,7 @@ impl Viewer {
                     }
                     if let Some(c) = self.coop.as_ref() {
                         cr.set_others(&c.positions());
+                        cr.first_down = player.health < 0;
                         let cams: Vec<[i32; 3]> = c.partners.iter().map(|q| q.camera.position().to_array().map(|v| (v * 32.0) as i32)).collect();
                         cr.set_other_cameras(&cams);
                     }
@@ -3329,10 +3361,17 @@ impl Viewer {
                 }
             }
             // Deviation (mod): a scene file's course.
-            if let Some(c) = self.course.as_mut()
-                && c.tick(player, ticks)
-                && let Some(a) = self.audio.as_ref()
-            {
+            let mut finished = self.course.as_mut().is_some_and(|c| c.tick(player, ticks));
+            // Deviation (mod): a mod's own level: its goal, and leaving once it's met.
+            if let Some(o) = self.own.as_mut() {
+                let coins = self.pickups.as_ref().map_or(0, |p| p.coins);
+                match o.tick(player, coins, ticks, finished) {
+                    ts2::custom::Step::Finished => finished = true,
+                    ts2::custom::Step::Leave => self.level_ended = true,
+                    ts2::custom::Step::Playing => {}
+                }
+            }
+            if finished && let Some(a) = self.audio.as_ref() {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
             }
             // Death (0x52B7DC = 2): after the countdown, back at the start with a life fewer.
@@ -3430,9 +3469,15 @@ impl Viewer {
                             self.jingles.push(Jingle { steps: a.bank.jingle(-1).iter().take(1).copied().collect(), next: 0, timer: 0, pos });
                         }
                     }
-                    ts2::particles::Event::Hurt(at) => {
-                        let b = player.pos_obj();
-                        player.hurt(ts2::boxes::angle12((b[0] - at[0]) as f32, (b[2] - at[2]) as f32), 3);
+                    ts2::particles::Event::Hurt { who, at } => {
+                        // Co-op: whoever it touched.
+                        let hit = match who.checked_sub(1) {
+                            None => Some(&mut *player),
+                            Some(n) => self.coop.as_mut().and_then(|c| c.partners.get_mut(n)).map(|q| &mut q.player),
+                        };
+                        let Some(hit) = hit else { continue };
+                        let b = hit.pos_obj();
+                        hit.hurt(ts2::boxes::angle12((b[0] - at[0]) as f32, (b[2] - at[2]) as f32), 3);
                     }
                     ts2::particles::Event::HitCreature { slot, angle } => {
                         if let Some(cr) = self.creatures.as_mut() {
@@ -3469,11 +3514,11 @@ impl Viewer {
                     // Co-op: pickups near any player's camera are there to collect.
                     if let Some(c) = self.coop.as_ref() {
                         pk.set_other_cameras(c.partners.iter().map(|q| q.camera.position().to_array()).collect());
+                        pk.first_down = player.health < 0;
                     }
                     #[allow(unused_mut)]
                     let mut evs = pk.tick(player.pos.to_array(), cam_game);
-                    // Co-op: what the others pick up counts for everyone. (Health they pick up
-                    // still goes to player 1 until the shared rules, stage 4.)
+                    // Co-op: what the others pick up counts for everyone.
                     // Health is each player's own: what a partner picks up heals them.
                     let mut evs: Vec<(Option<usize>, ts2::pickups::Event)> = evs.into_iter().map(|e| (None, e)).collect();
                     if let Some(c) = self.coop.as_mut() {
@@ -3705,6 +3750,10 @@ impl Viewer {
                             // The level is over (0x52B7DC): the front end takes it from here.
                             self.token_seq = 0;
                             self.level_ended = true;
+                            // Deviation (mod): that finishes a mod's level with no goal of its own.
+                            if let Some(o) = self.own.as_mut().filter(|o| o.goal.is_none()) {
+                                o.done = Some(0);
+                            }
                         } else if self.token_timer < 0 {
                             println!("level complete (the original leaves the level here; started on one level, play carries on)");
                             self.token_seq = 0;
@@ -4112,6 +4161,13 @@ impl Viewer {
             s.pos = self.interp.special(id, s.pos);
             scene::merge(out, scene::special_batches(&self.ngn, &s, &mut special_bb[far as usize]));
         }
+        // Deviation (mod): a mod's level's own moving things.
+        if !gfx.isolate {
+            let time = (self.ticks_run as f64 + self.interp.alpha as f64) / 60.0;
+            for m in &self.moving {
+                scene::merge(&mut special_near, m.batches(time as f32));
+            }
+        }
         gfx.specials = [upload(&gfx.device, &special_near, gfx.texture_bgs.len() - 1), upload(&gfx.device, &special_far, gfx.texture_bgs.len() - 1)];
         if self.show_collision
             && !gfx.isolate
@@ -4158,7 +4214,9 @@ impl Viewer {
                 if let Some([w, h]) = self.view_fraction {
                     ts2::hud::fit_view(&mut q, w, h, 0.75);
                 }
-                for (k, line) in self.course.iter().flat_map(|c| c.text()).enumerate() {
+                let own = self.own.iter().flat_map(|o| o.text()).collect::<Vec<_>>();
+                let course = self.course.iter().filter(|_| self.own.as_ref().is_none_or(|o| o.done.is_none())).flat_map(|c| c.text());
+                for (k, line) in course.chain(own).enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0x10 + 12 * k as i32, &line, [0x80, 0x80, 0]);
                 }
                 if let Some(c) = self.script.as_ref().and_then(|l| l.cutscene.as_ref()) {
@@ -4385,8 +4443,7 @@ impl Viewer {
         if let Some(f) = &self.front {
             match f.state.screen {
                 ts2::frontend::Screen::Title if code == KeyCode::Escape => return true,
-                ts2::frontend::Screen::Play(_) if code == KeyCode::KeyF => {}
-                ts2::frontend::Screen::Play(_) => {}
+                s if s.playing() => {}
                 _ => return false,
             }
             if matches!(code, KeyCode::Escape | KeyCode::KeyF) {
@@ -5373,6 +5430,23 @@ impl Viewer {
                     l.abilities |= abilities;
                 }
             }
+            // Deviation (mod): a mod's level has lives of its own, and every ability.
+            ts2::frontend::Screen::PlayCustom(n) => {
+                let start = f.start_at.take();
+                if let Some(s) = start {
+                    self.placed = Some(s);
+                    self.start = Some(player_start(s));
+                }
+                self.toggle_play();
+                if let Some(p) = self.player.as_mut() {
+                    p.lives = custom_levels().get(n).and_then(|e| e.level.as_ref().ok()?.lives).unwrap_or(5).clamp(1, 99);
+                    self.hud_last[0] = p.lives;
+                }
+                if let Some(l) = self.script.as_mut() {
+                    l.abilities = 0xFF;
+                    self.abilities_shown = 0;
+                }
+            }
             _ => {}
         }
     }
@@ -5380,10 +5454,18 @@ impl Viewer {
     /// Loads internal scene `id` in place of this one, keeping the window and the front end.
     fn switch_scene(&mut self, scene: (usize, u8)) {
         let Some(mut front) = self.front.take() else { return };
-        let path = ts2::campaign::variant_path(&front.game, scene.0, scene.1);
+        // Deviation (mod): a mod's own level runs in its base level's scene.
+        let custom = match front.state.screen {
+            ts2::frontend::Screen::PlayCustom(n) => custom_levels().get(n),
+            _ => None,
+        };
+        let path = match custom {
+            Some(e) => ts2::campaign::scene_path(&front.game, e.level.as_ref().map_or(1, |l| l.base_id())),
+            None => ts2::campaign::variant_path(&front.game, scene.0, scene.1),
+        };
         // Co-op: a level for two loads each player's character.
         let cast = (front.state.coop && matches!(front.state.screen, ts2::frontend::Screen::Play(_))).then_some(front.state.picks);
-        match load_with(&path.to_string_lossy(), None, cast) {
+        match load_with(&path.to_string_lossy(), None, cast, custom) {
             Ok(mut next) => {
                 let attached = self.gfx.is_some();
                 let window = self.gfx.take().and_then(|g| g.window);
@@ -5409,7 +5491,8 @@ impl Viewer {
                 }
                 self.enter_front_scene();
                 if let (Some(f), Some(track)) = (self.front.as_mut(), track)
-                    && !matches!(f.state.screen, ts2::frontend::Screen::Play(_) | ts2::frontend::Screen::Demo(_) | ts2::frontend::Screen::Loading(_))
+                    && !f.state.screen.playing()
+                    && !matches!(f.state.screen, ts2::frontend::Screen::Demo(_) | ts2::frontend::Screen::Loading(_) | ts2::frontend::Screen::LoadingCustom(_))
                 {
                     f.track = Some(track);
                     if let Some(a) = self.audio.as_mut() {
@@ -5420,6 +5503,10 @@ impl Viewer {
             }
             Err(e) => {
                 eprintln!("{e}");
+                // Deviation (mod): a mod's level that won't load goes back to the list.
+                if custom.is_some() {
+                    front.state.custom_over(Some(e));
+                }
                 self.front = Some(front);
             }
         }
@@ -5430,7 +5517,7 @@ impl Viewer {
         use ts2::frontend::{Event, Pad, Screen};
         self.show_controls();
         let Some(f) = self.front.as_mut() else { return };
-        if matches!(f.state.screen, Screen::Play(_) | Screen::Demo(_)) {
+        if f.state.screen.playing() || matches!(f.state.screen, Screen::Demo(_)) {
             return;
         }
         let bits = [
@@ -5515,7 +5602,7 @@ impl Viewer {
             self.set_display(d);
         }
         let Some(f) = self.front.as_mut() else { return };
-        let want = (f.state.screen.scene(&f.state.tables), f.state.screen.variant());
+        let want = (f.state.scene(), f.state.screen.variant());
         if want != f.scene && f.state.screen != Screen::Quit {
             self.switch_scene(want);
             return;
@@ -5544,6 +5631,21 @@ impl Viewer {
     /// quit: to the main menu (0x52B7DC = 4).
     fn finish_level(&mut self, quit: bool) {
         let Some(f) = self.front.as_mut() else { return };
+        // Deviation (mod): a mod's level: its best time goes in a file of its own, and the
+        // game's progress isn't touched.
+        if let ts2::frontend::Screen::PlayCustom(n) = f.state.screen {
+            if let Some(o) = self.own.as_ref().filter(|o| !quit && o.done.is_some())
+                && let Some(e) = custom_levels().get(n)
+                && f.state.records.finished(&e.id, o.time)
+                && let Err(err) = f.state.records.write(&f.state.save_dir)
+            {
+                eprintln!("{}: {err}", ts2::custom::Records::path(&f.state.save_dir).display());
+            }
+            f.state.custom_over(None);
+            self.player = None;
+            self.coop = None;
+            return;
+        }
         let ts2::frontend::Screen::Play(n) = f.state.screen else { return };
         let id = f.state.tables.order.get(n - 1).copied().unwrap_or(0);
         let boss = self.pickups.as_ref().is_some_and(|p| p.token_ids.is_empty());
@@ -5985,6 +6087,17 @@ fn main() {
             process::exit(2);
         }
     }
+    // Deviation (mod): `--custom <mod id>/<level folder>`, or the folder itself: the game, at
+    // that level of a mod's own.
+    let mut custom_arg = None;
+    if let Some(i) = args.iter().position(|a| a == "--custom") {
+        let words: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
+        custom_arg = words.get(1).cloned();
+        if custom_arg.is_none() {
+            eprintln!("--custom requires a level: <mod id>/<folder>, or the path of its folder");
+            process::exit(2);
+        }
+    }
     let mut record_input = None;
     if let Some(i) = args.iter().position(|a| a == "--record-input") {
         let words: Vec<String> = args.drain(i..(i + 2).min(args.len())).collect();
@@ -6020,6 +6133,25 @@ fn main() {
     match loaded {
         Ok(mods) => {
             let _ = CHARACTERS.set(gather_characters(&mods, env::var_os("OPENTS2_CHARACTERS").as_deref()));
+            let mut dirs: Vec<std::path::PathBuf> = mods.iter().map(|m| m.dir.clone()).collect();
+            dirs.extend(ts2::modding::mod_dirs(env::var_os("OPENTS2_LEVELS").as_deref(), &[]));
+            let mut levels = ts2::custom::find(&dirs);
+            if let Some(dir) = custom_arg.as_ref().map(std::path::PathBuf::from).filter(|d| d.join(ts2::custom::FILE).is_file()) {
+                let id = dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                custom_arg = Some(match levels.iter().find(|l| same_folder(&l.dir, &dir)) {
+                    Some(l) => l.id.clone(),
+                    None => {
+                        levels.push(ts2::custom::Entry::read(id.clone(), dir, String::new()));
+                        id
+                    }
+                });
+            }
+            for l in &levels {
+                if let Err(e) = &l.level {
+                    eprintln!("custom level {}: {e}", l.id);
+                }
+            }
+            let _ = CUSTOM_LEVELS.set(levels);
             let _ = MODS.set(mods);
         }
         Err(e) => {
@@ -6060,6 +6192,24 @@ fn main() {
         let mut front = ts2::frontend::FrontEnd::new(ts2::frontend::Tables::read(&exe));
         front.characters = std::iter::once("buzz".to_string()).chain(characters().iter().map(character_name)).collect();
         front.picks = load_picks();
+        front.custom = custom_levels()
+            .iter()
+            .map(|e| {
+                let l = e.level.as_ref().ok();
+                let by = l.map(|l| l.author.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| e.from.clone());
+                ts2::frontend::CustomRow { id: e.id.clone(), name: e.name().to_owned(), by, base: l.map_or(1, |l| l.base_id()), broken: l.is_none() }
+            })
+            .collect();
+        front.records = ts2::custom::Records::read(&front.save_dir);
+        if let Some(id) = &custom_arg {
+            match front.custom.iter().position(|c| c.id == *id && !c.broken) {
+                Some(n) => front.start_custom(n),
+                None => {
+                    eprintln!("--custom: there is no playable level {id}");
+                    process::exit(2);
+                }
+            }
+        }
         // New saves start with the controls and settings of the game's slot 0.
         front.defaults = fs::read(game.join("data").join("Toy200.sav")).ok().and_then(|b| ts2::save::Save::parse(&b)).map(|s| s.state).unwrap_or_default();
         println!("saves: {}", front.save_dir.display());
@@ -6068,7 +6218,7 @@ fn main() {
             eprintln!("{e}");
             process::exit(1);
         });
-        viewer.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2] });
+        viewer.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2], start_at });
         viewer.enter_front_scene();
         println!("front end: arrows or WASD move, Space or Enter picks, Escape goes back");
         viewer.players = players;
@@ -6080,7 +6230,7 @@ fn main() {
         eprintln!("usage: ts2-viewer [game_dir]\n       ts2-viewer <path\\to\\levelNN\\level.ngn> [creature]\n       ts2-viewer --level <1..15> [game_dir]");
         process::exit(2);
     };
-    let viewer = load_with(path, args.get(2).map(String::as_str), (players > 1).then(load_picks));
+    let viewer = load_with(path, args.get(2).map(String::as_str), (players > 1).then(load_picks), None);
     let mut viewer = viewer.unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
@@ -6114,18 +6264,24 @@ fn main() {
     run(viewer, shot);
 }
 
+/// The same folder, however it's written.
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 fn player_start(s: ts2::scenefile::Start) -> exe::PlayerStart {
     exe::PlayerStart { pos: s.pos, angle: (s.facing / 360.0 * 4096.0) as i16 }
 }
 
 /// Loads a level (or a front-end scene) from its `.ngn` and the files beside it.
 fn load(path: &str, creature: Option<&str>) -> Result<Viewer, String> {
-    load_with(path, creature, None)
+    load_with(path, creature, None, None)
 }
 
 /// [`load`], and with `cast` (co-op) each player's character (`characters()` index + 1, 0:
-/// Buzz) in place of the play-as mod in force.
-fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Result<Viewer, String> {
+/// Buzz) in place of the play-as mod in force. Deviation (mod): with `custom`, a mod's own
+/// level, whose base `path` is.
+fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custom: Option<&ts2::custom::Entry>) -> Result<Viewer, String> {
     let bytes = fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let mut ngn = ngn::parse(&bytes).map_err(|e| format!("cannot parse {path}: {e}"))?;
     // The original keeps one texture table that each scene's file only partly fills, so the
@@ -6144,8 +6300,23 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
     // mods (src/scenefile.rs), by the launcher's level number.
     let mod_dirs: Vec<std::path::PathBuf> = MODS.get().map_or_else(Vec::new, |m| m.iter().map(|m| m.dir.clone()).collect());
     let campaign_no = exe::level_number(std::path::Path::new(path)).and_then(ts2::campaign::number_of);
-    let scenes = campaign_no.map_or_else(Vec::new, |n| ts2::scenefile::load_scenes(&mod_dirs, n));
-    if let Some(n) = campaign_no {
+    // Deviation (mod): a mod's own level has its own files, and takes none of the changes mods
+    // make to its base.
+    let beside = |ext: &str| fs::read(scene_file(std::path::Path::new(path), ext)).unwrap_or_default();
+    let own = custom.map(|e| ts2::custom::load(e, &beside("dat")).map_err(|m| format!("custom level {}: {m}", e.id))).transpose()?;
+    let blank = own.as_ref().is_some_and(|l| l.file.blank);
+    let scenes = match &own {
+        Some(l) => {
+            println!("custom level {}: {} ({} pieces, {} triangles to stand on)", l.entry.id, l.file.name, l.built.meshes.len(), l.built.solids.len());
+            for w in l.problems() {
+                eprintln!("custom level {}: {w}", l.entry.id);
+            }
+            ts2::scenefile::apply_texture_folder(&mut ngn, &l.entry.dir.join("textures"));
+            l.scenes(&beside("raw"), &beside("dat"))
+        }
+        None => campaign_no.map_or_else(Vec::new, |n| ts2::scenefile::load_scenes(&mod_dirs, n)),
+    };
+    if let Some(n) = campaign_no.filter(|_| own.is_none()) {
         let replaced = ts2::scenefile::apply_texture_overrides(&mut ngn, &mod_dirs, n);
         if !replaced.is_empty() {
             println!("textures from mods: {}", replaced.join(", "));
@@ -6160,10 +6331,18 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
         guests.gather(&mut ngn, game, &scenes);
     }
     // Deviation (mod): level pieces scene files add or change.
+    let base_sizes = ts2::custom::sizes(&ngn);
     let (solids, warnings) = ts2::pieces::apply(&mut ngn, &scenes);
     for w in warnings {
         eprintln!("scene file: {w}");
     }
+    if let Some(l) = &own {
+        if blank {
+            ts2::custom::hide_base(&mut ngn, &base_sizes);
+        }
+        l.built.add_to(&mut ngn);
+    }
+    let moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
     // Deviation (mod): a play-as creature's textures join the level's table before it is uploaded.
     let game_root = std::path::Path::new(path).ancestors().nth(3);
     let (play_as, partner_looks) = match cast {
@@ -6227,17 +6406,26 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
     let mut pickups = exe::level_number(level_path).and_then(|lv| {
         let dat = fs::read(scene_file(level_path, "dat")).ok()?;
         match ts2::scenefile::pickups(lv, &dat, game_exe.as_ref(), &scenes) {
-            Ok((p, _)) => Some(p),
+            Ok((mut p, listed)) => {
+                if blank {
+                    ts2::custom::blank_pickups(&mut p, listed);
+                }
+                Some(p)
+            }
             Err(e) => {
                 println!("no pickups: {e}");
                 None
             }
         }
     });
-    let specials = ts2::specials::Specials::new(&ngn);
+    let mut specials = ts2::specials::Specials::new(&ngn);
+    if blank {
+        // (The pickups' own are copied, and the copies show.)
+        specials.objects.values_mut().for_each(|s| s.hidden = true);
+    }
     // Camera models are specials, excluded here and controlled by first-person mode.
     // Zone 0 also includes houses, fences and the tree in the neighbourhood.
-    let room_level = exe::level_number(std::path::Path::new(path)).filter(|lv| ROOM_CULLED_LEVELS.contains(lv));
+    let room_level = exe::level_number(std::path::Path::new(path)).filter(|lv| !blank && ROOM_CULLED_LEVELS.contains(lv));
     let (sets, cull) = match room_level {
         Some(lv) => {
             let (sets, batch_rooms, billboard_rooms) = level_sets_by_room(&ngn, &specials);
@@ -6249,6 +6437,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
     let LevelSets { near: level, two_sided: level_two_sided, decal: level_decal, far: level_far, far_two_sided: level_far_two_sided, near_bb, far_bb } = sets;
     // Collision: the original's TERRAIN.ALL / TERR1.ALL next to the level, else the render mesh.
     let terrain = ts2::formats::terrain::path_for(std::path::Path::new(path))
+        .filter(|_| !blank)
         .and_then(|p| std::fs::read(&p).ok().map(|b| (p, b)))
         .and_then(|(p, b)| match ts2::formats::terrain::parse(&b) {
             Ok(t) => Some(t),
@@ -6258,6 +6447,8 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
             }
         });
     let mut world = match &terrain {
+        // Deviation (mod): a blank level is only what the mod puts in it.
+        None if blank => game::World::from_surfaces(&[]),
         Some(t) => {
             println!("collision from the original terrain file ({} objects; K shows it)", t.objects.len());
             game::World::from_terrain(t)
@@ -6268,20 +6459,30 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
         }
     };
     world.add_solids(&solids);
+    if let Some(l) = &own {
+        world.add_surfaces(&l.built.solids);
+    }
     // The game's random bytes (data/rand.dat, next to the levelNN folders): idle fidgets.
     let random_table = std::path::Path::new(path).parent().and_then(|d| d.parent()).and_then(|d| std::fs::read(d.join("rand.dat")).ok());
     // Poles and ropes from the level's .dat file (list 61).
-    let dat_lists = std::fs::read(scene_file(std::path::Path::new(path), "dat")).ok().and_then(|b| ts2::formats::leveldat::parse(&b).ok()).unwrap_or_default();
-    let poles = ts2::formats::leveldat::poles(&dat_lists);
+    let dat_lists = std::fs::read(scene_file(std::path::Path::new(path), "dat")).ok().filter(|_| !blank).and_then(|b| ts2::formats::leveldat::parse(&b).ok()).unwrap_or_default();
+    let mut poles = ts2::formats::leveldat::poles(&dat_lists);
     // Ledges Buzz can grab (list 60) and zip lines (list 62).
-    let ledges = (ts2::formats::leveldat::segments(&dat_lists, ts2::formats::leveldat::LEDGES), ts2::formats::leveldat::segments(&dat_lists, ts2::formats::leveldat::ZIP_LINES));
+    let mut ledges = (ts2::formats::leveldat::segments(&dat_lists, ts2::formats::leveldat::LEDGES), ts2::formats::leveldat::segments(&dat_lists, ts2::formats::leveldat::ZIP_LINES));
+    if let Some(l) = &own {
+        poles.extend_from_slice(&l.built.poles);
+        ledges.0.extend_from_slice(&l.built.ledges);
+        ledges.1.extend_from_slice(&l.built.zips);
+    }
     println!("{} ledges, {} zip lines", ledges.0.len(), ledges.1.len());
     println!("{} poles/ropes to climb", poles.len());
     // Collision overlay (K): the terrain triangles, nudged up so they don't z-fight the floor.
-    let collision_batch = terrain.as_ref().map(|t| scene::Batch {
-        vertices: t
-            .static_triangles()
-            .into_iter()
+    let own_solids: Vec<[[f32; 3]; 3]> = own.iter().flat_map(|l| l.built.solids.iter().map(|s| s.0.map(|p| p.to_array()))).collect();
+    let collision_batch = (terrain.is_some() || own.is_some()).then(|| scene::Batch {
+        vertices: terrain
+            .iter()
+            .flat_map(|t| t.static_triangles())
+            .chain(own_solids)
             .flat_map(|tri| tri.map(|p| scene::GpuVertex { pos: [p[0], p[1] - 4.0, p[2]], uv: [0.0; 2], color: [0xFF, 0x30, 0xC0, 0x30] }))
             .collect(),
         ..Default::default()
@@ -6298,10 +6499,10 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
 
     // Pushable boxes and the level script, selected by executable ID.
     let mut specials = specials;
-    let level_lists = fs::read(scene_file(level_path, "dat")).ok().and_then(|b| ts2::formats::leveldat::parse(&b).ok()).unwrap_or_default();
+    let level_lists = fs::read(scene_file(level_path, "dat")).ok().filter(|_| !blank).and_then(|b| ts2::formats::leveldat::parse(&b).ok()).unwrap_or_default();
     let level_no = exe::level_number(level_path);
-    let boxes = level_no.map(|lv| ts2::boxes::Boxes::new(lv, &level_lists, game_exe.as_ref(), &world, &mut specials));
-    let script = level_no.and_then(|lv| ts2::script::for_level(lv, &world, &mut specials, game_exe.as_ref(), &level_lists, random_table.clone()));
+    let boxes = level_no.filter(|_| !blank).map(|lv| ts2::boxes::Boxes::new(lv, &level_lists, game_exe.as_ref(), &world, &mut specials));
+    let script = level_no.filter(|_| !blank).and_then(|lv| ts2::script::for_level(lv, &world, &mut specials, game_exe.as_ref(), &level_lists, random_table.clone()));
     // Deviation: every creature stays in play wherever the camera is. The original (0x4086F0)
     // freezes those beyond about 3200 level units of the camera (all of them in play only in
     // level 6), hidden there by its short draw distance; drawn further here, they visibly
@@ -6344,7 +6545,9 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
                     use rodio::Source;
                     let root = ts2::music::media_root(level_path.ancestors().nth(3).unwrap())
                         .ok_or("CD music not found; set TS2_CD_DIR to the folder containing audio/")?;
-                    let name = ts2::music::level_track(e, level)?;
+                    // Deviation (mod): a mod's own level can ask for another level's.
+                    let tune = own.as_ref().and_then(|l| ts2::campaign::level(l.file.music?)).map_or(level, |l| l.internal_id);
+                    let name = ts2::music::level_track(e, tune)?;
                     let path = root.join("audio").join(format!("{name}.wav"));
                     let wav = ts2::music::decode_pcm(&fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)?;
                     let sink = rodio::Sink::try_new(&handle).map_err(|e| e.to_string())?;
@@ -6382,6 +6585,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
     let look = {
         let mut fp = ts2::look::FirstPerson::default();
         fp.hooks = dat_lists.iter().find(|l| l.kind == 59).map(|l| l.points.clone()).unwrap_or_default();
+        fp.hooks.extend(own.iter().flat_map(|l| l.built.hooks.iter().copied()));
         fp.settle_hooks(&world);
         fp
     };
@@ -6506,10 +6710,12 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>) -> Re
         out_of_lives: false,
         placed,
         course,
+        moving,
+        own: own.as_ref().map(|l| ts2::custom::Run::new(l.goal())),
         game_dir: level_path.ancestors().nth(3).map(std::path::Path::to_path_buf),
         level_track: level_no.and_then(|lv| ts2::campaign::LEVELS.iter().position(|l| l.internal_id == lv)),
         music_track: level_no.and_then(|lv| ts2::campaign::LEVELS.iter().position(|l| l.internal_id == lv)),
-        theme_events: level_no.is_some_and(ts2::music::level_switches_theme),
+        theme_events: !blank && own.as_ref().is_none_or(|l| l.file.music.is_none()) && level_no.is_some_and(ts2::music::level_switches_theme),
         movie: None,
         movies: std::collections::VecDeque::new(),
         movie_skip: false,
@@ -6753,6 +6959,79 @@ mod front_tests {
         assert_eq!(rel, Vec3::new(990.0, 0.0, 0.0), "single-player: from player 1, as before");
     }
 
+    /// Deviation (mod): a level of a mod's own, from the list to its goal and back, played with
+    /// keys: it has only what the mod put in it, and its time is kept apart from the game's
+    /// progress, which doesn't change.
+    #[test]
+    fn a_custom_level_is_played_to_its_goal_and_recorded() {
+        use ts2::frontend::Screen;
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ots2-custom-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("mod.toml"), "id = \"own\"").unwrap();
+        ts2::custom::create(&dir, "First", 2, true).unwrap();
+        CUSTOM_LEVELS.set(ts2::custom::find(std::slice::from_ref(&dir))).expect("only this test sets them");
+        let exe = exe::Exe::parse(fs::read(game.join("toy2.exe")).unwrap()).unwrap();
+        let mut front = ts2::frontend::FrontEnd::new(ts2::frontend::Tables::read(&exe));
+        front.custom = vec![ts2::frontend::CustomRow { id: "own/first".into(), name: "First".into(), base: 2, ..Default::default() }];
+        front.save_dir = dir.join("saves");
+        let progress = front.progress.clone();
+        let path = ts2::campaign::scene_path(&game, ts2::campaign::FRONT);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        front.start_custom(0);
+        v.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: Default::default(), start_at: None });
+        for _ in 0..60 {
+            v.update(1.0 / 60.0);
+        }
+        assert_eq!(v.front.as_ref().unwrap().state.screen, Screen::PlayCustom(0));
+        assert!(v.script.is_none() && v.boxes.is_none() && v.spawns.is_empty(), "nothing of the base's plays");
+        assert_eq!(v.pickups.as_ref().unwrap().items.iter().filter(|p| !p.removed).count(), 5, "the starter's coins alone");
+        assert_eq!(v.player.as_ref().unwrap().lives, 5);
+        // Up the steps: forward, jumping where the floor ends.
+        v.keys.insert(KeyCode::KeyW);
+        let mut ticks = 0;
+        while v.front.as_ref().unwrap().state.screen == Screen::PlayCustom(0) && ticks < 60 * 40 {
+            let p = v.player.as_ref().expect("playing");
+            let ahead = v.world.floor_below(p.pos.x, p.pos.z + 120.0, p.pos.y - 60.0);
+            if p.on_floor && ahead.is_none_or(|y| y > p.pos.y + 200.0) {
+                v.jump_pressed = true;
+            }
+            v.update(1.0 / 60.0);
+            ticks += 1;
+        }
+        let f = &v.front.as_ref().unwrap().state;
+        assert_eq!(f.screen, Screen::Custom, "finished and back in the list (after {ticks} ticks)");
+        assert_eq!(f.progress, progress);
+        let best = ts2::custom::Records::read(&f.save_dir).levels["own/first"].best;
+        assert!(best > 60 && best < ticks, "{best} of {ticks} ticks");
+        // Again, left part way through: back to the list, the best time as it was.
+        v.keys.clear();
+        v.front.as_mut().unwrap().state.start_custom(0);
+        for _ in 0..90 {
+            v.update(1.0 / 60.0);
+        }
+        assert!(v.player.is_some() && v.own.as_ref().is_some_and(|o| o.done.is_none() && o.time > 0 && o.coins == 0), "a fresh run");
+        v.finish_level(true);
+        for _ in 0..30 {
+            v.update(1.0 / 60.0);
+        }
+        let f = &v.front.as_ref().unwrap().state;
+        assert_eq!((f.screen, f.records.levels["own/first"].best), (Screen::Custom, best));
+        assert!(v.own.is_none() && v.player.is_none());
+        // Its geometry gone since the list was made: back to the list, saying so.
+        fs::remove_file(dir.join("levels/first/level.glb")).unwrap();
+        v.front.as_mut().unwrap().state.start_custom(0);
+        for _ in 0..60 {
+            v.update(1.0 / 60.0);
+        }
+        let f = &v.front.as_ref().unwrap().state;
+        assert_eq!(f.screen, Screen::Custom);
+        assert!(f.custom_problem.as_ref().is_some_and(|p| p.contains("level.glb")), "{:?}", f.custom_problem);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Co-op (level 1, the owner's request): player 2 bounces on room 4's trampoline (mover
     /// 3), as player 1 does; before the partner hook they landed on it and stayed.
     #[test]
@@ -6925,6 +7204,146 @@ mod front_tests {
         assert!(p1.distance(p2) < 20.0, "player 1 was brought in: {p1:?} and {p2:?}");
     }
 
+    /// Level 1 with two players, player 2 stood on a floor well away from player 1.
+    fn two_players_apart() -> Option<Viewer> {
+        let game = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from)?;
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(1).unwrap().path(&game);
+        let mut v = load(&path.to_string_lossy(), None).unwrap();
+        v.players = 2;
+        v.toggle_play();
+        for _ in 0..30 {
+            v.update(1.0 / 60.0);
+        }
+        let p1 = v.player.as_ref().unwrap().pos;
+        let at = [(600.0, 0.0), (-600.0, 0.0), (0.0, 600.0), (0.0, -600.0)]
+            .into_iter()
+            .find_map(|(x, z)| v.world.floor_below(p1.x + x, p1.z + z, p1.y - 200.0).filter(|y| (y - p1.y).abs() < 50.0).map(|y| Vec3::new(p1.x + x, y, p1.z + z)))
+            .expect("a floor near the start");
+        let q = &mut v.coop.as_mut().unwrap().partners[0];
+        ts2::coop::put(&mut q.player, at, 0);
+        q.placed();
+        for _ in 0..30 {
+            v.update(1.0 / 60.0);
+        }
+        Some(v)
+    }
+
+    /// Co-op: a shot that reaches player 2 hurts player 2, and a coin an enemy dropped is
+    /// theirs to pick up (only player 1 was ever checked).
+    #[test]
+    fn shots_and_dropped_coins_reach_player_two() {
+        let Some(mut v) = two_players_apart() else { return };
+        let at = v.coop.as_ref().unwrap().partners[0].player.pos_obj();
+        let particle = |sprite: u8| {
+            let mut p = ts2::particles::Particle::default();
+            (p.pos, p.life, p.size, p.sprite, p.flags) = ([at[0], at[1] - 0x1CC0, at[2]], 30, [20; 2], sprite, 0x202);
+            p
+        };
+        let (coins, health) = (v.pickups.as_ref().unwrap().coins, v.player.as_ref().unwrap().health);
+        let theirs = v.coop.as_ref().unwrap().partners[0].player.health;
+        let free = v.particles.slots.iter().position(|p| p.life == 0).unwrap();
+        v.particles.slots[free] = particle(0x10);
+        for _ in 0..3 {
+            v.update(1.0 / 60.0);
+        }
+        assert_eq!(v.pickups.as_ref().unwrap().coins, coins + 1, "the coin counts once");
+        let free = v.particles.slots.iter().position(|p| p.life == 0).unwrap();
+        v.particles.slots[free] = particle(0);
+        for _ in 0..3 {
+            v.update(1.0 / 60.0);
+        }
+        assert_eq!(v.coop.as_ref().unwrap().partners[0].player.health, theirs - 1, "player 2 is hurt");
+        assert_eq!(v.player.as_ref().unwrap().health, health, "player 1 isn't");
+    }
+
+    /// Co-op (level 1): the hot spot by the fountain and the drill bits hurt player 2 too.
+    #[test]
+    fn level_ones_hazards_hurt_player_two() {
+        let Some(v) = two_players_apart() else { return };
+        let drill = v.specials.home_obj(9).expect("a drill bit").map(|k| k as f32 / 32.0);
+        drop(v);
+        let hot = [0xB74DC, 0x23F3E, -0x6634A].map(|k| k as f32 / 32.0);
+        for (what, at) in [("the hot spot", Vec3::from(hot)), ("a drill bit", Vec3::new(drill[0], drill[1] + 200.0, drill[2]))] {
+            let mut v = two_players_apart().unwrap();
+            let one = v.player.as_ref().unwrap().health;
+            let q = &mut v.coop.as_mut().unwrap().partners[0];
+            let before = q.player.health;
+            ts2::coop::put(&mut q.player, at, 0);
+            q.placed();
+            for _ in 0..3 {
+                v.update(1.0 / 60.0);
+            }
+            assert_eq!(v.coop.as_ref().unwrap().partners[0].player.health, before - 1, "{what}");
+            assert_eq!(v.player.as_ref().unwrap().health, one, "{what}: player 1 is elsewhere");
+        }
+    }
+
+    /// Co-op: either player who dies comes back beside the other, for a life from the pool.
+    /// With the pool empty they stay down, and a down player 1 collects nothing.
+    #[test]
+    fn a_player_who_dies_comes_back_beside_the_other() {
+        let Some(mut v) = two_players_apart() else { return };
+        v.player.as_mut().unwrap().lives = 2;
+        v.coop.as_mut().unwrap().partners[0].player.hurt(0, 4);
+        for _ in 0..200 {
+            v.update(1.0 / 60.0);
+        }
+        let (p1, p2) = (v.player.as_ref().unwrap(), &v.coop.as_ref().unwrap().partners[0].player);
+        assert_eq!((p1.lives, p2.lives, p2.health), (1, 1, 14), "player 2 is back");
+        assert!(p1.pos.distance(p2.pos) < 20.0, "beside player 1");
+        v.player.as_mut().unwrap().hurt(0, 4);
+        for _ in 0..200 {
+            v.update(1.0 / 60.0);
+        }
+        let (p1, p2) = (v.player.as_ref().unwrap(), &v.coop.as_ref().unwrap().partners[0].player);
+        assert_eq!((p1.lives, p1.health), (0, 14), "player 1 is back");
+        assert!(p1.pos.distance(p2.pos) < 20.0, "beside player 2");
+        // Nothing left in the pool. (Player 2 is moved off, so only player 1 is at the coin.)
+        let away = p2.pos + Vec3::X * 600.0;
+        v.player.as_mut().unwrap().hurt(0, 4);
+        for _ in 0..200 {
+            v.update(1.0 / 60.0);
+        }
+        assert!(ts2::coop::down(v.player.as_ref().unwrap()) && !v.out_of_lives, "player 1 waits");
+        let q = &mut v.coop.as_mut().unwrap().partners[0];
+        ts2::coop::put(&mut q.player, away, 0);
+        q.placed();
+        let at = v.player.as_ref().unwrap().pos;
+        let pk = v.pickups.as_mut().unwrap();
+        let coins = pk.coins;
+        let coin = pk.items.iter_mut().find(|i| i.kind == ts2::pickups::Kind::Coin && !i.removed).expect("a coin");
+        coin.pos = [at.x as i32, at.y as i32 - 0xE6, at.z as i32];
+        for _ in 0..10 {
+            v.update(1.0 / 60.0);
+        }
+        assert_eq!(v.pickups.as_ref().unwrap().coins, coins, "a down player collects nothing");
+    }
+
+    /// Co-op: pausing stops both players and shows one picture; so does the level ending.
+    #[test]
+    fn pausing_stops_both_players_and_fills_the_window() {
+        let Some(mut v) = two_players_apart() else { return };
+        assert!(!v.whole_screen());
+        v.pause_pressed = true;
+        v.coop_key(KeyCode::ArrowUp, true);
+        v.update(1.0 / 60.0);
+        let (at, ticks) = (v.coop.as_ref().unwrap().partners[0].player.pos, v.ticks_run);
+        assert!(v.pause.is_some() && v.whole_screen());
+        for _ in 0..60 {
+            v.update(1.0 / 60.0);
+        }
+        assert_eq!((v.coop.as_ref().unwrap().partners[0].player.pos, v.ticks_run), (at, ticks), "player 2 stands still");
+        v.pause = None;
+        for _ in 0..60 {
+            v.update(1.0 / 60.0);
+        }
+        assert!(v.coop.as_ref().unwrap().partners[0].player.pos.distance(at) > 20.0, "and carries on after");
+        assert!(!v.whole_screen());
+        v.level_ended = true;
+        assert!(v.whole_screen());
+    }
+
     /// The controller and what it holds outlive a scene change (it once died after the title).
     #[test]
     fn the_controller_outlives_a_scene_change() {
@@ -6934,7 +7353,7 @@ mod front_tests {
         let front = ts2::frontend::FrontEnd::new(ts2::frontend::Tables::read(&exe));
         let path = ts2::campaign::scene_path(&game, ts2::campaign::FRONT);
         let mut v = load(&path.to_string_lossy(), None).unwrap();
-        v.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2] });
+        v.front = Some(Front { state: front, game, sprites: Vec::new(), scene: (ts2::campaign::FRONT, 0), acc: 0.0, track: None, devices: [ts2::coop::KEYS_1, ts2::coop::KEYS_2], start_at: None });
         v.controllers = gamepad::Controllers::open();
         assert!(v.controllers.is_some(), "the controller library starts");
         v.set_pad(gamepad::State { left: [0, 0x8000], ..Default::default() });

@@ -193,6 +193,25 @@ pub enum Screen {
     Quit,
     /// Deviation (co-op): the character select after "co op", before the level select.
     Characters,
+    /// Deviation (mod): the list of the mods' own levels (`custom`), from the main menu; the
+    /// picture before one; and playing it.
+    Custom,
+    LoadingCustom(usize),
+    PlayCustom(usize),
+}
+
+/// Deviation (mod): a line of the list of the mods' own levels.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomRow {
+    /// As in the records (`custom::Records`).
+    pub id: String,
+    pub name: String,
+    /// Who made it, or the mod it's in.
+    pub by: String,
+    /// The internal id of its base level, whose loading picture it shows.
+    pub base: usize,
+    /// Its file can't be used: it's listed, but can't be picked.
+    pub broken: bool,
 }
 
 /// What the results screen shows of the level just played.
@@ -221,10 +240,18 @@ impl Screen {
         }
     }
 
-    /// The internal id of the scene this screen runs in.
+    /// A level is being played, whichever kind (not the demo).
+    pub fn playing(self) -> bool {
+        matches!(self, Screen::Play(_) | Screen::PlayCustom(_))
+    }
+
+    /// The internal id of the scene this screen runs in. (A custom level's loading picture is
+    /// its base's: the caller knows which, `FrontEnd::scene`.)
     pub fn scene(self, t: &Tables) -> usize {
         match self {
-            Screen::Logo(_) | Screen::Title | Screen::Menu | Screen::Results | Screen::GameOver | Screen::Quit | Screen::Options | Screen::Credits | Screen::Characters => crate::campaign::FRONT,
+            Screen::Logo(_) | Screen::Title | Screen::Menu | Screen::Results | Screen::GameOver | Screen::Quit | Screen::Options | Screen::Credits | Screen::Characters | Screen::Custom => crate::campaign::FRONT,
+            Screen::LoadingCustom(_) => crate::campaign::LOADING,
+            Screen::PlayCustom(n) => crate::campaign::CUSTOM + n,
             Screen::Movies => crate::campaign::HUB,
             Screen::Loading(0) => crate::campaign::LOADING,
             Screen::Loading(n) => crate::campaign::LOADING + t.order.get(n - 1).copied().unwrap_or(1),
@@ -344,6 +371,12 @@ pub struct FrontEnd {
     pub lobby: Option<crate::coop::Lobby>,
     pub picks: [usize; 2],
     lobby_out: Option<crate::coop::LobbyOutcome>,
+    /// Deviation (mod): the mods' own levels (the caller fills it), the one chosen, what the
+    /// player has done in them, and why the last one picked didn't start.
+    pub custom: Vec<CustomRow>,
+    pub custom_at: usize,
+    pub records: crate::custom::Records,
+    pub custom_problem: Option<String>,
     /// 0x52AD8A + 1: the campaign level last chosen.
     pub level: usize,
     /// 0x55A0E4: the level the select's camera starts at (0: the overview).
@@ -394,10 +427,110 @@ const MENU: [&str; 6] = ["start game", "co op", "options", "load game", "movie v
 /// own (deviation).
 const MENU_CHOICE: [i32; 5] = [2, CHOICE_COOP, 3, 4, 5];
 const CHOICE_COOP: i32 = 9;
-/// The last row's y: exit.
-const MENU_EXIT: i32 = 0x78 + 0x14 * (MENU.len() as i32 - 1);
+/// Deviation (mod): the row for the mods' own levels, after "co op", there only when there are
+/// some. The rows are then a little closer, to fit.
+const CUSTOM_ROW: (&str, i32) = ("custom levels", 10);
+const CHOICE_EXIT: i32 = 0;
 
 impl FrontEnd {
+    /// The main menu's rows with what each leads to, and the distance between them.
+    fn menu_rows(&self) -> (Vec<(&'static str, i32)>, i32) {
+        let mut rows: Vec<(&str, i32)> = MENU.iter().copied().zip(MENU_CHOICE.into_iter().chain([CHOICE_EXIT])).collect();
+        if self.custom.is_empty() {
+            return (rows, 0x14);
+        }
+        rows.insert(2, CUSTOM_ROW);
+        (rows, 0x12)
+    }
+
+    /// The internal id of the scene the screen runs in.
+    pub fn scene(&self) -> usize {
+        match self.screen {
+            Screen::LoadingCustom(n) => crate::campaign::LOADING + self.custom.get(n).map_or(1, |c| c.base),
+            s => s.scene(&self.tables),
+        }
+    }
+
+    /// Deviation (mod): starts custom level `n` (from the list, or the command line).
+    pub fn start_custom(&mut self, n: usize) {
+        self.coop = false;
+        self.custom_at = n;
+        self.custom_problem = None;
+        self.start_level(1);
+        self.screen = Screen::LoadingCustom(n);
+    }
+
+    /// Deviation (mod): a custom level ended, was left, or (`problem`) didn't start: the list.
+    pub fn custom_over(&mut self, problem: Option<String>) {
+        self.enter(Screen::Custom);
+        self.custom_problem = problem;
+    }
+
+    /// Deviation (mod): the list of the mods' own levels: up / down choose, jump plays, cancel
+    /// goes back to the main menu.
+    fn custom_tick(&mut self, pressed: Pad) {
+        self.clock += 1;
+        if self.choice != 0 {
+            if self.left() {
+                if self.choice == 1 {
+                    self.start_custom(self.custom_at);
+                } else {
+                    self.enter(Screen::Menu);
+                }
+            }
+            return;
+        }
+        let was = self.custom_at;
+        if pressed.0 & Pad::DOWN != 0 && self.custom_at + 1 < self.custom.len() {
+            self.custom_at += 1;
+        }
+        if pressed.0 & Pad::UP != 0 {
+            self.custom_at = self.custom_at.saturating_sub(1);
+        }
+        if self.custom_at != was {
+            self.custom_problem = None;
+            self.events.push(Event::Sound(1));
+        }
+        if self.clock < 0x10 {
+            return;
+        }
+        if pressed.0 & Pad::CANCEL != 0 {
+            self.leave(2);
+        } else if pressed.0 & Pad::JUMP != 0 && self.custom.get(self.custom_at).is_some_and(|c| !c.broken) {
+            self.leave(1);
+        }
+    }
+
+    fn draw_custom(&self, f: &mut Frame, sprites: &[Option<SpriteDef>]) {
+        /// Lines on screen at once, and characters in one.
+        const LINES: usize = 7;
+        const WIDE: usize = 34;
+        f.picture = Some(0x2C);
+        let short = |s: &str| s.chars().take(WIDE).collect::<String>();
+        menu_text(&mut f.quads, sprites, 0x58, "custom levels", 0x80);
+        let first = self.custom_at.saturating_sub(LINES / 2).min(self.custom.len().saturating_sub(LINES));
+        let t = self.clock & 0x3F;
+        let a = (if t > 0x1F { 0x3F - t } else { t } * 4) as u8;
+        for (k, c) in self.custom.iter().enumerate().skip(first).take(LINES) {
+            let y = 0x70 + 0x10 * (k - first) as i32;
+            font_text(&mut f.glyphs, y, 0x100, &short(&c.name));
+            if k == self.custom_at {
+                for (x, cell) in [(0x18, 0), (0x118, 1)] {
+                    put(&mut f.quads, sprites, 320.0, x, y, 0x3E, cell, [a, a, 0x80], 0xFF, 0x800, 0x800);
+                }
+            }
+        }
+        let Some(c) = self.custom.get(self.custom_at) else { return };
+        let line = match (&self.custom_problem, self.records.levels.get(&c.id)) {
+            (Some(_), _) => "can't start: see the launcher".to_owned(),
+            _ if c.broken => "has a mistake: see the launcher".to_owned(),
+            (None, Some(r)) => format!("done, best {}", crate::custom::clock(r.best)),
+            (None, None) => "not done yet".to_owned(),
+        };
+        font_text(&mut f.glyphs, 0xE0, 0x100, &short(&format!("by {}", c.by)));
+        font_text(&mut f.glyphs, 0xF0, 0x100, &short(&line));
+    }
+
     pub fn new(tables: Tables) -> FrontEnd {
         let mut f = FrontEnd {
             screen: Screen::Title,
@@ -409,6 +542,10 @@ impl FrontEnd {
             lobby: None,
             picks: [0; 2],
             lobby_out: None,
+            custom: Vec::new(),
+            custom_at: 0,
+            records: Default::default(),
+            custom_problem: None,
             level: 1,
             shown: 0,
             first_clear: false,
@@ -451,6 +588,7 @@ impl FrontEnd {
         self.fade = Fade { level: 0, target: 0x80, speed: 0xC };
         match s {
             Screen::Title => self.events.push(Event::Music { track: crate::music::TITLE, repeat: false }),
+            Screen::Custom => self.events.push(Event::Music { track: crate::music::MENU, repeat: true }),
             Screen::Menu => {
                 self.row = 0x78;
                 self.arrows = 0x78;
@@ -735,6 +873,13 @@ impl FrontEnd {
             Screen::Credits => self.credits_tick(pad, pressed),
             Screen::Loading(n) => self.loading_tick(n),
             Screen::Characters => self.characters_tick(),
+            Screen::Custom => self.custom_tick(pressed),
+            Screen::LoadingCustom(n) => {
+                self.clock -= 1;
+                if self.clock <= 0 {
+                    self.screen = Screen::PlayCustom(n);
+                }
+            }
             Screen::Results => {
                 if let Some(r) = self.results.as_mut()
                     && r.tick(pressed, &mut self.fade, &mut self.events, &self.random)
@@ -886,6 +1031,10 @@ impl FrontEnd {
                         self.lobby = Some(crate::coop::Lobby::new(self.characters.len(), self.picks));
                         self.enter(Screen::Characters);
                     }
+                    10 => {
+                        self.custom_problem = None;
+                        self.enter(Screen::Custom);
+                    }
                     3 => self.enter(Screen::Options),
                     4 => self.open_saves(false),
                     5 => self.open_movies(0),
@@ -893,19 +1042,21 @@ impl FrontEnd {
                 }
             }
         } else if self.arrows == self.row {
+            let (rows, step) = self.menu_rows();
             if pressed.0 & Pad::JUMP != 0 && self.clock >= 0x1F {
-                if self.row == MENU_EXIT {
+                let choice = rows.get(((self.row - 0x78) / step) as usize).map_or(CHOICE_EXIT, |r| r.1);
+                if choice == CHOICE_EXIT {
                     self.screen = Screen::Quit;
                     return;
                 }
-                self.leave(MENU_CHOICE[((self.row - 0x78) / 0x14) as usize]);
+                self.leave(choice);
             } else {
-                if pressed.0 & Pad::DOWN != 0 && self.row < MENU_EXIT {
-                    self.row += 0x14;
+                if pressed.0 & Pad::DOWN != 0 && self.row < 0x78 + step * (rows.len() as i32 - 1) {
+                    self.row += step;
                     self.events.push(Event::Sound(1));
                 }
                 if pressed.0 & Pad::UP != 0 && self.row > 0x78 {
-                    self.row -= 0x14;
+                    self.row -= step;
                     self.events.push(Event::Sound(1));
                 }
             }
@@ -937,9 +1088,10 @@ impl FrontEnd {
                 for (x, cell) in [(0x40, 0), (0xF0, 1)] {
                     put(&mut f.quads, sprites, 320.0, x, self.arrows, 0x3E, cell, [a, a, 0x80], 0xFF, 0x800, 0x800);
                 }
-                for (k, item) in MENU.iter().enumerate() {
+                let (rows, step) = self.menu_rows();
+                for (k, (item, _)) in rows.into_iter().enumerate() {
                     let item = if k == 0 && self.started { "continue game" } else { item };
-                    menu_text(&mut f.quads, sprites, 0x78 + 0x14 * k as i32, item, 0x80);
+                    menu_text(&mut f.quads, sprites, 0x78 + step * k as i32, item, 0x80);
                 }
             }
             Screen::Select => {
@@ -998,7 +1150,8 @@ impl FrontEnd {
                     c.draw(&mut f);
                 }
             }
-            Screen::Loading(_) => f.search_picture = true,
+            Screen::Loading(_) | Screen::LoadingCustom(_) => f.search_picture = true,
+            Screen::Custom => self.draw_custom(&mut f, sprites),
             _ => {}
         }
         f
@@ -2754,7 +2907,7 @@ mod tests {
     /// The main menu's font has a–z and `'` only (a hyphen drew as a letter: "coaop").
     #[test]
     fn menu_rows_use_only_letters_the_menu_font_has() {
-        for item in MENU {
+        for item in MENU.into_iter().chain([CUSTOM_ROW.0]) {
             assert!(item.bytes().all(|c| c.is_ascii_lowercase() || c == b' ' || c == b'\''), "{item}");
         }
     }
@@ -2770,6 +2923,51 @@ mod tests {
             }
         }
         f.tick(Pad(Pad::JUMP));
+        assert_eq!(f.screen, Screen::Quit);
+    }
+
+    /// Deviation (mod): with levels of mods' own there's a row for them; the list plays the one
+    /// chosen, won't start a broken one, and comes back after. The game's progress isn't touched.
+    #[test]
+    fn custom_levels_have_their_own_row_list_and_records() {
+        let mut f = FrontEnd::new(tables());
+        let press = |f: &mut FrontEnd, b: u32| {
+            f.tick(Pad(b));
+            for _ in 0..0x40 {
+                f.tick(Pad(0));
+            }
+        };
+        let row = |name: &str, broken: bool| CustomRow { id: format!("m/{name}"), name: name.into(), by: "me".into(), base: 6, broken };
+        f.custom = vec![row("one", false), row("bad", true), row("two", false)];
+        f.enter(Screen::Menu);
+        press(&mut f, 0);
+        press(&mut f, Pad::DOWN);
+        press(&mut f, Pad::DOWN);
+        press(&mut f, Pad::JUMP);
+        assert_eq!(f.screen, Screen::Custom);
+        press(&mut f, Pad::UP);
+        press(&mut f, Pad::DOWN);
+        press(&mut f, Pad::JUMP);
+        assert_eq!((f.screen, f.custom_at), (Screen::Custom, 1), "a broken one can't be picked");
+        press(&mut f, Pad::DOWN);
+        press(&mut f, Pad::DOWN);
+        f.tick(Pad(Pad::JUMP));
+        while f.screen == Screen::Custom {
+            f.tick(Pad(0));
+        }
+        assert_eq!((f.screen, f.scene()), (Screen::LoadingCustom(2), crate::campaign::LOADING + 6));
+        press(&mut f, 0);
+        assert_eq!((f.screen, f.scene()), (Screen::PlayCustom(2), crate::campaign::CUSTOM + 2));
+        f.custom_over(None);
+        assert_eq!((f.screen, f.custom_at), (Screen::Custom, 2));
+        press(&mut f, 0);
+        press(&mut f, Pad::CANCEL);
+        assert_eq!((f.screen, &f.progress), (Screen::Menu, &Progress::default()));
+        // Exit is still the last row.
+        for _ in 0..8 {
+            press(&mut f, Pad::DOWN);
+        }
+        press(&mut f, Pad::JUMP);
         assert_eq!(f.screen, Screen::Quit);
     }
 

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use ts2::bmp::Image;
+use ts2::custom;
 use ts2::formats::leveldat::{Object, PickupPoint};
 use ts2::formats::terrain::{self, Terrain};
 use ts2::formats::{exe, ngn, packets};
@@ -133,13 +134,30 @@ struct Source {
     /// The `.ngn`'s own level pieces, and the level's collision.
     layers: Vec<ngn::Layer>,
     terrain: Option<Terrain>,
-    /// Buzz's start, from the user's `toy2.exe`.
+    /// Buzz's start, from the user's `toy2.exe` (or a custom level's markers).
     start: Option<Start>,
+    /// What a mod's own level (`ts2::custom`) puts under the edits: nothing for a game level.
+    own: Own,
+}
+
+#[derive(Default)]
+struct Own {
+    /// What empties its base, and what its geometry's markers add.
+    scenes: Vec<Scene>,
+    /// The game's own pieces, creatures and pickups are left out.
+    blank: bool,
+    /// Pieces from its geometry, after the base's in layer 0.
+    pieces: usize,
+    goal: Option<Vec3>,
 }
 
 pub struct EditorLevel {
     /// Campaign number (1–15, the launcher's order).
     pub number: usize,
+    /// The folder of a mod's own level (`ts2::custom`), built on `number`.
+    pub custom: Option<PathBuf>,
+    /// What is wrong with it.
+    pub problems: Vec<String>,
     pub path: PathBuf,
     pub ngn: ngn::Ngn,
     pub spawns: Vec<SpawnInfo>,
@@ -181,6 +199,8 @@ pub struct EditorLevel {
     instance_count: usize,
     /// The piece edits as last built into `ngn`.
     built: (Vec<PieceEdit>, Vec<NewPiece>),
+    /// Creatures before the first one added here: the level's, and a custom level's markers'.
+    first_spawn: usize,
     /// Whether original pieces have collision, as found so far.
     collides: RefCell<HashMap<usize, bool>>,
 }
@@ -196,16 +216,28 @@ impl EditorLevel {
     /// Loads campaign level `number` from the game folder, with the edits saved in `mod_dir`
     /// (the editor's mod), if any.
     pub fn load(game: &Path, number: usize, mod_dir: Option<&Path>) -> Result<EditorLevel, String> {
+        EditorLevel::read(game, number, mod_dir, None)
+    }
+
+    /// Loads the mod's own level in folder `dir`.
+    pub fn load_custom(game: &Path, dir: &Path) -> Result<EditorLevel, String> {
+        let id = dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let entry = custom::Entry::read(id, dir.to_owned(), String::new());
+        let file = entry.level.as_ref().map_err(|e| format!("{}: {e}", dir.join(custom::FILE).display()))?;
+        EditorLevel::read(game, file.base, None, Some(&entry))
+    }
+
+    fn read(game: &Path, number: usize, mod_dir: Option<&Path>, entry: Option<&custom::Entry>) -> Result<EditorLevel, String> {
         let level = ts2::campaign::level(number).ok_or_else(|| format!("no level {number}"))?;
         let path = level.path(game);
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let ngn = ngn::parse(&bytes).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+        let mut ngn = ngn::parse(&bytes).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
         let internal = exe::level_number(&path).unwrap_or(level.internal_id);
         let game_exe = std::fs::read(game.join("toy2.exe")).ok().and_then(|b| exe::Exe::parse(b).ok());
 
-        let spawns: Vec<_> = std::fs::read(path.with_extension("raw"))
+        let raw = std::fs::read(path.with_extension("raw")).unwrap_or_default();
+        let spawns: Vec<_> = packets::parse(&raw)
             .ok()
-            .and_then(|b| packets::parse(&b).ok())
             .map(|pk| pk.iter().flat_map(packets::spawns).collect())
             .unwrap_or_default();
         let dat = std::fs::read(path.with_extension("dat")).ok();
@@ -213,33 +245,54 @@ impl EditorLevel {
             Some((Ok(lists), Ok(objects))) => (ts2::formats::leveldat::pickup_points(&lists), objects),
             _ => (Vec::new(), Vec::new()),
         };
-        let start = game_exe.as_ref().and_then(|e| e.player_start(internal).ok()).map(|s| Start { pos: s.pos, facing: s.yaw_radians().to_degrees().rem_euclid(360.0) });
-        let terrain = terrain::path_for(&path).and_then(|p| std::fs::read(p).ok()).and_then(|b| terrain::parse(&b).ok());
-        let source = Source { spawns, points, objects, internal, exe: game_exe, has_pickups: dat.is_some(), textures: Vec::new(), game: Some(game.to_owned()), guests: Guests::default(), layers: Vec::new(), terrain, start };
+        let mut start = game_exe.as_ref().and_then(|e| e.player_start(internal).ok()).map(|s| Start { pos: s.pos, facing: s.yaw_radians().to_degrees().rem_euclid(360.0) });
+        let mut own = Own::default();
+        let mut problems = Vec::new();
+        let mut own_doc = Doc::default();
+        if let Some(e) = entry {
+            let level = custom::load(e, dat.as_deref().unwrap_or_default())?;
+            problems = custom::check(e, game)?;
+            own_doc.textures = own_textures(&e.dir, &ngn)?;
+            own_doc.scene = level.file.scene.clone();
+            own.blank = level.file.blank;
+            own.scenes = level.scenes(&raw, dat.as_deref().unwrap_or_default());
+            // The last is the file's own tables: the edits.
+            own.scenes.pop();
+            own.pieces = level.built.meshes.len();
+            own.goal = level.goal().and_then(|g| g.reach).map(Vec3::from);
+            start = level.built.scene.start.or(start.filter(|_| !own.blank));
+            level.built.add_to(&mut ngn);
+        }
+        let blank = own.blank;
+        let terrain = terrain::path_for(&path).filter(|_| !blank).and_then(|p| std::fs::read(p).ok()).and_then(|b| terrain::parse(&b).ok());
+        let source = Source { spawns, points, objects, internal, exe: game_exe, has_pickups: dat.is_some(), textures: Vec::new(), game: Some(game.to_owned()), guests: Guests::default(), layers: Vec::new(), terrain, start, own };
         let doc = match mod_dir {
             Some(d) => load_doc(d, number, &ngn)?,
-            None => Doc::default(),
+            None => own_doc,
         };
         let mut lvl = EditorLevel::from_parts(number, ngn, source, doc);
         lvl.path = path;
+        lvl.custom = entry.map(|e| e.dir.clone());
+        lvl.problems = problems;
         Ok(lvl)
     }
 
     /// Builds the level from data already loaded (the tests' way in): `points` are the list 63
     /// pickups, `objects` the level's special objects.
     pub fn from_lists(number: usize, ngn: ngn::Ngn, spawns: Vec<packets::Spawn>, points: Vec<PickupPoint>, objects: Vec<Option<Object>>, doc: Doc) -> EditorLevel {
-        let source = Source { spawns, points, objects, internal: number, exe: None, has_pickups: true, textures: Vec::new(), game: None, guests: Guests::default(), layers: Vec::new(), terrain: None, start: None };
+        let source = Source { spawns, points, objects, internal: number, exe: None, has_pickups: true, textures: Vec::new(), game: None, guests: Guests::default(), layers: Vec::new(), terrain: None, start: None, own: Own::default() };
         EditorLevel::from_parts(number, ngn, source, doc)
     }
 
-    fn from_parts(number: usize, ngn: ngn::Ngn, mut source: Source, doc: Doc) -> EditorLevel {
+    fn from_parts(number: usize, mut ngn: ngn::Ngn, mut source: Source, doc: Doc) -> EditorLevel {
         source.textures = ngn.textures.iter().map(|t| t.bmp.clone()).collect();
         source.layers = ngn.layers.clone();
+        let hidden = source.hide(&mut ngn);
         let specials = ngn.specials.iter().map(|s| ((s.layer, s.instance), s.id)).collect();
         let mut picks = PickSet::default();
         let mut outlines = Vec::new();
-        let geometry = scene::level_batches_where(&ngn, |l, _, _| l == 0);
-        for index in 0..ngn.layers.first().map_or(0, |l| l.instances.len()) {
+        let geometry = scene::level_batches_where(&ngn, |l, i, _| l == 0 && i >= hidden);
+        for index in hidden..ngn.layers.first().map_or(0, |l| l.instances.len()) {
             let (shape, tris) = piece_shape(&scene::instance_batches(&ngn, 0, index, [0; 3], 1.0));
             if let Some(shape) = shape {
                 picks.items.push(Pickable { target: Target::Instance { layer: 0, index }, shape });
@@ -275,6 +328,8 @@ impl EditorLevel {
         let instance_count = picks.items.len();
         let mut lvl = EditorLevel {
             number,
+            custom: None,
+            problems: Vec::new(),
             path: PathBuf::new(),
             ngn,
             spawns: Vec::new(),
@@ -299,6 +354,7 @@ impl EditorLevel {
             source,
             instance_count,
             built: Default::default(),
+            first_spawn: 0,
             collides: Default::default(),
         };
         lvl.apply_textures();
@@ -308,7 +364,8 @@ impl EditorLevel {
 
     /// Re-applies the edits to the original lists and rebuilds the creatures and pickups.
     fn rebuild(&mut self) {
-        let scenes = [self.doc.scene.clone()];
+        let mut scenes = self.source.own.scenes.clone();
+        scenes.push(self.doc.scene.clone());
         let mut actors = Vec::new();
         let mut spawns = self.source.spawns.clone();
         if let Some(game) = &self.source.game {
@@ -320,10 +377,16 @@ impl EditorLevel {
             }
         }
         self.build_pieces(&scenes);
+        let mut before = spawns.clone();
+        scenefile::apply_all_spawns(&self.source.own.scenes, &mut before, &self.ngn, &self.source.guests);
+        self.first_spawn = before.len();
         scenefile::apply_all_spawns(&scenes, &mut spawns, &self.ngn, &self.source.guests);
         self.spawns = spawns.iter().enumerate().map(|(index, s)| SpawnInfo { index, creature: s.creature, pos: s.pos, params: s.params, size: s.size }).collect();
         self.pickups = if self.source.has_pickups {
-            let (p, listed) = scenefile::pickups_from(self.source.internal, self.source.points.clone(), &self.source.objects, self.source.exe.as_ref(), &scenes);
+            let (mut p, listed) = scenefile::pickups_from(self.source.internal, self.source.points.clone(), &self.source.objects, self.source.exe.as_ref(), &scenes);
+            if self.source.own.blank {
+                custom::blank_pickups(&mut p, listed);
+            }
             // Extra batteries and the like are copies of the level's models.
             let mut models = ts2::specials::Specials::new(&self.ngn);
             p.apply(&mut models);
@@ -386,6 +449,9 @@ impl EditorLevel {
             }
             scene::merge(&mut actors, batches);
         }
+        if let Some(goal) = self.source.own.goal {
+            marker(&mut actors, &diamond(goal, 2.0 * MARKER), [0xFF, 0x40, 0xE0, 0x60]);
+        }
         self.start = self.doc.scene.start.or(self.source.start);
         if let Some(s) = self.start
             && let Some(buzz) = self.ngn.creatures.iter().find(|c| c.name.eq_ignore_ascii_case("BUZZ"))
@@ -406,8 +472,8 @@ impl EditorLevel {
     }
 
     /// Rebuilds the level pieces if the scene's changes to them are new.
-    fn build_pieces(&mut self, scenes: &[Scene; 1]) {
-        let want = (scenes[0].pieces.clone(), scenes[0].new_pieces.clone());
+    fn build_pieces(&mut self, scenes: &[Scene]) {
+        let want = (self.doc.scene.pieces.clone(), self.doc.scene.new_pieces.clone());
         if want == self.built {
             return;
         }
@@ -415,6 +481,7 @@ impl EditorLevel {
         for w in pieces::apply(&mut self.ngn, scenes).1 {
             eprintln!("scene file: {w}");
         }
+        let hidden = self.source.hide(&mut self.ngn);
         let set = |e: &[PieceEdit]| e.iter().map(|e| e.index).collect::<BTreeSet<_>>();
         let (before, now) = (set(&self.built.0), set(&want.0));
         for &index in before.union(&now) {
@@ -427,7 +494,7 @@ impl EditorLevel {
         }
         if before != now {
             let first = self.source.layers.first().map_or(0, |l| l.instances.len());
-            self.geometry = scene::level_batches_where(&self.ngn, |l, i, _| l == 0 && i < first && !now.contains(&i));
+            self.geometry = scene::level_batches_where(&self.ngn, |l, i, _| l == 0 && i >= hidden && i < first && !now.contains(&i));
             self.geometry_version += 1;
         }
         self.built = want;
@@ -504,7 +571,18 @@ impl EditorLevel {
 
     /// The original (unedited) spawn count; spawns from this index on were added.
     pub fn original_spawns(&self) -> usize {
-        self.source.spawns.len()
+        self.first_spawn
+    }
+
+    /// Does `target` come from a custom level's geometry file? It's changed there (in Blender),
+    /// not here.
+    pub fn from_geometry(&self, target: Target) -> bool {
+        match target {
+            Target::Instance { index, .. } => index < self.original_pieces() && index >= self.original_pieces() - self.source.own.pieces,
+            Target::Spawn(i) => i < self.first_spawn && i >= self.source.spawns.len(),
+            Target::Pickup(i) => self.custom.is_some() && self.pickups.get(i).is_some_and(|p| !p.editable() && i + self.source.own.scenes.iter().map(|s| s.new_pickups.len()).sum::<usize>() >= self.first_added_pickup()),
+            Target::Start => false,
+        }
     }
 
     pub fn set_spawn_pos(&mut self, i: usize, pos: [i32; 3], key: Option<String>) {
@@ -569,7 +647,7 @@ impl EditorLevel {
     /// Where piece `i` stands; None if it can't be edited (special objects belong to scripts).
     pub fn piece(&self, i: usize) -> Option<Placing> {
         match i.checked_sub(self.original_pieces()) {
-            None if self.specials.contains_key(&(0, i)) => None,
+            None if self.specials.contains_key(&(0, i)) || self.from_geometry(Target::Instance { layer: 0, index: i }) => None,
             None => {
                 let at = pieces::placing(&self.source.layers, i)?;
                 Some(self.doc.scene.pieces.iter().find(|e| e.index == i).map_or(at, |e| e.placing(at)))
@@ -677,7 +755,7 @@ impl EditorLevel {
     /// Where `target` is; None if it can't be moved.
     pub fn position(&self, target: Target) -> Option<Vec3> {
         match target {
-            Target::Spawn(i) => self.spawns.get(i).map(|s| Vec3::from(s.pos.map(|v| v as f32))),
+            Target::Spawn(i) => self.spawns.get(i).filter(|_| !self.from_geometry(target)).map(|s| Vec3::from(s.pos.map(|v| v as f32))),
             Target::Pickup(i) => self.pickups.get(i).filter(|p| p.editable()).map(|p| Vec3::from(p.pos.map(|v| v as f32))),
             Target::Instance { index, .. } => self.piece(index).map(|p| Vec3::from(p.pos)),
             Target::Start => self.start.map(|s| Vec3::from(s.pos)),
@@ -879,7 +957,7 @@ impl EditorLevel {
     /// Can `target` be duplicated? The same things the palette offers.
     pub fn can_duplicate(&self, target: Target) -> bool {
         match target {
-            Target::Spawn(i) => self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature)),
+            Target::Spawn(i) => !self.from_geometry(target) && self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature)),
             Target::Pickup(i) => self.pickups.get(i).is_some_and(|p| self.pickup_types.iter().any(|(_, kind)| *kind == p.kind)),
             Target::Instance { index, .. } => self.piece(index).is_some(),
             Target::Start => false,
@@ -946,12 +1024,21 @@ impl EditorLevel {
     /// Saves the edits to `mod_dir` (which must carry the editor's mark): the scene file, and
     /// the replaced textures as PNGs. A scene file with no edits is removed, as are this level's
     /// PNGs that are no longer replacements.
+    ///
+    /// A custom level's go into its own folder: its `level.toml`, whose other lines stay as they
+    /// are, and `textures`.
     pub fn save(&mut self, mod_dir: &Path) -> Result<(), String> {
         if !is_editor_mod(mod_dir) {
             return Err(format!("{} wasn't made by the level editor; it only writes to its own mods", mod_dir.display()));
         }
-        let scene_path = scenefile::scene_path(mod_dir, self.number);
-        if self.doc.scene.is_empty() {
+        let scene_path = match &self.custom {
+            Some(dir) => dir.join(custom::FILE),
+            None => scenefile::scene_path(mod_dir, self.number),
+        };
+        if self.custom.is_some() {
+            let text = std::fs::read_to_string(&scene_path).map_err(|e| format!("{}: {e}", scene_path.display()))?;
+            std::fs::write(&scene_path, custom::with_scene(&text, &self.doc.scene)?).map_err(|e| format!("{}: {e}", scene_path.display()))?;
+        } else if self.doc.scene.is_empty() {
             if scene_path.exists() {
                 std::fs::remove_file(&scene_path).map_err(|e| format!("{}: {e}", scene_path.display()))?;
             }
@@ -959,7 +1046,10 @@ impl EditorLevel {
             std::fs::create_dir_all(scene_path.parent().expect("scenes folder")).map_err(|e| e.to_string())?;
             std::fs::write(&scene_path, self.doc.scene.to_toml()).map_err(|e| format!("{}: {e}", scene_path.display()))?;
         }
-        let tex_dir = scenefile::texture_dir(mod_dir, self.number);
+        let tex_dir = match &self.custom {
+            Some(dir) => dir.join("textures"),
+            None => scenefile::texture_dir(mod_dir, self.number),
+        };
         if let Ok(entries) = std::fs::read_dir(&tex_dir) {
             for p in entries.flatten().map(|e| e.path()) {
                 let stem = p.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -1012,6 +1102,7 @@ impl EditorLevel {
                     None => row("Kind", "Level piece".into()),
                 }
                 match index.checked_sub(self.original_pieces()) {
+                    None if self.from_geometry(target) => row("Source", "the level's geometry file".into()),
                     None => row("Source", format!("{file}: layer {layer}, instance {index}")),
                     Some(k) => row("Source", format!("added (a copy of piece {})", self.doc.scene.new_pieces.get(k).map_or(0, |n| n.copy))),
                 }
@@ -1034,7 +1125,9 @@ impl EditorLevel {
             Target::Spawn(i) => {
                 let Some(s) = self.spawns.get(i) else { return rows };
                 row("Kind", "Creature spawn".into());
-                if i < self.original_spawns() {
+                if self.from_geometry(target) {
+                    row("Source", "a marker in the level's geometry file".into());
+                } else if i < self.original_spawns() {
                     row("Source", format!("{stem}.raw: spawn {i}"));
                 } else {
                     let k = i - self.original_spawns();
@@ -1055,6 +1148,7 @@ impl EditorLevel {
                 row("Kind", format!("Pickup: {}", p.kind));
                 row("Source", match p.added {
                     Some(k) => format!("added (pickup {k})"),
+                    None if self.from_geometry(target) => "a marker in the level's geometry file".into(),
                     None if p.from_list => format!("{stem}.dat: list 63, entry {i}"),
                     None => format!("added by the engine (pickup {i})"),
                 });
@@ -1150,6 +1244,31 @@ fn load_doc(mod_dir: &Path, number: usize, ngn: &ngn::Ngn) -> Result<Doc, String
         }
     }
     Ok(doc)
+}
+
+/// The textures of the game's replaced by the custom level in `dir`.
+fn own_textures(dir: &Path, ngn: &ngn::Ngn) -> Result<BTreeMap<String, Arc<Image>>, String> {
+    let mut out = BTreeMap::new();
+    for p in std::fs::read_dir(dir.join("textures")).map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default() {
+        let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(t) = ngn.textures.iter().find(|t| t.name.eq_ignore_ascii_case(&stem)).filter(|_| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))) else { continue };
+        let img = std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| scenefile::decode_png(&b)).map_err(|e| format!("{}: {e}", p.display()))?;
+        out.insert(t.name.clone(), Arc::new(img));
+    }
+    Ok(out)
+}
+
+impl Source {
+    /// Hides the base's pieces, if this is a blank level: how many of them there are in layer 0
+    /// (0 if it isn't).
+    fn hide(&self, ngn: &mut ngn::Ngn) -> usize {
+        if !self.own.blank {
+            return 0;
+        }
+        let sizes: Vec<usize> = self.layers.iter().enumerate().map(|(l, x)| x.instances.len() - if l < 2 { self.own.pieces } else { 0 }).collect();
+        custom::hide_base(ngn, &sizes);
+        sizes.first().copied().unwrap_or(0)
+    }
 }
 
 /// A piece's shape to pick and its triangles.
@@ -1428,6 +1547,48 @@ mod tests {
         assert_eq!(lvl.spawns.len(), i);
         while lvl.redo() {}
         assert_eq!(again.spawns, lvl.spawns);
+        std::fs::remove_dir_all(&mods).unwrap();
+    }
+
+    /// With the user's game: a mod's own blank level is opened, added to, saved and played from
+    /// the same file; what its geometry brings is shown but stays as it is.
+    #[test]
+    fn a_custom_level_is_edited() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(PathBuf::from) else {
+            eprintln!("skipped: TS2_GAME_DIR not set");
+            return;
+        };
+        let mods = std::env::temp_dir().join(format!("opents2-custom-ed-{}", std::process::id()));
+        let dir = create_editor_mod(&mods, "own").unwrap();
+        let level = custom::create(&dir, "First", 2, true).unwrap();
+        let mut lvl = EditorLevel::load_custom(&game, &level).unwrap();
+        assert!(lvl.problems.is_empty(), "{:?}", lvl.problems);
+        assert_eq!(lvl.spawns.iter().filter(|s| !s.removed()).count(), 0);
+        let shown = lvl.pickups.iter().filter(|p| !p.removed).map(|p| Target::Pickup(p.index)).collect::<Vec<_>>();
+        assert_eq!(shown.len(), 5, "the starter's coins");
+        let pieces: Vec<Target> = lvl.picks.items.iter().map(|p| p.target).filter(|t| matches!(t, Target::Instance { .. })).collect();
+        assert!(!pieces.is_empty() && pieces.iter().chain(&shown).all(|t| lvl.from_geometry(*t) && lvl.position(*t).is_none()));
+        lvl.remove_all(&pieces);
+        assert!(!lvl.dirty(), "the geometry isn't edited here");
+        // A creature and a coin on the floor, and the start moved.
+        let cam = crate::ui::start_camera(&lvl);
+        let ray = cam.ray(glam::Vec2::new(640.0, 500.0), glam::Vec2::new(1280.0, 720.0));
+        let creature = lvl.creature_types[0].0;
+        let Some(Target::Spawn(i)) = lvl.add(New::Creature(creature), &ray) else { panic!("not placed") };
+        assert_eq!(i, lvl.original_spawns());
+        let coin = lvl.pickup_types.iter().find(|(_, n)| n == "Coin").unwrap().0;
+        let at = lvl.add(New::Pickup(coin), &ray).unwrap();
+        assert!(lvl.position(at).is_some() && !lvl.from_geometry(at));
+        lvl.set_start(Start { pos: [10.0, -20.0, 30.0], facing: 90.0 }, None);
+        lvl.save(&dir).unwrap();
+        let text = std::fs::read_to_string(level.join(custom::FILE)).unwrap();
+        assert!(text.contains("# The level itself") && text.contains("geometry = \"level.glb\""), "the rest is kept: {text}");
+        assert!(!dir.join("scenes").exists());
+        let again = EditorLevel::load_custom(&game, &level).unwrap();
+        assert_eq!((&again.spawns, &again.pickups, again.start), (&lvl.spawns, &lvl.pickups, lvl.start));
+        assert!(!again.dirty());
+        lvl.remove_all(&[Target::Spawn(i), at]);
+        assert_eq!(lvl.added(), (0, 0, 0));
         std::fs::remove_dir_all(&mods).unwrap();
     }
 

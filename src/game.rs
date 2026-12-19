@@ -578,6 +578,39 @@ impl World {
         }
     }
 
+    /// Deviation (mod): a world of nothing but `solids` (`custom`), each with its surface.
+    pub fn from_surfaces(solids: &[(crate::pieces::Solid, Option<u8>)]) -> World {
+        let mut w = World::build(Vec::new());
+        w.lowest = f32::MIN;
+        w.add_surfaces(solids);
+        w
+    }
+
+    /// Deviation (mod): [`World::add_solids`], each with a surface (hurting, killing) or none.
+    pub fn add_surfaces(&mut self, solids: &[(crate::pieces::Solid, Option<u8>)]) {
+        let kinds: std::collections::BTreeSet<Option<u8>> = solids.iter().map(|s| s.1).collect();
+        for kind in kinds {
+            let first = self.tris.len();
+            let some: Vec<_> = solids.iter().filter(|s| s.1 == kind).map(|s| s.0).collect();
+            self.add_solids(&some);
+            if let Some(surface) = kind {
+                // An object that never moves, for its flags.
+                let obj = self.objects.len() as u16;
+                self.objects.push(ObjectInfo {
+                    flags: surface as u16,
+                    link: 0,
+                    enabled: std::cell::Cell::new(true),
+                    offset: std::cell::Cell::new(Vec3::ZERO),
+                    turn: std::cell::Cell::new([0; 3]),
+                    moved: std::cell::Cell::new(Vec3::ZERO),
+                    before: std::cell::Cell::new(None),
+                });
+                self.mover_home.push(Vec3::ZERO);
+                self.tris[first..].iter_mut().for_each(|t| t.obj = obj);
+            }
+        }
+    }
+
     /// Plain triangles, two-sided, normals from the winding.
     pub fn from_triangles(tris: Vec<[Vec3; 3]>) -> World {
         let tris = tris

@@ -208,9 +208,9 @@ pub fn lobby_key(binds: &[KeyCode; 8], raw: KeyCode) -> Option<(ts2::coop::Devic
 }
 
 impl Coop {
-    /// The other players' positions, object units.
+    /// Where the other players who are up are, object units (creatures leave a down one alone).
     pub fn positions(&self) -> Vec<[i32; 3]> {
-        self.partners.iter().map(|p| p.player.pos_obj()).collect()
+        self.partners.iter().filter(|p| p.player.health >= 0).map(|p| p.player.pos_obj()).collect()
     }
 }
 
