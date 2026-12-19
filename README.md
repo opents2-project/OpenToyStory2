@@ -12,10 +12,10 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 
 ## Download here (Windows only):
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/download/v0.2.0/OpenToyStory2-0.2.0-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/download/v0.3.0/OpenToyStory2-0.3.0-setup.exe)
 [![Latest release](https://img.shields.io/github/v/release/opents2-project/OpenToyStory2?style=for-the-badge)](https://github.com/opents2-project/OpenToyStory2/releases/latest)
 
-**Antivirus warnings:** the installer isn't code-signed yet, so Windows SmartScreen may say it's from an unknown publisher, and a few antivirus scanners (for example on VirusTotal) may flag it. That's common for new, unsigned programs. The source code is all here, and you can check that your download is the file published here: in PowerShell, run `Get-FileHash .\OpenToyStory2-0.2.0-setup.exe`. For v0.2.0 the SHA-256 should be `6c9b7ea840b2c0147ad2f566b1c2d7aba389320fa2a5d1c08d084707b2e5f380`.
+**Antivirus warnings:** the installer isn't code-signed yet, so Windows SmartScreen may say it's from an unknown publisher, and a few antivirus scanners (for example on VirusTotal) may flag it. That's common for new, unsigned programs. The source code is all here, and you can check that your download is the file published here: in PowerShell, run `Get-FileHash .\OpenToyStory2-0.3.0-setup.exe`. For v0.3.0 the SHA-256 should be `5c2a2cb1d98956b55d3a684179f650e322a576b437659642b489bfe0a34a24ff`.
 
 ## Trailer:
 
@@ -27,7 +27,8 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 - **Made for modern PCs.** It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
 - **Your saves still work.** Saves use the original game's format, so you can carry them over in either direction.
 - **A friendly launcher.** It finds your installed game for you, sets up the music and movies from your disc or disc image, and lets you jump straight into any level.
-- **Two players (coming in the next release).** Local split-screen co-op; see [below](#co-op).
+- **Two players (beta).** Local split-screen co-op; see [below](#co-op-beta).
+- **Your own levels.** Build them in Blender or in the launcher's level editor, and play them from the main menu.
 - **Mods.** Play as Woody with a revolver, as one of Zurg's bouncing robots or as the giant Tin Man boss, or turn first person into a full shooter. You turn mods on and off with a tick box.
 
 ![The OpenToyStory2 launcher](assets/readme/ui.jpg)
@@ -82,9 +83,9 @@ Your settings and mods are kept in `%APPDATA%\OpenToyStory2` and your saves in `
 
 You can change the buttons, and the keyboard keys, under Options, Configure Controller.
 
-### Co-op:
+### Co-op (beta):
 
-Local split-screen co-op isn't in the 0.2.0 download; it's coming in the next release. It's still being tested, and not every gadget in the levels works for player 2 yet.
+Two players can share the screen on one PC. This is new and still being tested, and not every gadget in the levels works for player 2 yet.
 
 Pick **co op** in the main menu. Each player presses jump to join, left or right to choose a character (Buzz, or Woody if you have the Play as Woody mod), and jump again when ready. Up or down switches how the screen is split. You share coins and lives, and have your own health.
 
@@ -111,7 +112,7 @@ Mods come with the launcher. Open the **Mods** tab, tick the ones you want and p
 
 Want to make your own? Mods are small text files that point at the game's own characters and objects. See the [modding guide](mods/README.md).
 
-Coming in the next release: you can also [make your own level](docs/modding-levels.md): build it in Blender, or change a copy of one of the game's levels in the launcher's editor. Custom levels are separate, so the original ones stay as they are.
+You can also [make your own level](docs/modding-levels.md): build it in Blender, or change a copy of one of the game's levels in the launcher's editor. Custom levels are separate, so the original ones stay as they are.
 
 ![The Play as Woody mod](assets/readme/modgameplay.png)
 

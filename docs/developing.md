@@ -36,9 +36,9 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 - **Levels 2–15** have been through nine rounds of playtest reports. Every report that could be reproduced has been fixed against the original's code, with a regression test. A full sign-off is still to come.
 - **OpenToyStory2 phase 1** (the launcher and installer) is done. Mods are supported through `mod.toml` files; the example mods in `mods/` ship with the launcher.
 
-**Separate custom levels** (Dec 2026) are built in all three planned stages, with moving objects. The owner has built a level with Blender and played it; a full hand test is still to come. Not in a release yet. See [Custom levels progress](#custom-levels-progress).
+**Separate custom levels** (Dec 2026) are built in all three planned stages, with moving objects. The owner has built a level with Blender and played it; a full hand test is still to come. Released in 0.3.0. See [Custom levels progress](#custom-levels-progress).
 
-**Local co-op** (Dec 2026) is playable but **not signed off**: the engine, split screen, character select and shared rules are in, and level 1 has its first player-2 hooks. Not in a release yet. See [Co-op progress](#co-op-progress): "Where it stands" has the hand test and the known gaps, and its rules apply before changing Buzz, creatures, pickups or level scripts.
+**Local co-op** (Dec 2026) is playable but **not signed off**: the engine, split screen, character select and shared rules are in, and level 1 has its first player-2 hooks. Released in 0.3.0 as a beta. See [Co-op progress](#co-op-progress): "Where it stands" has the hand test and the known gaps, and its rules apply before changing Buzz, creatures, pickups or level scripts.
 
 **Controller support** (Dec 2026) is built and tested with a simulated controller, through `gilrs`. **No physical controller has been tried** (the owner has none), so still unverified: Xbox and PlayStation pads, plugging one in mid-game, how the camera speed and dead zone feel. There is no rumble, and the skateboard mod has no controller button. The controls are in README.md.
 
@@ -152,6 +152,16 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 It builds the release `opents2` and `ts2-viewer` and writes `target\installer\OpenToyStory2-<version>-setup.exe`. The version comes from `crates/launcher/Cargo.toml`. The C runtime is linked statically (`.cargo/config.toml`), so players don't need the VC++ redistributable. The script also remaps the builder's home folder in the embedded source paths, so release executables don't contain a user name; a plain `cargo build --release` doesn't, so build releases with the script.
 
 The installed launcher keeps its settings in `%APPDATA%\OpenToyStory2\opents2.toml` (`OPENTS2_HOME` overrides), mods in `mods\` beside it, the engine's last output in `last-run.log`, and a disc image's music and movies (about 370 MB) in `disc\`. Saves go to `%APPDATA%\ts2-rust` (`TS2_SAVE_DIR` overrides).
+
+### Making a release
+
+The README gives the installer's SHA-256, so build once, hash that file and upload that same file. Building again gives a different hash, even from the same code.
+
+1. Set the version in `crates/launcher/Cargo.toml`, and build the installer as above. Nothing in `mods/` should be there that isn't meant for players: the installer takes the whole folder.
+2. Check the programs in `target/release`: the [replay digests](#replay-digests), and that the launcher starts.
+3. Put the new version's download link, file name and hash (`Get-FileHash`) in the README, and update "Status" here. Commit the version and these together.
+4. Merge `dev` into `main`, then at once publish a GitHub release: tag `v<version>` on `main`, with the installer attached under its own name. The README's link is broken until then.
+5. Download it with the README's button and compare the hash.
 
 ### The icon
 
@@ -349,7 +359,7 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 
 ### Co-op progress
 
-**Where it stands (19 Dec 2026):** playable, but **not signed off**. It's in `dev` and `main`, and not in a release yet (0.2.0 doesn't have it).
+**Where it stands (19 Dec 2026):** playable, but **not signed off**. Released in 0.3.0, labelled as a beta.
 
 - **Works and owner-tested:** the co-op menu entry and character select (Buzz, or Woody from the play-as-woody mod); split screen, one view above the other by default ("horizontal") or side by side ("vertical"), switchable from the character select, the pause menu's camera mode and the graphics page; a HUD per view; player 2 on keys (arrows, Numpad0–3, rebindable in `coop-keys.txt`); each player's sounds heard from their own camera; one field-of-view bar for both views; shared coins and collectables; one shared pool of lives with respawn beside the partner; warp to partner (hold G / Numpad3 / View); the trampoline in level 1 for player 2.
 - **Tested by code only, waiting for the owner's hand test:** everything in the two fix records of 8 and 19 Dec below.
