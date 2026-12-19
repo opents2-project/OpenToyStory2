@@ -108,6 +108,10 @@ pub const BOSS_DONE: usize = 0x23;
 /// `level1a` … `level5c`); the plain id is the demo's.
 pub const LOADING: usize = 0x100;
 
+/// Deviation (mod): the mods' own levels (`custom`), by their place in the list. They have no
+/// scene file of their own: each runs in its base level's.
+pub const CUSTOM: usize = 0x1000;
+
 /// The `.ngn` of internal level `id` (0x452FC0): ids above 10 are `level1.*` in folder id − 10.
 pub fn scene_path(game: &Path, id: usize) -> PathBuf {
     variant_path(game, id, 0)

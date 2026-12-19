@@ -95,8 +95,8 @@ pub enum Event {
     Sound(u16, [i32; 3]),
     /// A coin particle was picked up here (0x4100F0: the coin count, jingle −1).
     Coin([i32; 3]),
-    /// Something hurtful touched Buzz, coming from here: HurtBuzz(angle, 3).
-    Hurt([i32; 3]),
+    /// Something hurtful touched player `who` (0: player 1), coming from `at`: HurtBuzz(angle, 3).
+    Hurt { who: usize, at: [i32; 3] },
     /// A disc hit creature slot `slot` coming at `angle`: HitCreature(c, angle, 4) (0x408A60).
     HitCreature { slot: usize, angle: i32 },
     /// A flash on Buzz (0x49EE50).
@@ -124,6 +124,13 @@ pub struct Particles {
     rpos: usize,
     /// Where the camera is (0x52ADC0): far particles aren't made and die.
     pub camera: [i32; 3],
+    /// Co-op: the other players' cameras, and where those of them who are up stand. A particle
+    /// near any camera lives on, and homing ones steer at the nearest player. Empty in
+    /// single-player.
+    pub other_cameras: Vec<[i32; 3]>,
+    pub others: Vec<[i32; 3]>,
+    /// Co-op: player 1 is down, so nothing homes on him.
+    pub first_down: bool,
     /// Buzz's velocity (0x52F368 / 0x52F370), for the rocket flames' exhaust.
     pub buzz_vel: [i32; 3],
     /// The creatures homing particles can steer at, by slot (set by the caller each tick).
@@ -222,6 +229,9 @@ impl Particles {
             random,
             rpos: 0,
             camera: [0; 3],
+            other_cameras: Vec::new(),
+            others: Vec::new(),
+            first_down: false,
             buzz_vel: [0; 3],
             aims: Vec::new(),
             ticks: 0,
@@ -257,8 +267,7 @@ impl Particles {
     /// 0x40FAE0: a particle with explicit velocity, gravity, angle and spin.
     pub fn create(&mut self, pos: [i32; 3], vel: [i32; 3], gravity: i32, angle: i32, spin: i32, typ: u8) -> Option<usize> {
         let far: i64 = if matches!(typ, 0x37 | 0x43 | 0x50) { 0x19_0000 } else { 640_000 };
-        let d = [0, 1, 2].map(|k| ((self.camera[k] - pos[k]) >> 8) as i64);
-        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= far {
+        if self.far(pos, far - 1) {
             return None;
         }
         // The next slot round, else the one with the least life left.
@@ -317,6 +326,14 @@ impl Particles {
         Some(slot)
     }
 
+    /// Whether `pos` is further than `limit` (squared, in 256ths) from every player's camera.
+    fn far(&self, pos: [i32; 3], limit: i64) -> bool {
+        std::iter::once(&self.camera).chain(&self.other_cameras).all(|c| {
+            let d = [0, 1, 2].map(|k| ((c[k] - pos[k]) >> 8) as i64);
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > limit
+        })
+    }
+
     /// 0x410F40 for one tick. `buzz` is Buzz's feet and facing (kinds that follow him).
     pub fn tick(&mut self, world: &World, buzz: ([i32; 3], i32)) {
         self.ticks = self.ticks.wrapping_add(1);
@@ -352,7 +369,10 @@ impl Particles {
                     let goal = match aim {
                         Some(Some(a)) => a.centre,
                         Some(None) => p.pos,
-                        None => [buzz.0[0], buzz.0[1] - 0x2000, buzz.0[2]],
+                        None => {
+                            let at = crate::creatures::nearest_up(buzz.0, self.first_down, &self.others, p.pos);
+                            [at[0], at[1] - 0x2000, at[2]]
+                        }
                     };
                     let dx = goal[0] - p.pos[0];
                     let dy = goal[1] - p.pos[1];
@@ -401,8 +421,7 @@ impl Particles {
                     p.life = 0;
                 }
             }
-            let d = [0, 1, 2].map(|k| ((self.camera[k] - p.pos[k]) >> 8) as i64);
-            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0x19_0000 {
+            if self.far(p.pos, 0x19_0000) {
                 p.life = 0;
                 p.death = 0;
             }
@@ -988,7 +1007,8 @@ impl Particles {
     /// (0x1CC0 above his feet; heights count half). By sprite: shots and the like hurt him and
     /// end (some with their death action); while he spins (or super spins) the ones marked
     /// deflectable fly back off him instead (sound 7); coins (sprite 16) are collected.
-    pub fn touch(&mut self, buzz: [i32; 3], spinning: bool) {
+    /// Co-op runs it for each player, `who` counting from 0.
+    pub fn touch(&mut self, who: usize, buzz: [i32; 3], spinning: bool) {
         let centre = [buzz[0], buzz[1] - 0x1CC0, buzz[2]];
         let mut hurt = None;
         for i in 0..SLOTS {
@@ -1039,7 +1059,7 @@ impl Particles {
             }
         }
         if let Some(at) = hurt {
-            self.events.push(Event::Hurt(at));
+            self.events.push(Event::Hurt { who, at });
         }
     }
 
@@ -1173,6 +1193,37 @@ mod tests {
                 assert_eq!(q.pos[1], -0x2000);
             }
         }
+    }
+
+    /// Co-op: a homing shot goes for the nearer player who is up, and one near any player's
+    /// camera lives on.
+    #[test]
+    fn shots_home_on_the_nearer_player_and_live_near_any_camera() {
+        let w = world(false);
+        let (one, two) = ([0x20000, 0, 0], [-0x10000, 0, 0]);
+        let run = |others: Vec<[i32; 3]>, first_down: bool| {
+            let mut p = with_types(&[(5, 0, 0x208)]);
+            (p.others, p.first_down) = (others, first_down);
+            let k = p.create([0, -0x2000, 0], [0, -2, 0], 0x400 << 2, 0, 0, 5).unwrap();
+            for _ in 0..60 {
+                p.tick(&w, (one, 0));
+            }
+            p.slots[k].pos[0]
+        };
+        assert!(run(Vec::new(), false) > 0x1000, "alone, at player 1");
+        assert!(run(vec![two], false) < -0x1000, "at player 2, who is nearer");
+        assert!(run(vec![[-0x40000, 0, 0]], false) > 0x1000, "at player 1, who is nearer");
+        assert!(run(vec![[-0x40000, 0, 0]], true) < -0x1000, "at player 2 while player 1 is down");
+        let far = [0x100_0000, 0, 0];
+        let lives = |cameras: Vec<[i32; 3]>| {
+            let mut p = with_types(&[(7, 0, 0x200)]);
+            (p.camera, p.other_cameras) = (far, cameras);
+            p.create([0; 3], [0; 3], 0, 0, 0, 7).is_some_and(|k| {
+                p.tick(&w, (far, 0));
+                p.slots[k].life > 0
+            })
+        };
+        assert!(!lives(Vec::new()) && lives(vec![[0; 3]]));
     }
 
     /// Kind 0x2B hugs the floor at floor - 0x800 and faces 0x7FF - yaw.

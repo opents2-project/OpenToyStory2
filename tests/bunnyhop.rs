@@ -5,7 +5,7 @@ use ts2::course::Run;
 use ts2::formats::{exe, ngn, terrain};
 use ts2::game::{Player, World};
 use ts2::pickups::{Event, Kind, Pickups};
-use ts2::scenefile::{self, Scene};
+use ts2::scenefile;
 
 /// One game tick, as the viewer runs it. True when the course is finished.
 fn tick(p: &mut Player, w: &World, pk: &mut Pickups, run: &mut Run, aim: Vec3, jump: bool) -> bool {
@@ -30,7 +30,7 @@ fn the_course_can_be_finished() {
         eprintln!("skipped: TS2_GAME_DIR not set");
         return;
     };
-    let scene = Scene::parse(include_str!("../mods/bunnyhop/scenes/level02.toml")).unwrap();
+    let scene = ts2::custom::LevelFile::parse(include_str!("../mods/bunnyhop/levels/bunnyhop/level.toml")).unwrap().scene;
     let path = ts2::campaign::level(2).unwrap().path(&game);
     let mut n = ngn::parse(&std::fs::read(&path).unwrap()).unwrap();
     let (solids, warnings) = ts2::pieces::apply(&mut n, std::slice::from_ref(&scene));

@@ -117,10 +117,21 @@ pub struct TabResponse {
     pub mods_changed: bool,
     /// Play this level from here, with the editor's mod (everything is saved).
     pub play: Option<PlayHere>,
+    /// Show this folder.
+    pub show: Option<PathBuf>,
+}
+
+/// A level being made.
+struct NewLevel {
+    name: String,
+    base: usize,
+    blank: bool,
 }
 
 pub struct PlayHere {
     pub level: usize,
+    /// The folder of the mod's own level, if it's one of those.
+    pub custom: Option<PathBuf>,
     pub mod_dir: Option<PathBuf>,
     pub start: Start,
 }
@@ -131,6 +142,9 @@ pub struct EditorTab {
     /// The editor's mod: where edits load from and save to.
     mod_dir: Option<PathBuf>,
     new_mod_name: String,
+    /// The mod's own level chosen (its folder); None: one of the game's.
+    own: Option<PathBuf>,
+    new_level: Option<NewLevel>,
     message: Option<(bool, String)>,
 }
 
@@ -193,6 +207,7 @@ impl EditorTab {
             .on_disabled_hover_text("Save or undo your changes before switching mods");
             if picked != self.mod_dir {
                 self.mod_dir = picked;
+                self.leave_own();
                 self.reopen(game);
             }
             ui.add(egui::TextEdit::singleline(&mut self.new_mod_name).hint_text("new mod name").desired_width(140.0));
@@ -202,6 +217,7 @@ impl EditorTab {
                         self.message = Some((true, format!("Made mod {}. Enable it on the Mods tab to play with it.", folder_name(&dir))));
                         self.mod_dir = Some(dir);
                         self.new_mod_name.clear();
+                        self.leave_own();
                         resp.mods_changed = true;
                         self.reopen(game);
                     }
@@ -214,18 +230,47 @@ impl EditorTab {
         ui.horizontal(|ui| {
             let name = |n: usize| ts2::campaign::level(n).map_or_else(String::new, |l| format!("{n}. {}", l.name));
             ui.label("Level:");
+            let own = self.mod_dir.clone().map(|d| ts2::custom::find(&[d])).unwrap_or_default();
+            let shown = match &self.own {
+                Some(d) => own.iter().find(|e| e.dir == *d).map_or_else(|| folder_name(d), |e| e.name().to_owned()),
+                None => name(*level),
+            };
             ui.add_enabled_ui(!dirty, |ui| {
-                egui::ComboBox::from_id_salt("editor level").selected_text(name(*level)).width(220.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("editor level").selected_text(shown).width(220.0).show_ui(ui, |ui| {
+                    if !own.is_empty() {
+                        ui.weak("This mod's own levels");
+                        for e in &own {
+                            ui.selectable_value(&mut self.own, Some(e.dir.clone()), e.name());
+                        }
+                        ui.separator();
+                        ui.weak("The game's levels (changes replace them)");
+                    }
                     for l in &ts2::campaign::LEVELS {
-                        resp.level_changed |= ui.selectable_value(level, l.number, name(l.number)).changed();
+                        if ui.selectable_label(self.own.is_none() && *level == l.number, name(l.number)).clicked() {
+                            resp.level_changed |= *level != l.number;
+                            *level = l.number;
+                            self.own = None;
+                        }
                     }
                 });
             });
-            let open_label = if self.open.as_ref().is_some_and(|o| o.level.number == *level) { "Reload" } else { "Open" };
+            let can_make = !dirty && self.mod_dir.is_some();
+            if ui.add_enabled(can_make, egui::Button::new("New level…")).on_hover_text("Makes a separate level in this mod; the game's own levels stay as they are").on_disabled_hover_text("Pick or make a mod first, and save or undo any changes").clicked() {
+                self.new_level = match self.new_level {
+                    Some(_) => None,
+                    None => Some(NewLevel { name: String::new(), base: *level, blank: true }),
+                };
+            }
+            let open_label = if self.open.as_ref().is_some_and(|o| o.level.custom == self.own && (self.own.is_some() || o.level.number == *level)) { "Reload" } else { "Open" };
             if ui.add_enabled(game.is_some() && !dirty, egui::Button::new(open_label)).on_disabled_hover_text("Choose the game folder on the Game Files tab, and save or undo any changes").clicked()
                 && let Some(g) = game
             {
                 self.open_level(g, *level);
+            }
+            if let Some(d) = &self.own
+                && ui.button("Folder").on_hover_text("Shows the level's folder: level.toml, and level.glb to import in Blender").clicked()
+            {
+                resp.show = Some(d.clone());
             }
             ui.separator();
             let can_save = dirty && self.mod_dir.is_some();
@@ -248,9 +293,13 @@ impl EditorTab {
                 }
             }
         });
+        self.new_level_form(ui, game, *level);
         if let Some((ok, m)) = &self.message {
             let colour = if *ok { egui::Color32::from_rgb(110, 190, 110) } else { egui::Color32::from_rgb(220, 80, 60) };
             ui.colored_label(colour, m);
+        }
+        for p in self.open.iter().flat_map(|o| &o.level.problems) {
+            ui.colored_label(egui::Color32::from_rgb(230, 180, 60), format!("⚠ {p}"));
         }
         let Some(open) = self.open.as_mut() else {
             ui.add_space(12.0);
@@ -275,6 +324,57 @@ impl EditorTab {
         });
         egui::CentralPanel::default().show_inside(ui, |ui| viewport(ui, frame, open));
         resp
+    }
+
+    /// Back to the game's levels (the mod's own go with the mod).
+    fn leave_own(&mut self) {
+        self.new_level = None;
+        if self.own.take().is_some() {
+            self.open = None;
+        }
+    }
+
+    /// The questions a new level asks.
+    fn new_level_form(&mut self, ui: &mut egui::Ui, game: Option<&Path>, level: usize) {
+        let (Some(new), Some(mod_dir)) = (self.new_level.as_mut(), self.mod_dir.clone()) else { return };
+        let (mut make, mut cancel) = (false, false);
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Name:");
+                ui.add(egui::TextEdit::singleline(&mut new.name).hint_text("my level").desired_width(180.0));
+                ui.label("Built on:");
+                egui::ComboBox::from_id_salt("new level base").selected_text(level_name(new.base)).width(200.0).show_ui(ui, |ui| {
+                    for l in &ts2::campaign::LEVELS {
+                        ui.selectable_value(&mut new.base, l.number, format!("{}. {}", l.number, l.name));
+                    }
+                });
+            });
+            ui.radio_value(&mut new.blank, true, "Blank: your own geometry from Blender, with that level's sky, music, creatures and pickups to use");
+            ui.radio_value(&mut new.blank, false, "A copy of that level to change here; no Blender needed");
+            ui.horizontal(|ui| {
+                make = ui.add_enabled(!new.name.trim().is_empty(), egui::Button::new("Make it")).clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if make {
+            match ts2::custom::create(&mod_dir, &new.name, new.base, new.blank) {
+                Ok(dir) => {
+                    let blank = new.blank;
+                    self.own = Some(dir);
+                    self.new_level = None;
+                    if let Some(g) = game {
+                        self.open_level(g, level);
+                    }
+                    if self.message.is_none() {
+                        let next = if blank { "In Blender, use File > Import > glTF 2.0 on its level.glb (see Folder), export over it, then press Reload." } else { "It ends at 20 coins; change [goal] in its level.toml (Folder)." };
+                        self.message = Some((true, format!("Made the level. {next}")));
+                    }
+                }
+                Err(e) => self.message = Some((false, e)),
+            }
+        } else if cancel {
+            self.new_level = None;
+        }
     }
 
     fn shortcuts(&mut self, ui: &mut egui::Ui) {
@@ -310,7 +410,7 @@ impl EditorTab {
         }
         let o = self.open.as_ref().filter(|o| !o.level.dirty())?;
         let start = Start { pos: world_to_game(o.cam.pos).to_array(), facing: o.cam.yaw.to_degrees().rem_euclid(360.0) };
-        Some(PlayHere { level: o.level.number, mod_dir: self.mod_dir.clone(), start })
+        Some(PlayHere { level: o.level.number, custom: o.level.custom.clone(), mod_dir: self.mod_dir.clone(), start })
     }
 
     fn save(&mut self) {
@@ -333,9 +433,13 @@ impl EditorTab {
     }
 
     fn open_level(&mut self, game: &Path, number: usize) {
-        match EditorLevel::load(game, number, self.mod_dir.as_deref()) {
+        let loaded = match &self.own {
+            Some(dir) => EditorLevel::load_custom(game, dir),
+            None => EditorLevel::load(game, number, self.mod_dir.as_deref()),
+        };
+        match loaded {
             Ok(level) => {
-                let same = self.open.as_ref().is_some_and(|o| o.level.number == number);
+                let same = self.open.as_ref().is_some_and(|o| o.level.number == level.number && o.level.custom == level.custom);
                 let cam = match &self.open {
                     Some(o) if same => o.cam,
                     _ => start_camera(&level),
@@ -448,6 +552,10 @@ fn inspector(ui: &mut egui::Ui, open: &mut Open) {
 
 fn edit_controls(ui: &mut egui::Ui, open: &mut Open, hit: Hit) {
     let lvl = &mut open.level;
+    if lvl.from_geometry(hit.target) {
+        ui.weak("This comes from the level's own geometry file. Change it in Blender, export over the file and press Reload.");
+        return;
+    }
     match hit.target {
         Target::Start => {
             let Some(mut s) = lvl.start else { return };
@@ -1031,6 +1139,43 @@ mod tests {
         panel(ctx, open, vec![egui::Event::PointerMoved(pos)]);
         panel(ctx, open, vec![button(true)]);
         panel(ctx, open, vec![button(false)]);
+    }
+
+    /// With the user's game: New level's questions make a level in the mod and open it.
+    #[test]
+    fn a_new_level_is_made_and_opened() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(PathBuf::from) else {
+            eprintln!("skipped: TS2_GAME_DIR not set");
+            return;
+        };
+        let mods = std::env::temp_dir().join(format!("opents2-new-level-{}", std::process::id()));
+        let dir = level::create_editor_mod(&mods, "own").unwrap();
+        let mut tab = EditorTab { mod_dir: Some(dir.clone()), new_level: Some(NewLevel { name: "Sky Walk".into(), base: 2, blank: true }), ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 400.0));
+            let out = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| tab.new_level_form(ui, Some(&game), 5));
+            });
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(Vec::new());
+        let pos = frame(Vec::new()).into_iter().find(|(t, _)| t == "Make it").expect("the button").1;
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![button(true)]);
+        frame(vec![button(false)]);
+        let open = tab.open.as_ref().unwrap_or_else(|| panic!("not opened: {:?}", tab.message));
+        assert_eq!((open.level.custom.clone(), open.level.number), (Some(dir.join("levels/sky-walk")), 2));
+        let play = tab.play_here().expect("can be played from here");
+        assert_eq!(play.custom, tab.own);
+        std::fs::remove_dir_all(&mods).unwrap();
     }
 
     /// Scrolling up over the view goes forwards, and down goes back to the same place.

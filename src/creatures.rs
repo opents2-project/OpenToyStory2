@@ -275,6 +275,8 @@ pub struct Creatures {
     /// Co-op: the other players (object units), set before each tick. Empty in single-player,
     /// where everything targets the one Buzz exactly as before.
     others: Vec<[i32; 3]>,
+    /// Co-op: player 1 is down, so creatures go for the others (`set_others` has only those up).
+    pub first_down: bool,
     /// Co-op: the other players' cameras (object units). A creature in reach of any player's
     /// camera is in play, so one near player 2 alone acts (the owner found the Tin Man
     /// wouldn't start his fight for player 2 with player 1 elsewhere). Empty in single-player.
@@ -426,6 +428,7 @@ impl Creatures {
             pending_hits: Vec::new(),
             buzz: [0; 3],
             others: Vec::new(),
+            first_down: false,
             other_cameras: Vec::new(),
             clock: 0,
             hurts: Vec::new(),
@@ -851,7 +854,7 @@ impl Creatures {
                 Self::swap_height_depth(&mut c);
             }
             // Deviation (co-op): each creature goes for the nearest player.
-            self.buzz = nearest(buzz, &self.others, c.pos);
+            self.buzz = nearest_up(buzz, self.first_down, &self.others, c.pos);
             let s = self.think(&mut c, world, self.buzz);
             c.step = s;
             self.routine(i, &mut c, &s, world);
@@ -2354,6 +2357,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_down_player_is_left_alone() {
+        let (one, two, at) = ([10, 0, 0], [500, 0, 0], [0; 3]);
+        assert_eq!(nearest_up(one, false, &[two], at), one);
+        assert_eq!(nearest_up(one, true, &[two], at), two, "player 1 is nearer but down");
+        assert_eq!(nearest_up(one, true, &[], at), one, "nobody is up");
+        assert_eq!(nearest_up(one, false, &[], at), one, "single-player");
+    }
+
+    #[test]
     fn records_decode() {
         // Level 1, slot 9: a ZURG1 hopping robot.
         let p = [1, 10, 0, 4, 100, 0x80, 0x01, 25, 0, 155, 0, 0, 0, 7, 0, 128, 64, 128, 64];
@@ -2362,6 +2374,15 @@ mod tests {
     }
 }
 
+
+/// Co-op: the player to go for from `at`: the nearest who is up. `others` are the other players
+/// who are up; with nobody up it's player 1 (`first`), as in single-player.
+pub fn nearest_up(first: [i32; 3], first_down: bool, others: &[[i32; 3]], at: [i32; 3]) -> [i32; 3] {
+    match others.split_first() {
+        Some((up, rest)) if first_down => nearest(*up, rest, at),
+        _ => nearest(first, others, at),
+    }
+}
 
 /// Co-op: the player nearest `at` (object units), `first` when tied or alone.
 pub fn nearest(first: [i32; 3], others: &[[i32; 3]], at: [i32; 3]) -> [i32; 3] {

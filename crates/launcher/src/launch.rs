@@ -17,6 +17,8 @@ pub enum Mode {
     LevelTester(usize, Vec<PathBuf>),
     /// The same, played at once from a point (the engine's `--start`).
     PlayFrom(usize, Vec<PathBuf>, String),
+    /// The game at a mod's own level (its folder), perhaps from a point.
+    Custom(PathBuf, Vec<PathBuf>, Option<String>),
 }
 
 /// A resolved launch: the program, its arguments and environment.
@@ -34,15 +36,18 @@ pub fn plan(engine: &Path, game: &Path, cd: Option<&Path>, home: &Path, mode: &M
         args.push("--level".into());
         args.push(n.to_string().into());
     }
+    if let Mode::Custom(dir, _, _) = mode {
+        args.extend(["--custom".into(), dir.into()]);
+    }
     args.push(game.into());
-    if let Mode::PlayFrom(_, _, at) = mode {
+    if let Mode::PlayFrom(_, _, at) | Mode::Custom(_, _, Some(at)) = mode {
         args.extend(["--start".into(), at.into()]);
     }
     let mut env = vec![("TS2_GAME_DIR", game.into())];
     if let Some(cd) = cd {
         env.push(("TS2_CD_DIR", cd.into()));
     }
-    if let Mode::Modded(dirs) | Mode::LevelTester(_, dirs) | Mode::PlayFrom(_, dirs, _) = mode
+    if let Mode::Modded(dirs) | Mode::LevelTester(_, dirs) | Mode::PlayFrom(_, dirs, _) | Mode::Custom(_, dirs, _) = mode
         && !dirs.is_empty()
     {
         env.push(("OPENTS2_MODS", std::env::join_paths(dirs).unwrap_or_default()));
@@ -94,6 +99,11 @@ mod tests {
 
         let p = plan(engine, game, None, home, &Mode::PlayFrom(4, vec![], "1,2,3,90".into()));
         assert_eq!(p.args, ["--level", "4", "G", "--start", "1,2,3,90"]);
+
+        let p = plan(engine, game, None, home, &Mode::Custom("L".into(), vec![], None));
+        assert_eq!(p.args, ["--custom", "L", "G"]);
+        let p = plan(engine, game, None, home, &Mode::Custom("L".into(), vec![], Some("1,2,3,90".into())));
+        assert_eq!(p.args, ["--custom", "L", "G", "--start", "1,2,3,90"]);
 
         let mods = vec![PathBuf::from("m1"), PathBuf::from("m2")];
         let p = plan(engine, game, None, home, &Mode::Modded(mods.clone()));

@@ -173,8 +173,8 @@ fn zurg3_fires_and_shots_hurt_unless_spinning() {
     let mut hurt = false;
     for _ in 0..30 {
         p.tick(&world, (buzz, 0));
-        p.touch(buzz, false);
-        hurt |= p.events.iter().any(|ev| matches!(ev, ts2::particles::Event::Hurt(_)));
+        p.touch(0, buzz, false);
+        hurt |= p.events.iter().any(|ev| matches!(ev, ts2::particles::Event::Hurt { .. }));
     }
     assert!(hurt, "the shot should hurt Buzz");
     let mut p2 = ts2::particles::Particles::new(Some(&e), Vec::new());
@@ -183,9 +183,9 @@ fn zurg3_fires_and_shots_hurt_unless_spinning() {
     let mut batted = false;
     for _ in 0..30 {
         p2.tick(&world, (buzz, 0));
-        p2.touch(buzz, true);
+        p2.touch(0, buzz, true);
         batted |= p2.events.iter().any(|ev| matches!(ev, ts2::particles::Event::Sound(7, _)));
-        assert!(!p2.events.iter().any(|ev| matches!(ev, ts2::particles::Event::Hurt(_))), "hurt while spinning");
+        assert!(!p2.events.iter().any(|ev| matches!(ev, ts2::particles::Event::Hurt { .. })), "hurt while spinning");
     }
     assert!(batted && p2.slots[k].vel[2] < 0, "the shot should bounce back");
 }

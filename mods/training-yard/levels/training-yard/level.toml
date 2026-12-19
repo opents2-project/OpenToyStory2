@@ -1,0 +1,17 @@
+# An example of a level of one's own. How to make one:
+# https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
+name = "Training Yard"
+author = "OpenToyStory2"
+description = "Find 8 coins, then climb the steps to the gold block."
+
+# The game's level whose sky, music, sounds, creatures and pickups this one borrows.
+base = 2
+# None of that level's own scenery, creatures, pickups or missions.
+blank = true
+# The level itself. To see it in Blender: File > Import > glTF 2.0.
+geometry = "level.glb"
+lives = 5
+
+# The gold block is an object named goal. Coins first.
+[goal]
+coins = 8
