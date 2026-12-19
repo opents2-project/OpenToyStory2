@@ -34,11 +34,13 @@ fn main() -> eframe::Result {
     eframe::run_native("OpenToyStory2", options, Box::new(move |cc| Ok(Box::new(Launcher::new(cc, icon)))))
 }
 
-/// Music and movies being copied out of a disc image in the background.
+/// Music and movies, or the game itself, being copied off a disc in the background.
 struct DiscCopy {
     done: Arc<AtomicU64>,
     total: u64,
-    task: JoinHandle<std::io::Result<()>>,
+    task: JoinHandle<Result<(), String>>,
+    /// The game (`toy2.exe` and `data\`), not the music and movies.
+    game: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -201,9 +203,27 @@ impl Launcher {
         let Some((image, total)) = self.image.clone() else { return };
         let done = Arc::new(AtomicU64::new(0));
         let d = done.clone();
-        let task = std::thread::spawn(move || iso::copy_media(&image, &paths::disc_copy_dir(), &d));
-        self.copying = Some(DiscCopy { done, total, task });
+        let task = std::thread::spawn(move || iso::copy_media(&image, &paths::disc_copy_dir(), &d).map_err(|e| e.to_string()));
+        self.copying = Some(DiscCopy { done, total, task, game: false });
         self.status = "Copying music and movies from the disc image…".into();
+    }
+
+    /// Copies the game off a disc image or a mounted disc into the per-user game folder, for
+    /// players who can't run the Windows installer (macOS, Linux).
+    fn start_import(&mut self, disc: PathBuf) {
+        let total = match iso::game_size(&disc) {
+            Ok(n) => n,
+            Err(e) => {
+                self.status = e.to_string();
+                return;
+            }
+        };
+        let done = Arc::new(AtomicU64::new(0));
+        let d = done.clone();
+        let dest = ts2::dirs::imported_game_dir();
+        let task = std::thread::spawn(move || iso::copy_game(&disc, &dest, &d).map_err(|e| e.to_string()));
+        self.copying = Some(DiscCopy { done, total, task, game: true });
+        self.status = "Copying Toy Story 2 from the disc…".into();
     }
 
     fn poll_copy(&mut self, ctx: &egui::Context) {
@@ -214,6 +234,22 @@ impl Launcher {
             return;
         }
         let copy = self.copying.take().unwrap();
+        if copy.game {
+            match copy.task.join() {
+                Ok(Ok(())) => {
+                    self.config.game_dir = Some(ts2::dirs::imported_game_dir());
+                    self.status = "Toy Story 2 copied from the disc.".into();
+                    self.refresh();
+                    // The same disc usually has the music and movies: offer them next.
+                    if self.disc.is_none() && self.image.is_none() {
+                        self.status.push_str(" For music and movies, choose the disc again under Disc folder.");
+                    }
+                }
+                Ok(Err(e)) => self.status = format!("Couldn't copy the game: {e}"),
+                Err(_) => self.status = "Copying the game failed.".into(),
+            }
+            return;
+        }
         match copy.task.join() {
             Ok(Ok(())) => {
                 self.config.cd_dir = Some(paths::disc_copy_dir());
@@ -339,7 +375,7 @@ impl Launcher {
         let mut changed = false;
         ui.horizontal(|ui| {
             let mut text = self.config.game_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-            if ui.add(egui::TextEdit::singleline(&mut text).desired_width(420.0).hint_text(install::DEFAULT_GAME_DIR)).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut text).desired_width(420.0).hint_text(install::default_game_dir().display().to_string())).changed() {
                 self.config.game_dir = (!text.trim().is_empty()).then(|| PathBuf::from(text.trim()));
                 changed = true;
             }
@@ -363,6 +399,28 @@ impl Launcher {
             Ok(()) => ui.colored_label(egui::Color32::from_rgb(60, 170, 80), "✔ Toy Story 2 found."),
             Err(e) => ui.colored_label(ui.visuals().error_fg_color, format!("✖ {e}")),
         };
+        // The Windows installer can't run here: copy the game off the disc instead.
+        if !cfg!(windows) || self.game.is_err() {
+            ui.add_space(6.0);
+            ui.label(format!(
+                "No install? Copy the game from your disc, a mounted disc or a disc image (.iso, .bin/.cue) into {}.",
+                ts2::dirs::imported_game_dir().display()
+            ));
+            ui.add_enabled_ui(self.copying.is_none(), |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("From disc image…").clicked()
+                        && let Some(p) = pick_iso(self.config.cd_dir.as_deref())
+                    {
+                        self.start_import(p);
+                    }
+                    if ui.button("From disc or folder…").clicked()
+                        && let Some(p) = pick_folder("Choose the Toy Story 2 disc (or a copy of it)", None)
+                    {
+                        self.start_import(p);
+                    }
+                });
+            });
+        }
 
         ui.add_space(16.0);
         ui.heading("Disc folder (optional)");
@@ -371,7 +429,7 @@ impl Launcher {
         ui.add_enabled_ui(idle, |ui| {
             ui.horizontal(|ui| {
                 let mut text = self.config.cd_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(420.0).hint_text(r"D:\")).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(420.0).hint_text(if cfg!(windows) { r"D:\" } else if cfg!(target_os = "macos") { "/Volumes/TOY2" } else { "/media/cdrom" })).changed() {
                     self.config.cd_dir = (!text.trim().is_empty()).then(|| PathBuf::from(text.trim()));
                     changed = true;
                 }
@@ -396,7 +454,8 @@ impl Launcher {
         if let Some(c) = &self.copying {
             let done = c.done.load(Ordering::Relaxed);
             let frac = done as f32 / c.total.max(1) as f32;
-            ui.add(egui::ProgressBar::new(frac).show_percentage().text(format!("Copying {} of {} MB", done >> 20, c.total >> 20)));
+            let what = if c.game { "the game" } else { "music and movies" };
+            ui.add(egui::ProgressBar::new(frac).show_percentage().text(format!("Copying {what}: {} of {} MB", done >> 20, c.total >> 20)));
         }
         match (&self.config.cd_dir, &self.disc, &self.image) {
             (None, _, _) => {}
@@ -698,7 +757,7 @@ fn pick_folder(title: &str, start: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn pick_iso(start: Option<&Path>) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new().set_title("Choose the Toy Story 2 disc image").add_filter("Disc image", &["iso"]);
+    let mut d = rfd::FileDialog::new().set_title("Choose the Toy Story 2 disc image").add_filter("Disc image", &iso::IMAGE_EXTENSIONS);
     if let Some(s) = start.filter(|s| s.is_dir()) {
         d = d.set_directory(s);
     }

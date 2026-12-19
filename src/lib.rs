@@ -16,6 +16,7 @@ pub mod custom;
 pub mod creatures;
 pub mod cutscene;
 pub mod dialog;
+pub mod dirs;
 pub mod exit_pose;
 pub mod export;
 pub mod flares;

@@ -141,6 +141,28 @@ The launcher:
 cargo run --release --bin opents2
 ```
 
+### macOS (in development, branch `mac-dev`)
+
+Needs Rust (`rustup`) and the Xcode command line tools (`xcode-select --install`). Everything the engine uses (wgpu on Metal, winit, rodio on Core Audio, gilrs, eframe, rfd) already supports macOS; the Windows-only parts are behind `cfg(windows)`.
+
+```bash
+cargo run --release --bin opents2      # the launcher, from source
+tools/macos/build-app.sh               # target/macos/OpenToyStory2.app and a zip of it
+tools/macos/build-app.sh --universal   # Apple Silicon and Intel in one app
+```
+
+The app holds both executables in `Contents/MacOS` (the launcher finds the engine beside itself, as on Windows) and the example mods in `Contents/Resources/mods`. It is signed ad hoc, not notarised, so the first launch needs right-click, Open (or `xattr -dr com.apple.quarantine OpenToyStory2.app` for a downloaded copy). The `macOS` GitHub Actions workflow (`.github/workflows/macos.yml`) runs the tests and builds the universal app on every push to `mac-dev`; the app is the run's `OpenToyStory2-macos` artifact.
+
+**Getting the game onto a Mac.** The retail installer is a Windows program, so the launcher's Game Files tab can copy the game off the disc instead: **From disc image…** (`.iso`, or a raw `.bin`/`.img` and its `.cue`) or **From disc or folder…** (a mounted disc or a copy of one). It looks up to four folders deep for `toy2.exe` beside a `data` folder, and copies both into `~/Library/Application Support/OpenToyStory2/game` (`ts2::dirs::imported_game_dir`), keeping the disc's names (macOS's file system ignores case). The music and movies are copied as before, under Disc folder. If the disc keeps the game inside installer archives (`.cab`, `.z`, `.ins`), the launcher says so and names them; unpacking those isn't written yet. In that case, install the game with Wine, CrossOver or Whisky: the launcher's Find it also looks in `~/.wine`, `$WINEPREFIX` and CrossOver's and Whisky's bottles.
+
+Not verified yet: any of this on a real Mac (CI is the first check: the container this was written in has no macOS SDK, so `coreaudio-sys` can't be built there), which layout the retail disc uses for the game, Retina window sizing, and mouse look (macOS supports only the `Locked` cursor grab, which the engine tries first). On Linux the copied names would need to match the engine's case; not handled.
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Game (default) | `C:\Program Files\Disney Interactive\Toy Story 2` | `~/Library/Application Support/OpenToyStory2/game` | `$XDG_DATA_HOME/opents2/game` |
+| Launcher settings, mods, disc copy | `%APPDATA%\OpenToyStory2` | `~/Library/Application Support/OpenToyStory2` | `$XDG_CONFIG_HOME/opents2` |
+| Saves | `%APPDATA%\ts2-rust` | `~/Library/Application Support/ts2-rust` | `$XDG_DATA_HOME/ts2-rust` |
+
 ### Building the installer
 
 Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`):
@@ -344,7 +366,7 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - Blended level faces that are fully opaque (level 2's leaves and bushes) are drawn alpha-tested with depth writes.
 - Special objects (lifts, platforms) are drawn between game ticks like Buzz and the camera.
 - Display settings: the options' graphics page has two extra rows, windowed or fullscreen and the resolution (window sizes up to the monitor's, 8K included; in fullscreen the monitor's own modes, or native for borderless). F11 / Alt+Enter toggle borderless fullscreen at any time, `--fullscreen` starts in it, and the choice is kept in `display.txt` beside the saves.
-- Saves go to `%APPDATA%\ts2-rust` instead of beside the game, which is usually read-only. They use the original's `Toy2NN.sav` format, so saves copy between the two.
+- Saves go to `%APPDATA%\ts2-rust` (macOS: `~/Library/Application Support/ts2-rust`) instead of beside the game, which is usually read-only. They use the original's `Toy2NN.sav` format, so saves copy between the two.
 - Mods (opt-in, `--mod <dir>` or the launcher): `[play_as]` draws the player as another creature with Buzz's moves retargeted (Woody, with a revolver; Zurg's spring robot and the Tin Man as bouncing players); `[first_person]` turns first person into a shooter; `[skate]` puts Buzz on level 7's skateboard, drawn from clips the mod supplies. The default game is unchanged. See [mods/README.md](../mods/README.md).
 - Local co-op (the owner's decision, Dec 2026, because players asked for it): two players on one PC, split screen, with console co-op rules. Single-player is unchanged, which the replay digests check. Built in stages; see [Co-op progress](#co-op-progress).
 - Mods can also carry level editor output: `scenes/levelNN.toml` (spawns, pickups and level pieces added, moved or removed; spawns and pickups retyped; spawns and pieces turned and resized) and `textures/levelNN/<name>.png` (a level texture replaced). Both apply only with the mod enabled; see `src/scenefile.rs`.
@@ -546,4 +568,4 @@ The owner chose (Dec 2026) to make the editor a section of the launcher rather t
   - Buzz shows where he starts. "Move Buzz's start", his panel and Reset write the scene file's `[start]`.
   - Checks: unit tests; the tab driven with injected mouse and key events; the game opened in a window from a point. Not verified: the tab by hand.
 - **Stage 3, a reshape box: not started, waiting for the owner's decision.** One stretch or shift applied to everything inside a box: both mesh sets, collision, boundary walls, spawns, pickups and the `level.dat` points (ledges, poles, zip lines, hooks). Try one box in one level first. Movers, special objects and positions written into level scripts would stay where they are.
-4. **Other platforms:** Linux and macOS packages; the engine's default game path must stop assuming `C:\`.
+4. **Other platforms:** macOS is under way on `mac-dev` (see [macOS](#macos-in-development-branch-mac-dev)): the default game path no longer assumes `C:\` off Windows, the launcher copies the game off a disc, and `tools/macos/build-app.sh` makes an app. Still to do: check it on a Mac, unpack installer archives if the disc uses them, a Linux package.

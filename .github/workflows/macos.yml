@@ -1,0 +1,37 @@
+# Builds and tests OpenToyStory2 on macOS, and uploads OpenToyStory2.app (universal: Apple
+# Silicon and Intel). Tests that need the game's data skip themselves here: CI has no copy.
+name: macOS
+
+on:
+  push:
+    branches: [mac-dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        run: cargo test --release --workspace
+
+      - name: Build the app
+        run: tools/macos/build-app.sh --universal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenToyStory2-macos
+          path: target/macos/OpenToyStory2-*-macos.zip
