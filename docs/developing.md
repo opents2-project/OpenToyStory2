@@ -198,7 +198,7 @@ cargo run --release --example token_model -- "C:\Program Files\Disney Interactiv
 python tools/icon/make_icon.py out/token
 ```
 
-It writes `assets/icon/opents2.ico`, the PNGs and the installer's wizard pictures.
+It writes `assets/icon/opents2.ico`, the PNGs and the installer's wizard pictures. Then `python tools/icon/make_macos_icon.py` puts the token on macOS's rounded-square tile (`assets/icon/opents2-macos-1024.png`), which the app bundle and the launcher's Dock icon use on macOS.
 
 ## How the code is laid out
 
