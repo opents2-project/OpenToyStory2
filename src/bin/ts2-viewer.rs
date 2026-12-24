@@ -6166,9 +6166,7 @@ fn main() {
             eprintln!("--level requires a campaign number from 1 to 15");
             process::exit(2);
         };
-        let game = args.get(3).map(std::path::PathBuf::from)
-            .or_else(|| env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from))
-            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Program Files\Disney Interactive\Toy Story 2"));
+        let game = args.get(3).map(std::path::PathBuf::from).unwrap_or_else(ts2::dirs::game_dir_from_env);
         println!("Campaign {}: {} (internal ID {})", selected.number, selected.name, selected.internal_id);
         if !selected.script_available() {
             eprintln!("Level assets are available; this level's gameplay script is not ported yet.");
@@ -6177,7 +6175,7 @@ fn main() {
     }
     // No level given (or a game folder): the front end, from the title screen.
     let front_game = match args.get(1) {
-        None => Some(env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Program Files\Disney Interactive\Toy Story 2"))),
+        None => Some(ts2::dirs::game_dir_from_env()),
         Some(a) if std::path::Path::new(a).is_dir() => Some(std::path::PathBuf::from(a)),
         _ => None,
     };
@@ -6227,7 +6225,7 @@ fn main() {
         return;
     }
     let Some(path) = args.get(1) else {
-        eprintln!("usage: ts2-viewer [game_dir]\n       ts2-viewer <path\\to\\levelNN\\level.ngn> [creature]\n       ts2-viewer --level <1..15> [game_dir]");
+        eprintln!("usage: ts2-viewer [game_dir]\n       ts2-viewer <path/to/levelNN/level.ngn> [creature]\n       ts2-viewer --level <1..15> [game_dir]");
         process::exit(2);
     };
     let viewer = load_with(path, args.get(2).map(String::as_str), (players > 1).then(load_picks), None);

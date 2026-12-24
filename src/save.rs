@@ -12,7 +12,8 @@
 //! A new game (0x4A2C20): level 0, no abilities, health 0xE, lives 5, the rest from +0x148 on
 //! cleared.
 //!
-//! Deviation: saves go to `TS2_SAVE_DIR`, else `%APPDATA%\ts2-rust` (the original writes beside
+//! Deviation: saves go to `TS2_SAVE_DIR`, else `%APPDATA%\ts2-rust` (macOS:
+//! `~/Library/Application Support/ts2-rust`; see `crate::dirs`) (the original writes beside
 //! the game, which is usually read-only under Program Files). Copying the original's
 //! `Toy201`–`08.sav` there loads them.
 
@@ -108,8 +109,7 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("TS2_SAVE_DIR") {
         return PathBuf::from(d);
     }
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("ts2-rust")
+    crate::dirs::default_save_dir()
 }
 
 pub fn path(dir: &Path, slot: usize) -> PathBuf {
