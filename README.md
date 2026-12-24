@@ -23,7 +23,7 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 
 ## What you get
 
-- **The whole game.** Every level from Andy's House to Zurg's Spaceship, the bosses, the races and challenges, the level-select map, the movies and the original soundtrack.
+- **The whole game.** Every level from Andy's House to The Final Showdown against the Prospector, the bosses, the races and challenges, the level-select map, the movies and the original soundtrack.
 - **Made for modern PCs.** It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
 - **Your saves still work.** Saves use the original game's format, so you can carry them over in either direction.
 - **A friendly launcher.** It finds your installed game for you, sets up the music and movies from your disc or disc image, and lets you jump straight into any level.
