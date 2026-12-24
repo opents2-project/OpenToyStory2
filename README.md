@@ -4,18 +4,27 @@
 
 **Toy Story 2: Buzz Lightyear to the Rescue, rebuilt in Rust.**
 
-OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *Toy Story 2: Buzz Lightyear to the Rescue*. It plays the game you already own, the same levels, characters, music and movies, on a modern Windows PC, and adds things the original never had, like mods.
+OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *Toy Story 2: Buzz Lightyear to the Rescue*. It plays the game you already own, the same levels, characters, music and movies, on a modern Windows PC, a Mac or Linux, and adds things the original never had, like mods.
 
 **It doesn't include the game itself.** If you don't have it, the original is listed as abandonware [here](https://www.myabandonware.com/game/disney-pixar-toy-story-2-buzz-lightyear-to-the-rescue-bfq).
 
 **Beta:** All 15 levels can be played from start to finish, but levels 2 to 15 are still being tested and polished. Expect the odd bug.
 
-## Download here (Windows only):
+## Download here:
+
+These downloads are the OpenToyStory2 app. The game itself is separate, and it's always the **Windows PC version**, whichever system you play on: see [Getting started](#getting-started).
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/download/v0.3.0/OpenToyStory2-0.3.0-setup.exe)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS%20app-2ea44f?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/latest)
 [![Latest release](https://img.shields.io/github/v/release/opents2-project/OpenToyStory2?style=for-the-badge)](https://github.com/opents2-project/OpenToyStory2/releases/latest)
 
-**Antivirus warnings:** the installer isn't code-signed yet, so Windows SmartScreen may say it's from an unknown publisher, and a few antivirus scanners (for example on VirusTotal) may flag it. That's common for new, unsigned programs. The source code is all here, and you can check that your download is the file published here: in PowerShell, run `Get-FileHash .\OpenToyStory2-0.3.0-setup.exe`. For v0.3.0 the SHA-256 should be `5c2a2cb1d98956b55d3a684179f650e322a576b437659642b489bfe0a34a24ff`.
+| System | Status | What to download |
+|---|---|---|
+| **Windows** 10 or 11 | Supported | The Windows installer |
+| **macOS** 11 or later, Apple Silicon or Intel | Beta: music doesn't play yet | The macOS app (`OpenToyStory2-<version>-macos.zip`) |
+| **Linux** | Works through [Wine](https://www.winehq.org) | The Windows installer, run with Wine |
+
+**Antivirus warnings (Windows):** the installer isn't code-signed yet, so Windows SmartScreen may say it's from an unknown publisher, and a few antivirus scanners (for example on VirusTotal) may flag it. That's common for new, unsigned programs. The source code is all here, and you can check that your download is the file published here: in PowerShell, run `Get-FileHash .\OpenToyStory2-0.3.0-setup.exe`. For v0.3.0 the SHA-256 should be `5c2a2cb1d98956b55d3a684179f650e322a576b437659642b489bfe0a34a24ff`.
 
 ## Trailer:
 
@@ -24,7 +33,7 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 ## What you get
 
 - **The whole game.** Every level from Andy's House to The Final Showdown against the Prospector, the bosses, the races and challenges, the level-select map, the movies and the original soundtrack.
-- **Made for modern PCs.** It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
+- **Made for modern computers.** Windows, macOS (beta) and Linux (through Wine). It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
 - **Your saves still work.** Saves use the original game's format, so you can carry them over in either direction.
 - **A friendly launcher.** It finds your installed game for you, sets up the music and movies from your disc or disc image, and lets you jump straight into any level.
 - **Two players (beta).** Local split-screen co-op; see [below](#co-op-beta).
@@ -37,18 +46,44 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 
 You'll need:
 
-- A Windows PC.
-- The original PC game *Toy Story 2: Buzz Lightyear to the Rescue*, installed from its disc.
-- Optional: the game disc, a copy of it or a disc image (`.iso`), for the music and movies.
+- The original **Windows PC** game *Toy Story 2: Buzz Lightyear to the Rescue* (1999): its disc, a copy of it or a disc image (`.iso`, or `.bin` with `.cue`). This is true on a Mac and on Linux too. The 2000 Mac release and the PlayStation version won't work: OpenToyStory2 reads the PC version's files.
+- The disc, its copy or the image also gives you the music and movies.
 
-Then:
+### Windows
 
-1. Download the latest installer (`OpenToyStory2-<version>-setup.exe`) from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases) and run it. It installs just for you and doesn't need administrator rights.
-2. Open **OpenToyStory2** from the Start menu.
-3. The launcher looks for your game. If it can't find it, open **Game Files** and point it at the folder that has `toy2.exe` in it. To get music and movies, also choose your disc or disc image under **Disc folder**.
-4. Press **Play**.
+1. Install the original game from its disc.
+2. Download the latest installer (`OpenToyStory2-<version>-setup.exe`) from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases) and run it. It installs just for you and doesn't need administrator rights.
+3. Open **OpenToyStory2** from the Start menu.
+4. The launcher looks for your game. If it can't find it, open **Game Files** and point it at the folder that has `toy2.exe` in it. To get music and movies, also choose your disc or disc image under **Disc folder**.
+5. Press **Play**.
 
-Your settings and mods are kept in `%APPDATA%\OpenToyStory2` and your saves in `%APPDATA%\ts2-rust`. Uninstalling leaves both behind, so you won't lose anything.
+### macOS (beta)
+
+You don't install the original game: it's a Windows program. OpenToyStory2 copies what it needs from the disc instead.
+
+1. Download `OpenToyStory2-<version>-macos.zip` from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases), unzip it and move **OpenToyStory2** to Applications.
+2. The app isn't notarised by Apple yet, so the first time, right-click it and choose **Open**. If macOS says it's damaged, run `xattr -dr com.apple.quarantine /Applications/OpenToyStory2.app` in Terminal, then open it again.
+3. Open **Game Files** and choose **From disc image…** (or **From disc or folder…** for a disc or a copy of it). The game's files are copied into OpenToyStory2's own folder, so you can delete the image afterwards if you like.
+4. For music and movies, choose the same disc or image under **Disc folder**. Music doesn't play on macOS yet.
+5. Press **Play**.
+
+### Linux (through Wine)
+
+OpenToyStory2 runs well on Linux through [Wine](https://www.winehq.org). There's no native Linux version yet.
+
+1. Install the original game from its disc with Wine.
+2. Run the OpenToyStory2 Windows installer with Wine, in the same Wine prefix.
+3. Then follow the Windows steps from step 3.
+
+### Where your files are kept
+
+| | Windows | macOS |
+|---|---|---|
+| Settings and mods | `%APPDATA%\OpenToyStory2` | `~/Library/Application Support/OpenToyStory2` |
+| Saves | `%APPDATA%\ts2-rust` | `~/Library/Application Support/ts2-rust` |
+| The game, copied from the disc | (your install folder) | `~/Library/Application Support/OpenToyStory2/game` |
+
+On Linux, these are the Windows folders inside your Wine prefix. Uninstalling or deleting OpenToyStory2 leaves them behind, so you won't lose anything.
 
 ![Gameplay](assets/readme/gameplay.png)
 
@@ -65,6 +100,8 @@ Your settings and mods are kept in `%APPDATA%\OpenToyStory2` and your saves in `
 | M | Music on or off |
 | V | Switch between the original camera and a free camera |
 | F11 or Alt+Enter | Fullscreen on or off; the resolution and display mode are also under Options, Configure GFX |
+
+On a Mac, Alt is the Option key, and F11 may need the fn key held.
 
 ### Controller:
 
@@ -97,7 +134,7 @@ Pick **co op** in the main menu. Each player presses jump to join, left or right
 | Numpad 2 | Fire the wrist laser |
 | Hold Numpad 3 | Warp to the other player |
 
-Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in `%APPDATA%\ts2-rust`; it appears the first time you play co-op.
+Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in your saves folder ([see above](#where-your-files-are-kept)); it appears the first time you play co-op. Most Mac keyboards have no numpad, so on a Mac, give player 2 other keys there or use a controller.
 
 ## Mods:
 
@@ -128,7 +165,7 @@ No. It's an unofficial project made by fans, and it isn't affiliated with or end
 The original game's workings were reverse engineered and then written again from scratch in the Rust programming language. None of the original program code is used.
 
 **Does it work on Mac or Linux?**
-Not yet. Windows only for now.
+Yes. The Mac version is a native app, in beta: everything but the music works. On Linux, the Windows version runs through Wine. Either way, you need the Windows PC version of the game.
 
 **I found a bug.**
 Please [open an issue](https://github.com/opents2-project/OpenToyStory2/issues) and say which level you were on and what happened. A screenshot really helps.
