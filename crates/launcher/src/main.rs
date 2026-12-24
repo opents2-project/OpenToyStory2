@@ -19,7 +19,12 @@ use opents2_launcher::{iso, mods, paths, DISCLAIMER, VERSION};
 /// The play buttons' colour.
 const PLAY_GREEN: egui::Color32 = egui::Color32::from_rgb(46, 140, 64);
 
+/// The window icon. On macOS it is also the Dock's while the launcher runs, so it is the
+/// rounded-square tile there, matching the app bundle's icon.
+#[cfg(not(target_os = "macos"))]
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/opents2.png");
+#[cfg(target_os = "macos")]
+const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/opents2-macos-1024.png");
 
 fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(ICON_PNG).ok();

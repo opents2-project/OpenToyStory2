@@ -47,13 +47,13 @@ fi
 # The example mods, copied into the player's mods folder on first run (paths::bundled_mods_dir).
 cp -R mods "$app/Contents/Resources/mods"
 
-# The icon, from the 1024-pixel PNG.
+# The icon: the token on macOS's rounded-square tile (tools/icon/make_macos_icon.py).
 iconset="$out/AppIcon.iconset"
 rm -rf "$iconset"
 mkdir -p "$iconset"
 for s in 16 32 128 256 512; do
-    sips -z $s $s assets/icon/opents2-1024.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) assets/icon/opents2-1024.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+    sips -z $s $s assets/icon/opents2-macos-1024.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) assets/icon/opents2-macos-1024.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf "$iconset"
