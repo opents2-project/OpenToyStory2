@@ -182,8 +182,9 @@ The README gives the installer's SHA-256, so build once, hash that file and uplo
 1. Set the version in `crates/launcher/Cargo.toml`, and build the installer as above. Nothing in `mods/` should be there that isn't meant for players: the installer takes the whole folder.
 2. Check the programs in `target/release`: the [replay digests](#replay-digests), and that the launcher starts.
 3. Put the new version's download link, file name and hash (`Get-FileHash`) in the README, and update "Status" here. Commit the version and these together.
-4. Merge `dev` into `main`, then at once publish a GitHub release: tag `v<version>` on `main`, with the installer attached under its own name. The README's link is broken until then.
-5. Download it with the README's button and compare the hash.
+4. Build the macOS app from the same commit: `tools/macos/build-app.sh --universal` on a Mac, or download the `OpenToyStory2-macos` artifact of the `macOS` workflow's run for that commit. Either gives `OpenToyStory2-<version>-macos.zip`; the version comes from the same `Cargo.toml`.
+5. Merge `dev` into `main`, then at once publish a GitHub release: tag `v<version>` on `main`, with the Windows installer and the macOS zip attached under their own names. The README's Windows link is broken until then; its macOS button points at the latest release page. Linux players use the Windows installer through Wine, so there is no Linux file.
+6. Download it with the README's button and compare the hash.
 
 ### The icon
 
