@@ -85,6 +85,11 @@ pub fn bundled_mods_dir() -> Option<PathBuf> {
     if dir.join("mods").is_dir() {
         return Some(dir.join("mods"));
     }
+    // macOS app bundle: Contents/MacOS/opents2, with the mods in Contents/Resources/mods.
+    let resources = dir.parent().map(|c| c.join("Resources").join("mods"));
+    if let Some(r) = resources.filter(|r| r.is_dir()) {
+        return Some(r);
+    }
     dir.ancestors().take(4).find(|d| d.join("Cargo.toml").is_file() && d.join("mods").is_dir()).map(|d| d.join("mods"))
 }
 

@@ -2,8 +2,11 @@
 //! never copies or ships the data: it records where the install is and reads it from there.
 use std::path::{Path, PathBuf};
 
-/// Where the retail installer puts the game.
-pub const DEFAULT_GAME_DIR: &str = r"C:\Program Files\Disney Interactive\Toy Story 2";
+/// Where the game is expected: the retail install folder on Windows, the folder the launcher
+/// copies the game into elsewhere (`ts2::dirs`).
+pub fn default_game_dir() -> PathBuf {
+    ts2::dirs::default_game_dir()
+}
 
 /// Files a usable install must have, relative to the game folder: the exe (tables the engine
 /// reads), the front end, and the first and last campaign levels (levels 11–15 are
@@ -69,8 +72,39 @@ pub fn game_dir_candidates() -> Vec<PathBuf> {
             c.push(PathBuf::from(p).join("Disney Interactive").join("Toy Story 2"));
         }
     }
-    c.push(PathBuf::from(DEFAULT_GAME_DIR));
+    c.push(default_game_dir());
+    if !cfg!(windows) {
+        c.extend(wine_candidates());
+    }
     c.dedup();
+    c
+}
+
+/// The retail install inside Wine prefixes, as Wine, CrossOver and Whisky lay them out, for
+/// players who ran the original installer that way on macOS or Linux.
+fn wine_candidates() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    let mut drives: Vec<PathBuf> = vec![home.join(".wine").join("drive_c")];
+    if let Some(p) = std::env::var_os("WINEPREFIX") {
+        drives.insert(0, PathBuf::from(p).join("drive_c"));
+    }
+    // One folder per bottle.
+    for bottles in [
+        home.join("Library/Application Support/CrossOver/Bottles"),
+        home.join("Library/Containers/com.isaacmarovitz.Whisky/Bottles"),
+    ] {
+        if let Ok(rd) = std::fs::read_dir(&bottles) {
+            let mut found: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("drive_c")).collect();
+            found.sort();
+            drives.extend(found);
+        }
+    }
+    let mut c = Vec::new();
+    for d in drives {
+        for pf in ["Program Files (x86)", "Program Files"] {
+            c.push(d.join(pf).join("Disney Interactive").join("Toy Story 2"));
+        }
+    }
     c
 }
 
@@ -140,6 +174,11 @@ mod tests {
         assert_eq!(find_disc_media(&d), Some(DiscMedia { root: cd.clone(), music: true, movies: false }));
         std::fs::create_dir_all(cd.join("rtlibs")).unwrap();
         assert_eq!(find_disc_media(&cd), Some(DiscMedia { root: cd, music: true, movies: true }));
+    }
+
+    #[test]
+    fn candidates_include_the_default_folder() {
+        assert!(game_dir_candidates().contains(&default_game_dir()));
     }
 
     /// The real install, when the tests are given one.

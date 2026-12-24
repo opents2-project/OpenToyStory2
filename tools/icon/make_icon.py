@@ -9,7 +9,8 @@ your install first, then run this:
 It draws the token flat, face-on (its texture and silver rim as they are, no shading), then
 rotates that 2D picture to the tilt the token has in game. Writes to assets/icon/:
 opents2.ico (16-256 px), opents2.png (256), opents2-1024.png and the installer's wizard
-pictures (wizard-small*.bmp, wizard-large*.bmp). Needs Pillow.
+pictures (wizard-small*.bmp, wizard-large*.bmp). Needs Pillow. Then run make_macos_icon.py
+for the macOS app's icon.
 
 The icon is the one piece of game art the project ships, by the owner's decision
 (docs/developing.md, ground rules).
