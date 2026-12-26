@@ -1,0 +1,32 @@
+# Builds and tests OpenToyStory2 on Windows. Tests that need the game's data skip themselves
+# here: CI has no copy. The installer itself is built by hand (tools/installer/build.ps1).
+name: Windows
+
+on:
+  push:
+    branches: [mac-dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        run: cargo test --release --workspace
+
+      - name: Build
+        run: cargo build --release --bin opents2 --bin ts2-viewer
