@@ -5136,6 +5136,14 @@ impl Viewer {
                         self.feed_replay();
                         self.update(1.0 / game::TICKS);
                         guard -= 1;
+                        // Nothing's drawn, so the uploads an update makes are let go here: they
+                        // pile up otherwise, and a long replay took all of the memory there is.
+                        if guard % 32 == 0
+                            && let Some(g) = self.gfx.as_ref()
+                        {
+                            g.queue.submit([]);
+                            g.device.poll(wgpu::Maintain::Wait);
+                        }
                     }
                 }
                 ShotStep::Replay(f) => {
