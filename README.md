@@ -21,7 +21,7 @@ These downloads are the OpenToyStory2 app. The game itself is separate, and it's
 | System | Status | What to download |
 |---|---|---|
 | **Windows** 10 or 11 | Supported | The Windows installer |
-| **macOS** 11 or later, Apple Silicon or Intel | Beta: music doesn't play yet | The macOS app (`OpenToyStory2-<version>-macos.zip`) |
+| **macOS** 11 or later, Apple Silicon or Intel | Supported | The macOS app (`OpenToyStory2-<version>-macos.zip`) |
 | **Linux** | Works through [Wine](https://www.winehq.org) | The Windows installer, run with Wine |
 
 **Antivirus warnings (Windows):** the installer isn't code-signed yet, so Windows SmartScreen may say it's from an unknown publisher, and a few antivirus scanners (for example on VirusTotal) may flag it. That's common for new, unsigned programs. The source code is all here, and you can check that your download is the file published here: in PowerShell, run `Get-FileHash .\OpenToyStory2-0.3.0-setup.exe`. For v0.3.0 the SHA-256 should be `5c2a2cb1d98956b55d3a684179f650e322a576b437659642b489bfe0a34a24ff`.
