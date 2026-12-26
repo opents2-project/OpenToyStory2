@@ -7,8 +7,9 @@
 //! Raw CD images (`.bin`/`.img` with 2352-byte sectors, mode 1 or mode 2 form 1, and the `.cue`
 //! beside them) are read too, since old discs are often shared that way.
 //!
-//! On macOS and Linux, where the retail installer can't run, [`copy_game`] also copies the
-//! game itself (`toy2.exe` and `data\`) off the disc into the per-user game folder.
+//! [`copy_game`] also copies the game itself (`toy2.exe` and `data\`) off the disc into the
+//! per-user game folder, so the retail installer isn't needed on any system (on macOS and
+//! Linux it can't run at all).
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

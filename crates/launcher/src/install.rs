@@ -2,8 +2,8 @@
 //! never copies or ships the data: it records where the install is and reads it from there.
 use std::path::{Path, PathBuf};
 
-/// Where the game is expected: the retail install folder on Windows, the folder the launcher
-/// copies the game into elsewhere (`ts2::dirs`).
+/// Where the game is expected: the folder the launcher copies the game into from the disc,
+/// or on Windows, when there is no copy yet, the retail install folder (`ts2::dirs`).
 pub fn default_game_dir() -> PathBuf {
     ts2::dirs::default_game_dir()
 }
@@ -67,12 +67,14 @@ pub fn game_dir_candidates() -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("TS2_GAME_DIR") {
         c.push(PathBuf::from(p));
     }
+    // The copy made from the disc, then a retail install.
+    c.push(ts2::dirs::imported_game_dir());
     for var in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(p) = std::env::var_os(var) {
             c.push(PathBuf::from(p).join("Disney Interactive").join("Toy Story 2"));
         }
     }
-    c.push(default_game_dir());
+    c.push(PathBuf::from(ts2::dirs::WINDOWS_GAME_DIR));
     if !cfg!(windows) {
         c.extend(wine_candidates());
     }
@@ -178,7 +180,12 @@ mod tests {
 
     #[test]
     fn candidates_include_the_default_folder() {
-        assert!(game_dir_candidates().contains(&default_game_dir()));
+        let c = game_dir_candidates();
+        assert!(c.contains(&default_game_dir()));
+        // The copy from the disc comes before any install, on every system.
+        let copy = c.iter().position(|p| *p == ts2::dirs::imported_game_dir()).unwrap();
+        let retail = c.iter().position(|p| *p == std::path::Path::new(ts2::dirs::WINDOWS_GAME_DIR)).unwrap();
+        assert!(copy < retail);
     }
 
     /// The real install, when the tests are given one.

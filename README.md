@@ -46,20 +46,24 @@ These downloads are the OpenToyStory2 app. The game itself is separate, and it's
 
 You'll need:
 
-- The original **Windows PC** game *Toy Story 2: Buzz Lightyear to the Rescue* (1999): its disc, a copy of it or a disc image (`.iso`, or `.bin` with `.cue`). This is true on a Mac and on Linux too. The 2000 Mac release and the PlayStation version won't work: OpenToyStory2 reads the PC version's files.
+- The original **Windows PC** game *Toy Story 2: Buzz Lightyear to the Rescue* (1999): its disc, a copy of it or a disc image (`.iso`, or `.bin` with `.cue`). It doesn't need to be installed. This is true on a Mac and on Linux too. The 2000 Mac release and the PlayStation version won't work: OpenToyStory2 reads the PC version's files.
 - The disc, its copy or the image also gives you the music and movies.
 
 ### Windows
 
-1. Install the original game from its disc.
-2. Download the latest installer (`OpenToyStory2-<version>-setup.exe`) from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases) and run it. It installs just for you and doesn't need administrator rights.
-3. Open **OpenToyStory2** from the Start menu.
-4. The launcher looks for your game. If it can't find it, open **Game Files** and point it at the folder that has `toy2.exe` in it. To get music and movies, also choose your disc or disc image under **Disc folder**.
+You don't need to install the original game: OpenToyStory2 copies what it needs from the disc or disc image.
+
+1. Download the latest installer (`OpenToyStory2-<version>-setup.exe`) from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases) and run it. It installs just for you and doesn't need administrator rights.
+2. Open **OpenToyStory2** from the Start menu.
+3. Open **Game Files** and choose **From disc image…** (or **From disc or folder…** for a disc or a copy of it). The game's files are copied into OpenToyStory2's own folder.
+4. For music and movies, choose the same disc or image under **Disc folder**.
 5. Press **Play**.
+
+Already have the original game installed? The launcher finds it in its usual folder, or you can point **Game Files** at the folder that has `toy2.exe` in it.
 
 ### macOS (beta)
 
-You don't install the original game: it's a Windows program. OpenToyStory2 copies what it needs from the disc instead.
+You don't install the original game (it's a Windows program): as on Windows, OpenToyStory2 copies what it needs from the disc or disc image.
 
 1. Download `OpenToyStory2-<version>-macos.zip` from the [Releases page](https://github.com/opents2-project/OpenToyStory2/releases), unzip it and move **OpenToyStory2** to Applications.
 2. The app isn't notarised by Apple yet, so the first time, right-click it and choose **Open**. If macOS says it's damaged, run `xattr -dr com.apple.quarantine /Applications/OpenToyStory2.app` in Terminal, then open it again.
@@ -81,7 +85,7 @@ OpenToyStory2 runs well on Linux through [Wine](https://www.winehq.org). There's
 |---|---|---|
 | Settings and mods | `%APPDATA%\OpenToyStory2` | `~/Library/Application Support/OpenToyStory2` |
 | Saves | `%APPDATA%\ts2-rust` | `~/Library/Application Support/ts2-rust` |
-| The game, copied from the disc | (your install folder) | `~/Library/Application Support/OpenToyStory2/game` |
+| The game, copied from the disc | `%APPDATA%\OpenToyStory2\game` | `~/Library/Application Support/OpenToyStory2/game` |
 
 On Linux, these are the Windows folders inside your Wine prefix. Uninstalling or deleting OpenToyStory2 leaves them behind, so you won't lose anything.
 
