@@ -3692,6 +3692,8 @@ impl Viewer {
                                 }
                             } else {
                                 self.token_seq = 9;
+                                // (Not what was pressed on the way here: it opens on "keep on playing".)
+                                self.menu_nav = 0;
                             }
                         }
                     }
@@ -7340,6 +7342,26 @@ mod front_tests {
         assert!(!v.whole_screen());
         v.level_ended = true;
         assert!(v.whole_screen());
+    }
+
+    /// The token menu opens on "keep on playing", whatever Buzz was steered with on the way to the
+    /// token (a step back once left it on "exit level").
+    #[test]
+    fn the_token_menu_opens_on_keep_playing() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 1).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+        run(&mut v, 60);
+        v.key(KeyCode::KeyS);
+        run(&mut v, 60);
+        v.token_seq = 1;
+        run(&mut v, 60);
+        assert_eq!((v.token_seq, v.token_choice), (9, 0), "opens on \"keep on playing\"");
+        v.key(KeyCode::KeyS);
+        run(&mut v, 2);
+        assert_eq!(v.token_choice, 1, "and still goes down");
     }
 
     /// The controller and what it holds outlive a scene change (it once died after the title).
