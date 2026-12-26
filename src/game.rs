@@ -892,8 +892,10 @@ fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option
     let n = glam::Vec2::new(a.y - b.y, b.x - a.x).normalize_or_zero();
     let d0 = n.dot(p - a) - r;
     let d1 = n.dot(p + v - a) - r;
-    if n != glam::Vec2::ZERO && d0 >= 0.0 && d1 < 0.0 {
-        let s = d0 / (d0 - d1);
+    // (The original counts in whole object units: a move that ends right at the limit starts the
+    // next one there, not a rounding error past it.)
+    if n != glam::Vec2::ZERO && d0 > -1.0 / 32.0 && d1 < 0.0 && d1 < d0 {
+        let s = (d0 / (d0 - d1)).max(0.0);
         let q = p + v * s - n * r;
         let (e, tol) = (b - a, 0x2000 as f32 / 32.0);
         if (q - a).dot(e) > -tol && (b - q).dot(e) > -tol {
@@ -3676,6 +3678,20 @@ impl Player {
 mod tests {
     use super::*;
     use crate::scene::{Batch, GpuVertex};
+
+    /// A step that ends right at a boundary wall's limit doesn't let the next one through, though
+    /// keeping his place has moved him a rounding error past it. The numbers are from a run in
+    /// which Buzz left level 6's arena: 3.5 units off the wall, at a speed of just that.
+    #[test]
+    fn a_boundary_wall_holds_from_right_at_its_limit() {
+        let (a, b) = ([6000.0, -6749.0], [9749.0, -6749.0]);
+        let sweep = |z: f32, d: [f32; 2]| sweep_boundary(Vec3::new(8593.484, -308.0, z), Vec3::new(d[0], 0.0, d[1]), a, b, BODY_RADIUS);
+        assert!(sweep(-6620.5, [-5.53125, -3.5]).is_none(), "up to the limit");
+        let hit = sweep(-6624.0005, [-3.78125, -6.03125]).expect("the wall holds");
+        assert_eq!((hit.t, hit.normal), (0.0, Vec3::Z));
+        assert!(sweep(-6624.0005, [-3.78125, 6.03125]).is_none(), "and lets him leave");
+        assert!(sweep(-6640.0, [0.0, -6.0]).is_none(), "from behind it isn't there, as in the original");
+    }
 
     #[test]
     fn tilted_mover_matches_rendered_special_rotation() {
