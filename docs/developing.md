@@ -59,7 +59,6 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 ## Known issues
 
 **Reported but not reproduced** (needs the reporter's spot or steps)
-- Level 1: falling out at the living-room windowsill.
 - Level 4: Buzz clipping through the hanging iron bar and the digger's scoop. Fixes went in (mover sweep, scoop ride) without a test reproducing the report.
 - Level 13: oily footprints. They are ported and appear on ordinary floor after the oil.
 - Level 14: "things not animated" (which things is unknown).
@@ -358,6 +357,7 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - The PS1 background picture is drawn behind windows and the sky (the PC version only used two colours from it).
 - Faces stored pure black in otherwise lit objects take the object's light, and fully transparent-textured glass (the kitchen jars) is drawn as green glass.
 - Coins are alpha-tested and write depth (no distance fade).
+- The edges and corners of walls and floors that don't move also stop Buzz when he starts a tick just inside their margin (`enter_round`); without it he could get out of level 1 at the living-room windowsill and in the attic nook (`tests/holes.rs`). Whether the original stops him there hasn't been checked.
 - Level 1's garage drill bits move and hurt, matched to the original by eye.
 - Pushing can start just after leaving the floor, for the sloped kitchen shelf; the push animation only plays while the box moves.
 - The pickup jingle plays its first note only.

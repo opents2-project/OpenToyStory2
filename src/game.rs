@@ -828,10 +828,10 @@ impl World {
                     // face's front (−0x80000 against normals of 2^14 × 2^14).
                     let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
                     for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
-                        keep(sweep_edge(p0, d, e0, e1, r + 1.0).filter(front).map(|h| Hit { mover, surface, ..h }));
+                        keep(sweep_edge(p0, d, e0, e1, r, 1.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
                     for v in [t.a, t.b, t.c] {
-                        keep(sweep_point(p0, d, v, r + 2.0).filter(front).map(|h| Hit { mover, surface, ..h }));
+                        keep(sweep_point(p0, d, v, r, 2.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
                 }
             }
@@ -919,28 +919,45 @@ fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option
     best
 }
 
-/// Sphere centre moving p0 → p0+d against a point: returns the entry time.
-fn sweep_point(p0: Vec3, d: Vec3, v: Vec3, r: f32) -> Option<Hit> {
-    let m = p0 - v;
-    let a = d.dot(d);
-    let b = m.dot(d);
-    let c = m.dot(m) - r * r;
+/// Where a centre at `m` from an edge or corner, moving by `d`, comes within its radius: the
+/// time and how deep it already is. Edges and corners stand `extra` further out than the faces'
+/// `r`. Sliding along a face leaves him inside that margin of its edges, so from in there the
+/// faces' own radius counts: past the end of a face, or over the ridge between two, nothing
+/// else would stop him. Deviation: how the original handles a start inside the margin hasn't
+/// been checked. (Counting the margin itself would bump him over every seam in a floor.)
+/// Only for what stands `still`: a mover that has come into him would shove him, through walls
+/// too, and `move_and_collide` sees to those itself.
+fn enter_round(m: Vec3, d: Vec3, r: f32, extra: f32, still: bool) -> Option<(f32, f32)> {
+    let (a, b) = (d.dot(d), m.dot(d));
     if a < 1e-9 || b >= 0.0 {
         return None;
     }
+    let within = |r: f32| m.dot(m) - r * r;
+    let mut c = within(r + extra);
     if c < 0.0 {
-        return None; // already inside: leave it to the faces
+        if !still {
+            return None;
+        }
+        c = within(r);
+        if c < 0.0 {
+            // A wall push can leave him a little inside, as with the faces.
+            let depth = r - m.length();
+            return (depth <= PENETRATION.min(r / 2.0)).then_some((0.0, depth));
+        }
     }
     let disc = b * b - a * c;
     if disc < 0.0 {
         return None;
     }
     let t = (-b - disc.sqrt()) / a;
-    if !(0.0..=1.0).contains(&t) {
-        return None;
-    }
+    (0.0..=1.0).contains(&t).then_some((t, 0.0))
+}
+
+/// Sphere centre moving p0 → p0+d against a point (see `enter_round`).
+fn sweep_point(p0: Vec3, d: Vec3, v: Vec3, r: f32, extra: f32, still: bool) -> Option<Hit> {
+    let (t, depth) = enter_round(p0 - v, d, r, extra, still)?;
     let normal = (p0 + d * t - v).normalize_or_zero();
-    Some(Hit { t, normal, depth: 0.0, mover: None, surface: None })
+    Some(Hit { t, normal, depth, mover: None, surface: None })
 }
 
 /// 0x482A00 stops a contact a set distance short measured along its normal (local_54 − 0x20),
@@ -951,8 +968,8 @@ fn clearance(h: &Hit, s: f32, d: Vec3) -> Vec3 {
     h.normal * (SKIN - (h.t - s) * (-d.dot(h.normal)).max(0.0)).max(0.0)
 }
 
-/// Sphere centre moving p0 → p0+d against segment e0–e1 (a cylinder of radius r).
-fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32) -> Option<Hit> {
+/// Sphere centre moving p0 → p0+d against segment e0–e1 (a cylinder, see `enter_round`).
+fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32, extra: f32, still: bool) -> Option<Hit> {
     let ed = e1 - e0;
     let len2 = ed.dot(ed);
     if len2 < 1e-6 {
@@ -960,29 +977,14 @@ fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32) -> Option<Hit> {
     }
     // Work perpendicular to the edge.
     let perp = |v: Vec3| v - ed * (v.dot(ed) / len2);
-    let m = perp(p0 - e0);
-    let dp = perp(d);
-    let a = dp.dot(dp);
-    let b = m.dot(dp);
-    let c = m.dot(m) - r * r;
-    if a < 1e-9 || b >= 0.0 || c < 0.0 {
-        return None;
-    }
-    let disc = b * b - a * c;
-    if disc < 0.0 {
-        return None;
-    }
-    let t = (-b - disc.sqrt()) / a;
-    if !(0.0..=1.0).contains(&t) {
-        return None;
-    }
+    let (t, depth) = enter_round(perp(p0 - e0), perp(d), r, extra, still)?;
     let pc = p0 + d * t;
     let s = (pc - e0).dot(ed) / len2;
     if !(0.0..=1.0).contains(&s) {
         return None;
     }
     let normal = (pc - (e0 + ed * s)).normalize_or_zero();
-    Some(Hit { t, normal, depth: 0.0, mover: None, surface: None })
+    Some(Hit { t, normal, depth, mover: None, surface: None })
 }
 
 /// Code run inside a tick just before Buzz moves (see `Player::update_with`).
@@ -3765,6 +3767,40 @@ mod tests {
         tris.extend(q(Vec3::new(1000., 0., -3000.), Vec3::new(1000., -top, -3000.), Vec3::new(1000., -top, 3000.), Vec3::new(1000., 0., 3000.)));
         tris.extend(q(Vec3::new(1000., -top, -3000.), Vec3::new(4000., -top, -3000.), Vec3::new(4000., -top, 3000.), Vec3::new(1000., -top, 3000.)));
         World::from_triangles(tris)
+    }
+
+    /// Two panes meeting at a shallow ridge, and Buzz's body straight in front of it, as near as
+    /// sliding along either pane leaves him. His contact points are off the ends of both, so the
+    /// ridge itself has to stop him.
+    #[test]
+    fn a_ridge_between_two_walls_stops_him_from_close_up() {
+        let pane = |x: f32| {
+            let (a, b, c, d) = (Vec3::new(0., -1000., 0.), Vec3::new(0., 1000., 0.), Vec3::new(x, 1000., 200.), Vec3::new(x, -1000., 200.));
+            [[a, b, c], [a, c, d]]
+        };
+        let w = World::from_triangles([pane(-1000.), pane(1000.)].concat());
+        for gap in [125.2, 125.5, 125.9, 126.2, 140.] {
+            let h = w.sweep(Vec3::new(0., 0., -gap), Vec3::new(0., 0., 60.), BODY_RADIUS);
+            assert!(h.is_some_and(|h| h.normal.z < -0.9), "from {gap} away: {h:?}");
+        }
+    }
+
+    /// The seams between a floor's triangles lift him no more than they did (under 7 units), and don't slow him down.
+    #[test]
+    fn a_floor_of_many_pieces_is_as_smooth_as_one() {
+        let mut tris = Vec::new();
+        for (x, z) in (-4..40).flat_map(|x| (-4..40).map(move |z| (x as f32 * 150., z as f32 * 150.))) {
+            let (a, b, c, d) = (Vec3::new(x, 0., z), Vec3::new(x + 150., 0., z), Vec3::new(x + 150., 0., z + 150.), Vec3::new(x, 0., z + 150.));
+            tris.extend([[a, b, c], [a, c, d]]);
+        }
+        let run = |w: &World| {
+            let mut p = landed(w);
+            (0..150).map(|_| { p.tick(w, [0.5, 0.8], false, false); p.pos }).collect::<Vec<_>>()
+        };
+        let (many, one) = (run(&World::from_triangles(tris)), run(&flat_world()));
+        let lift = many.iter().zip(&one).map(|(a, b)| (a.y - b.y).abs()).fold(0.0, f32::max);
+        let (went, whole) = (many[149].length(), one[149].length());
+        assert!(lift < 7.0 && went > whole * 0.98, "lifted {lift}, went {went} of {whole}");
     }
 
     /// A floor at 0, 40000 units across.
