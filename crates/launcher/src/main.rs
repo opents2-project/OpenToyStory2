@@ -375,8 +375,8 @@ impl Launcher {
     }
 
     fn game_files_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Toy Story 2 folder");
-        ui.label("OpenToyStory2 plays from your own installed copy of the PC game. Nothing is copied or changed.");
+        ui.heading("Toy Story 2 game files");
+        ui.label("OpenToyStory2 plays from your own copy of the PC game. Copy it from your disc or disc image below, or choose a folder where it's installed. Your disc and install are never changed.");
         let mut changed = false;
         ui.horizontal(|ui| {
             let mut text = self.config.game_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
@@ -404,11 +404,11 @@ impl Launcher {
             Ok(()) => ui.colored_label(egui::Color32::from_rgb(60, 170, 80), "✔ Toy Story 2 found."),
             Err(e) => ui.colored_label(ui.visuals().error_fg_color, format!("✖ {e}")),
         };
-        // The Windows installer can't run here: copy the game off the disc instead.
-        if !cfg!(windows) || self.game.is_err() {
+        // The usual way on every system: copy the game off the disc, no installer needed.
+        {
             ui.add_space(6.0);
             ui.label(format!(
-                "No install? Copy the game from your disc, a mounted disc or a disc image (.iso, .bin/.cue) into {}.",
+                "Copy the game from your disc, a mounted disc or a disc image (.iso, .bin/.cue) into {}. The original game doesn't need to be installed.",
                 ts2::dirs::imported_game_dir().display()
             ));
             ui.add_enabled_ui(self.copying.is_none(), |ui| {
