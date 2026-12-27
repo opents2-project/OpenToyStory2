@@ -846,6 +846,22 @@ impl World {
         best
     }
 
+    /// Where a centre that a tick took from `from` to `to` ends: a boundary wall it started in
+    /// front of and ended behind puts it back at the wall's limit. Being pushed off a wall, backing
+    /// out of what he has got into and keeping clear of slopes shift him without a sweep, and
+    /// these walls hold only from the front: a unit behind one and he could walk out of the level.
+    /// (The original adds the push off a wall, 0x483491, to the motion its next pass sweeps.)
+    fn within_boundary(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
+        for &[a, b] in &self.bounds {
+            let n = glam::Vec2::new(a[1] - b[1], b[0] - a[0]).normalize_or_zero();
+            let behind = r - n.dot(glam::Vec2::new(to.x - a[0], to.z - a[1]));
+            if behind > 0.0 && sweep_face(from, to - from, a, b, r).is_some() {
+                to += Vec3::new(n.x, 0.0, n.y) * behind;
+            }
+        }
+        to
+    }
+
     /// The boundary wall segments (x/z pairs, level units), for diagnostics.
     pub fn boundary_segments(&self) -> &[[[f32; 2]; 2]] {
         &self.bounds
@@ -886,20 +902,8 @@ fn inside(q: Vec3, a: Vec3, b: Vec3, c: Vec3, n: Vec3) -> bool {
 /// side, entered no more than 0x20 object units early. The contact normal is horizontal.
 fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option<Hit> {
     let (p, v) = (glam::Vec2::new(p0.x, p0.z), glam::Vec2::new(d.x, d.z));
-    let (a, b) = (glam::Vec2::from(a), glam::Vec2::from(b));
-    let wall = |t: f32, n: glam::Vec2| Hit { t, normal: Vec3::new(n.x, 0.0, n.y), depth: 0.0, mover: None, surface: None };
-    let mut best: Option<Hit> = None;
-    let n = glam::Vec2::new(a.y - b.y, b.x - a.x).normalize_or_zero();
-    let d0 = n.dot(p - a) - r;
-    let d1 = n.dot(p + v - a) - r;
-    if n != glam::Vec2::ZERO && d0 >= 0.0 && d1 < 0.0 {
-        let s = d0 / (d0 - d1);
-        let q = p + v * s - n * r;
-        let (e, tol) = (b - a, 0x2000 as f32 / 32.0);
-        if (q - a).dot(e) > -tol && (b - q).dot(e) > -tol {
-            best = Some(wall(s, n));
-        }
-    }
+    let mut best = sweep_face(p0, d, a, b, r);
+    let a = glam::Vec2::from(a);
     let len = v.length();
     if len > 1e-6 {
         let u = v / len;
@@ -911,12 +915,36 @@ fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option
             if s > -0x21 as f32 / 32.0 && s <= len {
                 let t = s.max(0.0) / len;
                 if best.is_none_or(|h| t < h.t) {
-                    best = Some(wall(t, (p + u * s - a).normalize_or_zero()));
+                    best = Some(boundary_hit(t, (p + u * s - a).normalize_or_zero()));
                 }
             }
         }
     }
     best
+}
+
+fn boundary_hit(t: f32, n: glam::Vec2) -> Hit {
+    Hit { t, normal: Vec3::new(n.x, 0.0, n.y), depth: 0.0, mover: None, surface: None }
+}
+
+/// The face of a boundary segment, without its first point: see `sweep_boundary`.
+fn sweep_face(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option<Hit> {
+    let (p, v) = (glam::Vec2::new(p0.x, p0.z), glam::Vec2::new(d.x, d.z));
+    let (a, b) = (glam::Vec2::from(a), glam::Vec2::from(b));
+    let n = glam::Vec2::new(a.y - b.y, b.x - a.x).normalize_or_zero();
+    let d0 = n.dot(p - a) - r;
+    let d1 = n.dot(p + v - a) - r;
+    // (The original counts in whole object units: a move that ends right at the limit starts the
+    // next one there, not a rounding error past it.)
+    if n != glam::Vec2::ZERO && d0 > -1.0 / 32.0 && d1 < 0.0 && d1 < d0 {
+        let s = (d0 / (d0 - d1)).max(0.0);
+        let q = p + v * s - n * r;
+        let (e, tol) = (b - a, 0x2000 as f32 / 32.0);
+        if (q - a).dot(e) > -tol && (b - q).dot(e) > -tol {
+            return Some(boundary_hit(s, n));
+        }
+    }
+    None
 }
 
 /// Where a centre at `m` from an edge or corner, moving by `d`, comes within its radius: the
@@ -2991,6 +3019,7 @@ impl Player {
         if floor && v.y > 0.0 {
             v.y = 0.0;
         }
+        c = world.within_boundary(start - lift, c, BODY_RADIUS);
         self.pos = c + lift;
         self.on_floor = floor;
         self.vel = [v.x.round() as i32, v.y.round() as i32, v.z.round() as i32];
@@ -3678,6 +3707,47 @@ impl Player {
 mod tests {
     use super::*;
     use crate::scene::{Batch, GpuVertex};
+
+    /// A step that ends right at a boundary wall's limit doesn't let the next one through, though
+    /// keeping his place has moved him a rounding error past it. The numbers are from a run in
+    /// which Buzz left level 6's arena: 3.5 units off the wall, at a speed of just that.
+    #[test]
+    fn a_boundary_wall_holds_from_right_at_its_limit() {
+        let (a, b) = ([6000.0, -6749.0], [9749.0, -6749.0]);
+        let sweep = |z: f32, d: [f32; 2]| sweep_boundary(Vec3::new(8593.484, -308.0, z), Vec3::new(d[0], 0.0, d[1]), a, b, BODY_RADIUS);
+        assert!(sweep(-6620.5, [-5.53125, -3.5]).is_none(), "up to the limit");
+        let hit = sweep(-6624.0005, [-3.78125, -6.03125]).expect("the wall holds");
+        assert_eq!((hit.t, hit.normal), (0.0, Vec3::Z));
+        assert!(sweep(-6624.0005, [-3.78125, 6.03125]).is_none(), "and lets him leave");
+        assert!(sweep(-6640.0, [0.0, -6.0]).is_none(), "from behind it isn't there, as in the original");
+    }
+
+    /// Running into something beside a boundary wall doesn't nudge him behind it, from where he
+    /// could walk on out of the level.
+    #[test]
+    fn nothing_nudges_him_behind_a_boundary_wall() {
+        let floor = [[Vec3::new(-1e4, 0.0, -1e4), Vec3::new(1e4, 0.0, 1e4), Vec3::new(1e4, 0.0, -1e4)], [Vec3::new(-1e4, 0.0, -1e4), Vec3::new(-1e4, 0.0, 1e4), Vec3::new(1e4, 0.0, 1e4)]];
+        // A wall across his way that turns him towards the boundary (z = 0, solid from z > 0).
+        let (a, b) = (Vec3::new(0.0, 0.0, 1000.0), Vec3::new(1000.0, 0.0, 0.0));
+        let up = Vec3::Y * -2000.0;
+        let mut tris = floor.to_vec();
+        tris.extend([[a, b, b + up], [a, b + up, a + up], [a, b + up, b], [a, a + up, b + up]]);
+        let mut world = World::from_triangles(tris);
+        world.bounds = vec![[[-5000.0, 0.0], [5000.0, 0.0]]];
+        let mut least = f32::MAX;
+        for from in [140.0, 160.0, 200.0, 300.0] {
+            for turn in 0..16 {
+                let mut p = Player::new(Vec3::new(-300.0, 0.0, from));
+                for t in 0..240 {
+                    let r = turn as f32 / 16.0 * std::f32::consts::TAU;
+                    let u = if t < 120 { [1.0, -0.2] } else { [r.sin(), r.cos()] };
+                    p.update(&world, Input { move_xz: u, ..Default::default() }, 1.0 / TICKS);
+                    least = least.min(p.pos.z);
+                }
+            }
+        }
+        assert!(least > BODY_RADIUS - 0.1, "got to {least} from the wall");
+    }
 
     #[test]
     fn tilted_mover_matches_rendered_special_rotation() {
