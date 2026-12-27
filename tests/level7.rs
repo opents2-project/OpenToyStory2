@@ -299,3 +299,37 @@ fn hay_bale_ride() {
     assert_eq!(l.script.race, 0);
     assert_eq!(l.world.mover_turn(0xF), [0; 3]);
 }
+
+/// All the way down the rope in the dinosaur's room (0x436B49): the slide is no fall, so he keeps
+/// his grip, can climb again at any time, and lands on his feet at the bottom.
+#[test]
+fn a_long_slide_down_a_rope_is_no_fall() {
+    use ts2::game::pad;
+    let Some(l) = load() else { return };
+    let lists = leveldat::parse(&fs::read(PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level07/level.dat")).unwrap()).unwrap();
+    let rope = leveldat::poles(&lists)[1];
+    assert!(rope.length > 4000 * 32);
+    let top = Vec3::from(rope.pos.map(|v| v as f32 / 32.0)) - Vec3::Y * (rope.length as f32 / 32.0 - 500.0);
+    for back_up in [false, true] {
+        let mut p = Player::new(top);
+        p.set_poles(leveldat::poles(&lists));
+        p.tick_pad(&l.world, [0.0; 2], 0, false, false, false);
+        assert!(p.climb > 0, "on the rope");
+        for t in 0..400 {
+            p.tick_pad(&l.world, [0.0; 2], pad::DOWN, false, false, false);
+            if p.climb <= 0 || back_up && t == 100 {
+                break;
+            }
+            assert!((0..2).contains(&p.fall_timer), "falling at tick {t}, y {}", p.pos.y);
+        }
+        if back_up {
+            let y = p.pos.y;
+            for _ in 0..60 {
+                p.tick_pad(&l.world, [0.0; 2], pad::UP, false, false, false);
+            }
+            assert!(p.climb > 0 && p.pos.y < y - 400.0, "climbs again: {y} to {}", p.pos.y);
+        } else {
+            assert!(p.climb <= 0 && p.pos.y > top.y + 3500.0, "down: {}", p.pos.y);
+        }
+    }
+}
