@@ -196,3 +196,45 @@ fn level_8_boxes_are_loaded_and_push() {
     let moved = (0..3).map(|k| (boxes.boxes[0].pos[k] - before[k]).abs()).max().unwrap();
     assert!(moved > 32 * 32, "box 0 moved {moved}; Buzz at {:?}", p.pos);
 }
+
+/// A lost race can be run again once the racer is out of sight, with every creature in play
+/// wherever the camera is, as the game has it. (It once waited for the racer to drop out of play.)
+#[test]
+fn a_lost_race_can_be_run_again() {
+    let Some(mut l) = load() else { return };
+    l.cr.always_active = true;
+    let units = |p: [i32; 3]| Vec3::from(p.map(|v| v as f32 / 32.0));
+    let step = |l: &mut L2, p: &Player| {
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, p, &mut l.cr, 0);
+    };
+    let touch = |l: &mut L2| {
+        let mut p = Player::new(units(l.cr.slots[1].pos));
+        for _ in 0..3 {
+            l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+            p.pos = units(l.cr.slots[1].pos);
+            l.cr.contact(&mut p);
+            l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        }
+        l.script.cutscene = None;
+    };
+    touch(&mut l);
+    assert_eq!(l.script.race, 1);
+    // Down on the ground below it: lost, and it stays lost while he's near.
+    let mut p = Player::new(units(l.cr.slots[1].pos).with_y(-1000.0));
+    p.on_floor = true;
+    for _ in 0..30 {
+        step(&mut l, &p);
+    }
+    assert_eq!(l.script.race, 4, "lost by landing");
+    for _ in 0..3000 {
+        p.pos = units(l.cr.slots[1].pos) + Vec3::X * 9000.0;
+        step(&mut l, &p);
+        if l.script.race == 0 {
+            break;
+        }
+    }
+    assert_eq!(l.script.race, 0, "waiting again");
+    touch(&mut l);
+    assert_eq!(l.script.race, 1, "and off again");
+}
