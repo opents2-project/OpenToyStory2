@@ -17,14 +17,14 @@
 //! - "Ride the HayBale" (mover 0 / special 0, button mover 0xF / special 0x21): stomping the
 //!   button starts a 45-second ride; see `Level7::hay_bale`.
 //!
-//! Not ported: the chicks pushed by boxes (0x420F70), the drips and sparks.
+//! Not ported: the sparks.
 
-use crate::boxes::Boxes;
+use crate::boxes::{angle12, Boxes};
 use crate::creatures::Creatures;
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{JumpPhase, Player, Sound, World};
-use crate::script::{touched, Common, PathRunner, Script};
+use crate::script::{sin_table, touched, Common, PathRunner, Script};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -63,11 +63,30 @@ const FAR: [(i32, i32); 5] = [(0x15, 8), (0x16, 9), (0x12, 0xF), (0x13, 0x10), (
 /// How far in from its place in the level file a shut drawer is (0x62C0, start-up 0x421090).
 const DRAWER_SHUT: f32 = 790.0;
 
+/// 0x420F70: keeps creature `slot` out of a pushable box at `b` (object units): up on its top if
+/// it's nearly there, else 700 level units from its middle.
+fn clear_of_box(slot: usize, b: [i32; 3], cr: &mut Creatures) {
+    let Some(c) = cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.active) else { return };
+    let (dx, dz) = ((b[0] - c.pos[0]) >> 5, (b[2] - c.pos[2]) >> 5);
+    if c.pos[1] <= b[1] - 0x9000 || dx as i64 * dx as i64 + dz as i64 * dz as i64 >= 700 * 700 {
+        return;
+    }
+    if c.pos[1] < b[1] - 0x8800 {
+        c.pos[1] = b[1] - 0x9000;
+        return;
+    }
+    let a = angle12(dx as f32, dz as f32);
+    c.pos[0] = b[0] - (sin_table(a) * 700 >> 9);
+    c.pos[2] = b[2] - (sin_table(a + 0x400) * 700 >> 9);
+}
+
 pub struct Level7 {
     paths: [PathRunner; 6],
     path_flags: u16,
     /// 0x52FA0C: the next of list 6's drips.
     drip_next: usize,
+    /// Where pushable box 1 is (object units), for the crate in its way (0x420F70).
+    crate_box: Option<[i32; 3]>,
     /// The spring (0x52F9C0) and the trampoline's squash (0x52F9EC).
     spring: i32,
     squash: i32,
@@ -121,6 +140,7 @@ impl Level7 {
             tip: 0,
             // 0x503A30: level 7's missing item (1) and gift (bit 2, the rocket boots).
             drip_next: 0,
+            crate_box: None,
             common: Common { given: [false, false, false, true, false], item: 1, ..Default::default() },
         }
     }
@@ -535,7 +555,8 @@ impl std::ops::DerefMut for Level7 {
 }
 
 impl Script for Level7 {
-    fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, _boxes: &Boxes) {
+    fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes) {
+        self.crate_box = boxes.boxes.get(1).map(|b| b.pos);
         self.clock = self.clock.wrapping_add(1);
         self.drips(player);
         self.springs(specials, player);
@@ -586,6 +607,11 @@ impl Script for Level7 {
             }
         }
         self.egg_challenge(world, player, cr);
+        if let Some(b) = self.crate_box {
+            for slot in 0x13..=0x15 {
+                clear_of_box(slot, b, cr);
+            }
+        }
         let list = if self.item < 1 { 2 } else { 10 };
         // Level 7's gift (0x503A31): the rocket boots.
         self.potato(cr, POTATO, list, POTATO_TEXTS, [0x600, 0xE00], 2);
