@@ -473,6 +473,11 @@ impl Level7 {
                     self.laps = 100;
                     self.race = 0;
                     self.gate_goal = 0;
+                    if self.egg == 1 {
+                        // 0x42248F: too late, the token goes again.
+                        self.hides.push(2);
+                        self.given[2] = false;
+                    }
                 }
             }
         }
