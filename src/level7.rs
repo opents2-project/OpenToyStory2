@@ -200,7 +200,7 @@ impl Level7 {
             if self.spring < 0x21 {
                 if self.spring == 7 {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xC00, 0x81E, 3);
+                    player.launch_at(-0xC00, 0x81E, 8);
                 }
             } else {
                 self.spring = -0x20;
@@ -282,7 +282,7 @@ impl Level7 {
                 self.board[0] = -1;
                 if on(10).is_some() {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xA00, 0x81E, 5);
+                    player.launch_at(-0xA00, 0x81E, 32);
                 }
             } else {
                 // The fall speed the bounce just chose is the one that moves it.
@@ -308,7 +308,7 @@ impl Level7 {
                 self.board[1] = self.board[1] * -7 / 8;
                 if on(0xE).is_some() {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xA00, 0x81E, 4);
+                    player.launch_at(-0xA00, 0x81E, 16);
                 }
             }
         }
@@ -385,9 +385,7 @@ impl Level7 {
 
         if self.ride > 0 && player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == 0) {
             self.tip_state = 1;
-            player.launch(-0xC00, 0xB90);
-            player.vel[0] /= 7;
-            player.vel[2] /= 7;
+            player.launch_at(-0xC00, 0xB90, 7);
             player.sounds.push(Sound {
                 id: 0x1C,
                 voice: false,

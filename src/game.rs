@@ -1607,11 +1607,12 @@ impl Player {
         self.push += Vec3::from(d.map(|v| (v * self.push_ramp >> 12) as f32 / 32.0));
     }
 
-    /// As `launch`, with the velocity's sines shifted down by `shift` (level 7's spring: 3).
-    pub fn launch_at(&mut self, vy: i32, heading: i32, shift: u32) {
+    /// As `launch`, at one part in `part` of the sine table's 16384 (level 7's spring: 8). Undivided
+    /// that is far over what the air lets him do (0xB80), and `launch`'s 4096 comes to the same.
+    pub fn launch_at(&mut self, vy: i32, heading: i32, part: i32) {
         self.launch(vy, heading);
-        self.vel[0] >>= shift;
-        self.vel[2] >>= shift;
+        self.vel[0] = sin14(heading) / part;
+        self.vel[2] = sin14(heading + 0x400) / part;
     }
 
     /// Gives the player the game's random table (`data\rand.dat`); without it Buzz never fidgets.
