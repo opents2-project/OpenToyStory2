@@ -78,10 +78,55 @@ fn paths_run() {
         l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
         for (k, m) in [7, 8, 9].into_iter().enumerate() {
             far[k] = far[k].max((l.world.mover_pos(m).unwrap() - start[k]).length());
+            // What's drawn of it from far off comes along.
+            let at = |id: i32| l.specials.pos_obj(id).unwrap().map(|v| v >> 5);
+            assert_eq!(at(0x12 + k as i32), at(0xF + k as i32), "mover {m}'s far copy");
         }
     }
     eprintln!("furthest {far:?}");
     assert!(far.iter().all(|&d| d > 50.0));
+}
+
+/// The office's drawers start shut with their locks in front of them, in sight from
+/// the chair; a lock that's gone lets its drawer ride out.
+#[test]
+fn locked_drawers_start_shut() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::new(3500.0, -2000.0, 12700.0));
+    let tick = |l: &mut L2, p: &Player| {
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, p, &mut l.cr, 0);
+    };
+    tick(&mut l, &p);
+    for (lock, mover, special) in [(7, 0xD, 0xC), (8, 0xC, 0xD), (9, 0xB, 0xE)] {
+        let at = Vec3::from(l.cr.slots[lock].pos.map(|v| v as f32 / 32.0));
+        let shut = l.world.mover_pos(mover).unwrap();
+        assert_eq!(l.specials.pos_obj(special).unwrap().map(|v| (v >> 5) as f32), shut.to_array(), "drawer {mover:x} isn't drawn where it is");
+        let from = at - Vec3::X * 2700.0;
+        p.pos = from;
+        assert!(l.world.sweep(from, at - from, 1.0).is_none(), "lock {lock} is behind something");
+        for _ in 0..300 {
+            tick(&mut l, &p);
+        }
+        assert_eq!(l.world.mover_pos(mover), Some(shut), "drawer {mover:x} moved with its lock on");
+        // The laser bounces off; the disc launcher breaks it.
+        let ray = |l: &mut L2| {
+            let mut d = [2 * 2700 * 32, 0, 0];
+            l.cr.laser_ray((from * 32.0).to_array().map(|v| v as i32), &mut d, 1, 0)
+        };
+        assert_eq!((ray(&mut l), l.cr.slots[lock].health), (4, 1), "the laser on lock {lock}");
+        l.cr.discs_out = true;
+        tick(&mut l, &p);
+        assert_eq!(l.cr.slots[lock].rec.state, 5);
+        l.cr.hit(lock, 0, 3);
+        l.cr.discs_out = false;
+        let mut out = shut;
+        for _ in 0..600 {
+            tick(&mut l, &p);
+            out = out.min(l.world.mover_pos(mover).unwrap());
+        }
+        assert!(shut.x - out.x > 700.0, "drawer {mover:x} only came out to {out:?} from {shut:?}");
+    }
 }
 
 /// Drops Buzz onto mover `m`'s top (above `at`, level units), running the script's pre-move
