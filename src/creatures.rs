@@ -525,12 +525,15 @@ impl Creatures {
     }
 
     /// 0x4A4960's pick: the nearest creature a disc can home on (record state set, not
-    /// dying, flags & 3 = 3) within 4096 units of `from`.
-    pub fn disc_target(&self, from: [i32; 3]) -> Option<usize> {
+    /// dying, flags & 3 = 3) within 4096 units of `from`. Flag 1 is on screen (0x447BD0:
+    /// `on_screen`, given its position and bounding radius in level units), 2 in play
+    /// (0x4086F0).
+    pub fn disc_target(&self, from: [i32; 3], on_screen: &dyn Fn(glam::Vec3, f32) -> bool) -> Option<usize> {
         self.slots
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.id != 0 && c.rec.state != 0 && c.hurt >= 0 && c.flags & 3 == 3)
+            .filter(|(_, c)| c.id != 0 && c.rec.state != 0 && c.hurt >= 0 && c.active)
+            .filter(|(_, c)| on_screen(glam::Vec3::from(c.pos.map(|v| v as f32 / 32.0)), self.shape(c.id).sphere[3] as f32))
             .map(|(i, c)| {
                 let d = [0, 1, 2].map(|k| ((c.pos[k] - from[k]) >> 5) as i64);
                 (i, d[0] * d[0] + d[1] * d[1] + d[2] * d[2])

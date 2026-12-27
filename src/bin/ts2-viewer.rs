@@ -1529,6 +1529,14 @@ fn update_rooms(cull: &mut Option<RoomCull>, world: &game::World, cam: &Camera, 
     c.mask
 }
 
+/// 0x4BA1F0 as 0x447BD0 uses it: whether a ball (centre and radius in level units) is at least
+/// partly within the sides of the camera's view.
+fn ball_in_view(cam: &Camera, aspect: f32, centre: Vec3, radius: f32) -> bool {
+    let p = cam.view() * game_to_world(centre.to_array()).extend(1.0);
+    let up = (fov() / 2.0).tan();
+    [(p.x, up * aspect), (p.y, up)].iter().all(|&(k, t)| (k.abs() + p.z * t) / (1.0 + t * t).sqrt() < radius * WORLD_SCALE)
+}
+
 /// Whether a special object is drawn this frame, by 0x4BC460 / 0x4BC720's per-instance tests:
 /// its room is in view (`rooms`, all bits set on levels not drawn by room), and its centre is
 /// within `NEAR_CULL` of the eye for the detailed set (layer 0, against 0x5088B0) or beyond
@@ -2864,6 +2872,7 @@ impl Viewer {
             // Laser shots fired this frame hit before the creatures move (0x434990 runs in
             // Buzz's update, before 0x4086F0).
             let cam_game = world_to_game(self.cam.pos);
+            let aspect = self.view_aspect.or(self.gfx.as_ref().map(|g| g.config.width as f32 / g.config.height as f32)).unwrap_or(4.0 / 3.0);
             let shots: Vec<game::Shot> = player.shots.drain(..).collect();
             if let Some(cr) = self.creatures.as_mut() {
                 let cg = Vec3::from(cam_game);
@@ -2930,7 +2939,11 @@ impl Viewer {
                     let target = if shot.first_person {
                         self.look.target
                     } else {
-                        cr.disc_target(player.pos_obj())
+                        // On screen, and in a room that is (0x447BD0).
+                        cr.disc_target(player.pos_obj(), &|at, r| {
+                            let room = self.world.room_at(at).map(u32::from);
+                            ball_in_view(&self.cam, aspect, at, r) && self.cull.as_ref().is_none_or(|c| room.is_none_or(|k| c.sees(k)))
+                        })
                     };
                     let sin = |x: i32| ts2::script::sin_table(x);
                     match target {
@@ -7064,6 +7077,38 @@ mod front_tests {
             highest = highest.min(v.coop.as_ref().unwrap().partners[0].player.pos.y);
         }
         assert!(start - highest > 40.0, "thrown {} units above the drop (ticks {})", start - highest, v.ticks_run);
+    }
+
+    /// A disc homes on the creature on screen and hurts it, level 4's drill here (0x4A4960); one
+    /// thrown with it out of view flies straight.
+    #[test]
+    fn discs_home_on_what_is_on_screen() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(4).unwrap().path(&game);
+        for (facing, homes) in [(0x800, true), (0, false)] {
+            let mut v = load(&path.to_string_lossy(), None).unwrap();
+            v.toggle_play();
+            let drill = Vec3::from(v.creatures.as_ref().unwrap().slots[24].pos.map(|k| k as f32 / 32.0));
+            // On the roof well clear of it, facing it or away, the camera right behind him.
+            let p = v.player.as_mut().unwrap();
+            ts2::coop::put(p, drill + Vec3::new(0.0, 0.0, 3000.0), facing);
+            v.orig_cam = Some(ts2::camera::Camera::new(p));
+            v.creatures.as_mut().unwrap().boss.state = 2;
+            v.update(1.0 / 60.0);
+            let p = v.player.as_mut().unwrap();
+            p.disc_ammo = 10;
+            let origin = p.pos_obj();
+            p.disc_shots.push(game::Shot { kind: 0x47, yaw: p.facing, pitch: 0, origin: [origin[0], origin[1] - 0x2C00, origin[2]], first_person: false });
+            v.update(1.0 / 60.0);
+            let disc = v.particles.slots.iter().find(|q| q.life > 0 && matches!(q.typ, 0x47 | 0x48)).expect("a disc");
+            assert_eq!((disc.typ, disc.target), if homes { (0x47, Some(24)) } else { (0x48, None) }, "facing {facing:#x}");
+            let before = v.creatures.as_ref().unwrap().slots[24].health;
+            for _ in 0..120 {
+                v.update(1.0 / 60.0);
+            }
+            assert_eq!(v.creatures.as_ref().unwrap().slots[24].health < before, homes, "facing {facing:#x}");
+        }
     }
 
     /// Co-op (level 1, the owner's request): player 2 jumping and stomping onto room 3's
