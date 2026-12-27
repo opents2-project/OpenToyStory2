@@ -3,7 +3,7 @@
 //! - Eight gliding platforms (0x41E150) in pairs along level.dat lists 0, 5, 2 and 3: each
 //!   heads for the point a parameter t (0x1000 a segment) gives along its list, moving at
 //!   speed × 4 object units a tick, t stepping on as it gets there and wrapping to the start;
-//!   a pair stops while Buzz stands on either.
+//!   a pair stops while Buzz climbs onto either (standing on one, it carries him along).
 //! - Two see-saws (movers 2 / 1, specials 4 / 6, mode 2, ±0x1C0, /1); specials 5 / 7 copy them.
 //! - A trampoline (mover 3).
 //! - Live zip wires (list 62): a spark runs along one every 0x14 ticks; see `Level5::sparks`.
@@ -43,7 +43,7 @@ const HINT: (usize, i16) = (0x22, 0x14);
 const FINDER: (usize, i16) = (0x13, 0x10);
 const CHALLENGE: (usize, i16) = (0x12, 0xE);
 
-/// The gliding platforms: mover, list, specials, speed, starting t; pairs share a stop.
+/// The gliding platforms: mover, list, specials, speed, starting t; pairs stop together.
 const GLIDES: [(i32, i16, i32, i32, i32, i32); 8] = [
     (8, 0, 0x1D, 0x21, 0x60, 0),
     (5, 0, 0x1E, 0x22, 0x60, 0x3C000),
@@ -465,9 +465,10 @@ impl Script for Level5 {
             }
             world.clear_motion();
         }
-        let on = player.floor_mover.filter(|_| player.on_floor).map(|(m, _)| m);
+        // Only climbing onto one holds its pair still (0x559E80), as on level 4.
+        let climbing = player.mantle_mover;
         for pair in [[0, 1], [2, 3], [4, 5], [6, 7]] {
-            if pair.iter().any(|&k| on == Some(GLIDES[k].0)) {
+            if pair.iter().any(|&k| climbing == Some(GLIDES[k].0)) {
                 continue;
             }
             for k in pair {
