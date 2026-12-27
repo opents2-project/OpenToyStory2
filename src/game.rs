@@ -3358,6 +3358,11 @@ impl Player {
 
     /// Fall timer, after the move (end of 0x436220).
     fn fall_bookkeeping(&mut self) {
+        // 0x436B49: on a pole, on an air jet or sliding down a slope he isn't falling, however
+        // fast he goes down (state bits 0x18010).
+        if self.climb > 0 || self.floating || self.slip != 0 {
+            self.fall_timer = 0;
+        }
         if self.fall_timer < 0 {
             return;
         }
