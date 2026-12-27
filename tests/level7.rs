@@ -4,7 +4,7 @@ use glam::Vec3;
 use std::{env, fs, path::PathBuf};
 use ts2::creatures::Creatures;
 use ts2::formats::{exe, leveldat, ngn, packets, terrain};
-use ts2::game::{Player, World};
+use ts2::game::{Input, Player, World};
 use ts2::script::Script;
 
 #[allow(dead_code)]
@@ -340,7 +340,7 @@ fn a_long_slide_down_a_rope_is_no_fall() {
 fn the_eggs_token_goes_when_time_is_up() {
     let Some(mut l) = load() else { return };
     let p = Player::new(Vec3::new(0.0, 0.0, -9000.0));
-    let mut step = |l: &mut L2, ticks: usize| {
+    let step = |l: &mut L2, ticks: usize| {
         let mut seen = (Vec::new(), Vec::new());
         for _ in 0..ticks {
             l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
@@ -368,4 +368,27 @@ fn the_eggs_token_goes_when_time_is_up() {
         assert_eq!(step(&mut l, 64 * 40), (vec![], if in_time { vec![] } else { vec![2] }));
         assert_eq!(l.script.race, 0);
     }
+}
+
+/// The boxes in the stockroom that go up and down start a unit off their paths, so the first rise
+/// drifts sideways. Standing against the level's boundary wall on one, he stays in front of it: from
+/// a unit behind he could walk out of the level.
+#[test]
+fn a_rising_box_doesnt_carry_him_behind_the_wall() {
+    let Some(mut l) = load() else { return };
+    let limit = -14989.0 + 125.0;
+    let top = l.world.floor_below(-14700.0, 22096.0, -9000.0).expect("the box");
+    let mut p = Player::new(Vec3::new(limit + 0.75, top - 6.0, 22096.0));
+    let mut high = f32::MAX;
+    for t in 0..700 {
+        // Still for the ride, then up against the wall.
+        let input = Input { move_xz: if t < 500 { [0.0; 2] } else { [-1.0, 0.0] }, ..Default::default() };
+        p.update_with(&l.world, input, 1.0 / 60.0, &mut |p, w| {
+            l.script.step(w, &mut l.specials, p, &l.boxes);
+        });
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        high = high.min(p.pos.y);
+        assert!(p.pos.x > limit - 0.05, "tick {t}: {} behind the wall's limit at {:?}", limit - p.pos.x, p.pos);
+    }
+    assert!(high < top - 2000.0, "the box took him up: {top} to {high}");
 }
