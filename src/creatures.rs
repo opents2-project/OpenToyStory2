@@ -80,6 +80,8 @@ pub struct Creature {
     pub vel: [i32; 3],
     /// +0x40.
     pub flags: u16,
+    /// Its bit 2 as the last tick left it: on the ground.
+    pub standing: bool,
     pub home: [i32; 3],
     pub target: [i32; 3],
     /// +0x68: the facing it turns towards.
@@ -479,6 +481,7 @@ impl Creatures {
                 floor: 0,
                 jump: 0,
                 active: false,
+                standing: false,
                 dying_script: false,
                 lit: false,
                 light: [0x2000; 3],
@@ -2013,7 +2016,8 @@ impl Creatures {
 
     /// The animation clock, then the report for the type routine.
     fn finish(&self, c: &mut Creature, mut step: Step, side: i32, fwd: i32) -> Step {
-        let rate = c.rates[if step.flags & 2 != 0 { 0 } else { 1 }] as i32;
+        c.standing = step.flags & 2 != 0;
+        let rate = c.rates[if c.standing { 0 } else { 1 }] as i32;
         let adv = if rate < 0 { -rate * 0x200 } else { fwd * rate / 2 };
         if adv > 0 {
             let mut adv = adv as u32;

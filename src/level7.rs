@@ -63,10 +63,10 @@ const FAR: [(i32, i32); 5] = [(0x15, 8), (0x16, 9), (0x12, 0xF), (0x13, 0x10), (
 /// How far in from its place in the level file a shut drawer is (0x62C0, start-up 0x421090).
 const DRAWER_SHUT: f32 = 790.0;
 
-/// 0x420F70: keeps creature `slot` out of a pushable box at `b` (object units): up on its top if
+/// 0x420F70: keeps creature `slot`, on the ground, out of a pushable box at `b` (object units): up on its top if
 /// it's nearly there, else 700 level units from its middle.
 fn clear_of_box(slot: usize, b: [i32; 3], cr: &mut Creatures) {
-    let Some(c) = cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.active) else { return };
+    let Some(c) = cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.standing) else { return };
     let (dx, dz) = ((b[0] - c.pos[0]) >> 5, (b[2] - c.pos[2]) >> 5);
     if c.pos[1] <= b[1] - 0x9000 || dx as i64 * dx as i64 + dz as i64 * dz as i64 >= 700 * 700 {
         return;
