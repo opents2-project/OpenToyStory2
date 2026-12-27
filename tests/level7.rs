@@ -129,6 +129,22 @@ fn locked_drawers_start_shut() {
     }
 }
 
+/// The enemies' crate on the race track gives way to the pushable box that slides past it
+/// (0x420F70).
+#[test]
+fn the_crate_gives_way_to_the_box() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::from(l.cr.slots[0x13].pos.map(|v| v as f32 / 32.0)));
+    let crate_at = l.cr.slots[0x13].pos;
+    l.boxes.boxes[1].pos = [crate_at[0] + 0x20 * 100, crate_at[1], crate_at[2]];
+    l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+    let (c, b) = (l.cr.slots[0x13].pos, l.boxes.boxes[1].pos);
+    let apart = (((c[0] - b[0]) as f32).hypot((c[2] - b[2]) as f32) / 32.0).round();
+    assert_eq!(apart, 700.0, "crate at {c:?}, box at {b:?}");
+}
+
 /// Drops Buzz onto mover `m`'s top (above `at`, level units), running the script's pre-move
 /// part each tick; returns him once he stands on it.
 fn land_on(l: &mut L2, m: i32, at: Vec3) -> Player {
