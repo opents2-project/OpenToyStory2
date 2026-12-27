@@ -3646,7 +3646,7 @@ impl Player {
     /// 0x30, turning along it (returns 2). At its end or on a jump press (not in the first 10
     /// ticks) he lets go with vy −0x5C0 and his speed along his facing (returns 1); 30 ticks
     /// pass before the next grab.
-    fn zip_tick(&mut self, _world: &World, jump_pressed: bool, jump_held: bool) -> i32 {
+    fn zip_tick(&mut self, world: &World, jump_pressed: bool, jump_held: bool) -> i32 {
         if self.zips.is_empty() {
             return 0;
         }
@@ -3719,6 +3719,13 @@ impl Player {
             self.zip_at += self.zip_v;
             if self.zip_at < self.zip_len && (!jump_pressed || self.grab_lock != 0) {
                 return 2;
+            }
+            // Deviation: the ride isn't stopped by walls, and a line that ends right at a boundary
+            // wall (level 5's roofs) left him too close for it to hold him, so he could go on out
+            // of the level. He lets go in front of it. (Not on a line that goes through one.)
+            let held = world.within_boundary(Vec3::from(a.map(|v| v as f32 / 32.0)), self.pos, BODY_RADIUS);
+            if held.distance(self.pos) < BODY_RADIUS {
+                self.pos = held;
             }
             self.zip = 0;
             self.zip_lock = 0x1E;

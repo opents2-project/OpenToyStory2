@@ -4,7 +4,7 @@ use glam::Vec3;
 use std::{env, fs, path::PathBuf};
 use ts2::creatures::Creatures;
 use ts2::formats::{exe, leveldat, ngn, packets, terrain};
-use ts2::game::{Player, World};
+use ts2::game::{Input, Player, World};
 use ts2::script::Script;
 
 struct L2 {
@@ -228,4 +228,32 @@ fn a_balloon_carries_buzz_to_the_token() {
     assert!(held > 60 && p.climb <= 0, "carried, then dropped");
     let token = Vec3::new(-33855.0, -2843.0, -22158.0);
     assert!((p.pos - token).length() < 1500.0, "by the token: {:?}", p.pos);
+}
+
+/// The roof line that ends right at the level's outer wall lets him go in front of it: whichever
+/// way he steers off it, he comes down on something. (He could go on out of the level.)
+#[test]
+fn the_roof_line_doesnt_end_outside() {
+    let Some(l) = load() else { return };
+    let dir = PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level05");
+    let lists = leveldat::parse(&fs::read(dir.join("level.dat")).unwrap()).unwrap();
+    let zips = leveldat::segments(&lists, leveldat::ZIP_LINES);
+    let [a, b] = zips[4].map(|e| Vec3::from(e.map(|v| v as f32 / 32.0)));
+    for k in 0..16 {
+        let mut p = Player::new(a.lerp(b, 0.7) + Vec3::Y * 480.0);
+        p.set_ledges(Vec::new(), zips.clone());
+        let way = std::f32::consts::TAU * k as f32 / 16.0;
+        let (mut rode, mut down) = (0, false);
+        for _ in 0..900 {
+            // (Steering all along: on the line it does nothing.)
+            p.run_ticks(&l.world, Input { move_xz: [way.sin(), way.cos()], ..Default::default() }, 1, &mut |_, _| {});
+            rode += (p.zip == 2) as usize;
+            down |= rode > 0 && p.zip == 0 && p.on_floor;
+            if down || p.dying > 0 {
+                break;
+            }
+        }
+        assert!(rode > 20, "heading {k}: only {rode} ticks on the line");
+        assert!(down, "heading {k}: fell out of the level, at {:.0?}", p.pos);
+    }
 }
