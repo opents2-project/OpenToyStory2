@@ -163,3 +163,44 @@ fn the_gate_falls_when_pushed_and_holds_the_crate_till_then() {
     let fallen = l.specials.angles(2).unwrap();
     assert_eq!((fallen[2] - standing.unwrap()[2]) & 0xFFF, 0x400, "a quarter turn");
 }
+
+/// 0x41E880: stomping the switch starts the fan, which blows the balloons along; Buzz hangs on
+/// one's string until it bursts by the fourth token.
+#[test]
+fn a_balloon_carries_buzz_to_the_token() {
+    let Some(mut l) = load() else { return };
+    let lists = leveldat::parse(&fs::read(PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level05/level.dat")).unwrap()).unwrap();
+    let mut p = Player::new(Vec3::new(-29217.0, -4000.0, -21913.0));
+    p.set_poles(leveldat::poles(&lists));
+    let still = p.pole(0).unwrap().pos[0];
+    for _ in 0..600 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    }
+    assert!((p.pole(0).unwrap().pos[0] - still).abs() < 64, "nothing blows it yet");
+    let switch = l.world.mover_pos(4).unwrap();
+    (p.on_floor, p.stomp, p.coyote) = (true, 1, 6);
+    p.floor_mover = Some((4, -Vec3::Y));
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    assert_eq!(l.world.mover_pos(4).unwrap() - switch, Vec3::Y * 112.5, "the switch goes down");
+    (p.on_floor, p.stomp, p.floor_mover) = (false, 0, None);
+    // Up in the air with the string in reach.
+    let mut held = 0;
+    for _ in 0..2000 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        let string = p.pole(0).unwrap();
+        if held == 0 {
+            p.pos = Vec3::from(string.pos.map(|v| v as f32 / 32.0)) - Vec3::Y * (string.length / 64) as f32;
+            p.vel = Vec3::ZERO.to_array().map(|v| v as i32);
+        }
+        p.tick_pad(&l.world, [0.0, 0.0], 0, false, false, false);
+        if p.climb > 0 {
+            held += 1;
+        } else if held > 0 {
+            break;
+        }
+    }
+    eprintln!("held for {held} ticks, dropped at {:?}", p.pos);
+    assert!(held > 60 && p.climb <= 0, "carried, then dropped");
+    let token = Vec3::new(-33855.0, -2843.0, -22158.0);
+    assert!((p.pos - token).length() < 1500.0, "by the token: {:?}", p.pos);
+}

@@ -87,7 +87,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 - The shield slowing Buzz; some one-off light flashes (level 8's boss hitting Buzz among them).
 - Camera shake isn't cleared when the camera resets (it lasts at most 40 ticks).
 - With a low ceiling just above Buzz the follow camera can drift through it (the exe does the same).
-- Level 5's stomp-started machine and its bubbles, and underwater fog. Level 8's "cannon" is still to be checked against the original.
+- Level 5's underwater fog. Level 8's "cannon" is still to be checked against the original.
 - Health isn't carried between levels, and the volume settings aren't saved.
 - **About 1 in 100 `ts2-viewer --shot` runs crashes while closing** (exit code 0xC0000409), after the picture is written. Release 0.2.0 does it too (3 of 200 runs; 2 of 208 in Dec 2026). It can fail `crates/launcher/tests/launch.rs` at random: run it again. The cause isn't known, nor whether closing the game's window can do it.
 

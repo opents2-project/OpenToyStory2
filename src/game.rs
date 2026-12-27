@@ -1499,7 +1499,28 @@ impl Player {
         }
     }
 
-    /// Sets pole `i`'s kind (0 / 1 climbable, 2 slide-only).
+    /// Moves pole `i`'s bottom to `to` (object units), its length kept, taking Buzz along if
+    /// he's on it.
+    pub fn carry_pole(&mut self, i: usize, to: [i32; 3]) {
+        let Some(p) = self.poles.get_mut(i) else { return };
+        let up = to[1] - p.pos[1];
+        p.pos = to;
+        if self.climb > 0 && self.pole == i {
+            self.pos = Vec3::new(to[0] as f32 / 32.0, self.pos.y + up as f32 / 32.0, to[2] as f32 / 32.0);
+        }
+    }
+
+    /// Pole `i` is gone: Buzz falls if he's on it.
+    pub fn drop_pole(&mut self, i: usize) {
+        if self.climb > 0 && self.pole == i {
+            self.climb = 0;
+            self.state = state::FALL;
+            self.on_floor = false;
+            self.coyote = 0;
+        }
+    }
+
+    /// Sets pole `i`'s kind (0 / 1 climbable, 2 slide-only, 3 can't be grabbed).
     pub fn set_pole_kind(&mut self, i: usize, kind: i32) {
         if let Some(p) = self.poles.get_mut(i) {
             p.kind = kind;
