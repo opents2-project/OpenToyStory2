@@ -52,6 +52,31 @@ fn platforms_glide() {
     assert!(far.iter().all(|&d| d > 100.0));
 }
 
+/// Standing on a gliding platform it carries on; only climbing onto one holds its pair still
+/// (0x559E80, 0x41E880).
+#[test]
+fn platforms_glide_with_buzz_on_them() {
+    let run = |climbing: bool| {
+        let mut l = load()?;
+        let mut p = Player::new(Vec3::new(0.0, -100000.0, 0.0));
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        let place = |l: &L2| [8, 5, 6].map(|m| l.world.mover_pos(m).unwrap());
+        let start = place(&l);
+        for _ in 0..100 {
+            p.on_floor = true;
+            p.floor_mover = Some((8, Vec3::NEG_Y));
+            p.mantle_mover = climbing.then_some(8);
+            l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        }
+        let end = place(&l);
+        Some([0, 1, 2].map(|k| end[k].distance(start[k])))
+    };
+    let Some(standing) = run(false) else { return };
+    let climbing = run(true).unwrap();
+    assert!(standing.iter().all(|&d| d > 1000.0), "standing on it, all go on: {standing:?}");
+    assert!(climbing[0] == 0.0 && climbing[1] == 0.0 && climbing[2] > 1000.0, "climbing on, its pair waits: {climbing:?}");
+}
+
 /// In room 2 the clown's challenge starts; after it the bar shows.
 #[test]
 fn clown_challenge_in_room_2() {
