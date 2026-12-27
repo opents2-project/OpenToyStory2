@@ -180,13 +180,16 @@ pub struct Spawn {
     pub size: f32,
 }
 
+/// The level's creatures by slot, up to the last one used. Scripts go by the slot number, so an
+/// empty slot in between stays, as creature 0 (level 2 has one before its RC car).
 pub fn spawns(packet: &Packet) -> Vec<Spawn> {
     if packet.kind() != kind::CREATURE_LIST {
         return Vec::new();
     }
+    let used = packet.data[4..].chunks_exact(32).rposition(|r| r.iter().any(|&x| x != 0)).map_or(0, |i| i + 1);
     packet.data[4..]
         .chunks_exact(32)
-        .take_while(|r| r.iter().any(|&x| x != 0))
+        .take(used)
         .map(|r| Spawn {
             pos: [0, 1, 2].map(|k| i32::from_le_bytes(r[4 * k..4 * k + 4].try_into().unwrap())),
             creature: r[12],
