@@ -457,7 +457,8 @@ impl Level8 {
         r.pos = bobbed;
         r.home = bobbed;
         r.target = bobbed;
-        if self.race == 4 && !r.active {
+        // (Out of the original's reach: here every creature stays in play at any distance.)
+        if self.race == 4 && !r.in_reach {
             self.t = 0;
             self.speed = 0;
             self.race = 0;
