@@ -145,6 +145,32 @@ fn the_crate_gives_way_to_the_box() {
     assert_eq!(apart, 700.0, "crate at {c:?}, box at {b:?}");
 }
 
+/// The hay bale throws him across the shop to the gumball machines, where a chick is: at a
+/// seventh of the sine table's 16384, not of 4096.
+#[test]
+fn hay_bale_throws_him_to_the_gumball_machines() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(l.world.mover_pos(0xF).unwrap() - Vec3::Y * 40.0);
+    p.on_floor = true;
+    p.floor_mover = Some((0xF, Vec3::NEG_Y));
+    p.stomp = -40;
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    let chick = Vec3::from(l.cr.slots[4].pos.map(|v| v as f32 / 32.0));
+    let mut p = Player::new(l.world.mover_pos(0).unwrap() - Vec3::Y * 1500.0);
+    let mut thrown = false;
+    for _ in 0..600 {
+        p.update_with(&l.world, ts2::game::Input::default(), 1.0 / 60.0, &mut |p, w| {
+            l.script.step(w, &mut l.specials, p, &l.boxes);
+        });
+        thrown |= p.launched;
+        if thrown && p.on_floor {
+            break;
+        }
+    }
+    eprintln!("thrown {thrown}, landed at {:?}, chick at {chick:?}", p.pos);
+    assert!(thrown && p.pos.distance(chick) < 700.0, "landed at {:?}, the chick is at {chick:?}", p.pos);
+}
+
 /// Drops Buzz onto mover `m`'s top (above `at`, level units), running the script's pre-move
 /// part each tick; returns him once he stands on it.
 fn land_on(l: &mut L2, m: i32, at: Vec3) -> Player {
