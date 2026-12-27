@@ -69,7 +69,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 
 **Collision**
 - A body that starts inside an edge cylinder ignores that edge, as 0x4813B0 does.
-- Being carried by a mover isn't swept against static walls (as in the original); turning movers carry Buzz only where a level script asks.
+- Being carried by a mover isn't swept against static walls (as in the original, but see the deviation about drifting movers); turning movers carry Buzz only where a level script asks.
 - Open edges in levels 5, 7, 8 and 10 found by `examples/clipsweep.rs` are unverified against the original.
 
 **Drawing**
@@ -358,6 +358,7 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - Faces stored pure black in otherwise lit objects take the object's light, and fully transparent-textured glass (the kitchen jars) is drawn as green glass.
 - Coins are alpha-tested and write depth (no distance fade).
 - The edges and corners of walls and floors that don't move also stop Buzz when he starts a tick just inside their margin (`enter_round`); without it he could get out of level 1 at the living-room windowsill and in the attic nook (`tests/holes.rs`). Whether the original stops him there hasn't been checked.
+- A mover that drifts less than a unit a tick sideways doesn't carry Buzz behind a boundary wall (`Player::tick`); on level 7's rising stockroom boxes he could walk out of the level from there (`tests/level7.rs`).
 - Level 1's garage drill bits move and hurt, matched to the original by eye.
 - Pushing can start just after leaving the floor, for the sloped kitchen shelf; the push animation only plays while the box moves.
 - The pickup jingle plays its first note only.

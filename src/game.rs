@@ -850,6 +850,7 @@ impl World {
     /// front of and ended behind puts it back at the wall's limit. Being pushed off a wall, backing
     /// out of what he has got into and keeping clear of slopes shift him without a sweep, and
     /// these walls hold only from the front: a unit behind one and he could walk out of the level.
+    /// So does a mover that drifts under him.
     /// (The original adds the push off a wall, 0x483491, to the motion its next pass sweeps.)
     fn within_boundary(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
         for &[a, b] in &self.bounds {
@@ -2327,7 +2328,15 @@ impl Player {
         if self.on_floor
             && let Some((m, _)) = self.floor_mover
         {
-            self.pos += world.mover_motion(m);
+            let by = world.mover_motion(m);
+            let mut to = self.pos + by;
+            // Deviation: the original adds this without a sweep, so a box that drifts a little
+            // as it rises (level 7's stockroom) could take him behind a boundary wall he leans
+            // on. One that really goes somewhere still takes him along.
+            if by.with_y(0.0).length() < 1.0 {
+                to = world.within_boundary(self.pos, to, BODY_RADIUS);
+            }
+            self.pos = to;
         }
         let motions = world.motions();
         world.clear_motion();
