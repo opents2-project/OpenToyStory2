@@ -333,3 +333,39 @@ fn a_long_slide_down_a_rope_is_no_fall() {
         }
     }
 }
+
+/// The Rooster's second round (from 0x422338): the token shows, and goes again if the clock runs
+/// out (0x42248F); taken in time, the gate stays up.
+#[test]
+fn the_eggs_token_goes_when_time_is_up() {
+    let Some(mut l) = load() else { return };
+    let p = Player::new(Vec3::new(0.0, 0.0, -9000.0));
+    let mut step = |l: &mut L2, ticks: usize| {
+        let mut seen = (Vec::new(), Vec::new());
+        for _ in 0..ticks {
+            l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+            if let Some(c) = l.script.cutscene.take() {
+                seen.0.extend(c.token);
+            }
+            seen.0.append(&mut l.script.reveals);
+            seen.1.append(&mut l.script.hides);
+        }
+        seen
+    };
+    l.cr.slots[13].flags |= 0x200;
+    step(&mut l, 5);
+    assert_eq!(l.script.race, 2);
+    l.cr.slots[6].id = 0;
+    step(&mut l, 2);
+    assert_eq!(l.script.race, 0, "the egg reached");
+    for in_time in [false, true] {
+        l.cr.slots[13].flags |= 0x200;
+        assert_eq!(step(&mut l, 5), (vec![2], vec![]));
+        assert_eq!(l.script.race, 2);
+        if in_time {
+            l.script.tokens |= 4;
+        }
+        assert_eq!(step(&mut l, 64 * 40), (vec![], if in_time { vec![] } else { vec![2] }));
+        assert_eq!(l.script.race, 0);
+    }
+}
