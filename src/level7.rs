@@ -2,7 +2,7 @@
 //!
 //! - Path movers 7–9 (specials 0xF–0x11, programs 0x4F294C / 0x4F2970 / 0x4F2994) and 0xD /
 //!   0xC / 0xB (specials 0xC–0xE, 0x4F29B8 / 0x4F29DC / 0x4F2A00); the second three only run
-//!   once the lock holding each (slots 7–9, laser targets) is shot.
+//!   once the lock holding each (slots 7–9; only the disc launcher hurts them) is shot.
 //! - A spring on surface 8 (thrown along 0x81E) and a trampoline on surface 9 (special 3
 //!   squashes).
 //! - The finder (slot 0xC, list 4: five chicks, token 1), the hatching egg challenge (slot
@@ -56,6 +56,13 @@ const PATHS: [(i32, i32, u32, Option<usize>); 6] = [
     (0xB, 0xE, 0x4F2A00, Some(9)),
 ];
 
+/// The far copies of what moves, and the special each goes with (0x421A2F, 0x421EBC): the
+/// pushable boxes and the three that go up and down.
+const FAR: [(i32, i32); 5] = [(0x15, 8), (0x16, 9), (0x12, 0xF), (0x13, 0x10), (0x14, 0x11)];
+
+/// How far in from its place in the level file a shut drawer is (0x62C0, start-up 0x421090).
+const DRAWER_SHUT: f32 = 790.0;
+
 pub struct Level7 {
     paths: [PathRunner; 6],
     path_flags: u16,
@@ -89,7 +96,13 @@ impl Level7 {
         for id in [0x1E, 3] {
             specials.set_scale(id, [0x1000, 0, 0x1000]);
         }
-        let _ = world;
+        // The office's three drawers start shut, a lock on each front (they ride out from there).
+        for (m, s, _, _) in PATHS.into_iter().filter(|p| p.3.is_some()) {
+            world.move_mover(m, glam::Vec3::X * DRAWER_SHUT);
+            if let Some(p) = world.mover_pos(m) {
+                specials.set_pos(s, [p.x as i32, p.y as i32, p.z as i32]);
+            }
+        }
         let load = |va: u32| exe.map(|e| PathRunner::load(e, va)).unwrap_or_default();
         Level7 {
             paths: PATHS.map(|p| load(p.2)),
@@ -545,10 +558,17 @@ impl Script for Level7 {
             self.path_flags = flags;
         }
         self.common.story.lists = lists;
-        // The locks can be shot (record state 5).
+        for (far, near) in FAR {
+            if let Some(p) = specials.pos_obj(near) {
+                specials.set_pos(far, p.map(|v| v >> 5));
+            }
+        }
+        // The locks (from 0x421F39): only while his discs are out can they be hit; the laser
+        // bounces off.
+        let state = if cr.discs_out { 5 } else { 4 };
         for l in 7..=9 {
             if let Some(c) = cr.slots.get_mut(l).filter(|c| c.id == 30) {
-                c.rec.state = 5;
+                c.rec.state = state;
             }
         }
         let room = world.room_at(player.pos);
