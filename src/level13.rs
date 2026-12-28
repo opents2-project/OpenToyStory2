@@ -421,6 +421,8 @@ impl Script for Level13 {
         cr: &mut Creatures,
         coins: i32,
     ) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         self.potato(
             cr,
             8,

@@ -905,6 +905,27 @@ impl World {
         to
     }
 
+    /// Where a centre that a tick took from `from` to `to` ends, held by the level's own walls: one
+    /// that was still holding him isn't let go of because something else pushed him on into it.
+    /// Deviation: the original has no such check. Here being pushed off one thing isn't swept
+    /// against the next, so wedged between a wall and what leans on it (the lamp in level 11's
+    /// living room) he crept into the wall until it no longer held, and out of the level.
+    fn within_walls(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
+        let reach = Vec3::splat(r + 2.0);
+        for t in self.candidates(from.min(to) - reach, from.max(to) + reach) {
+            if t.n.y.abs() >= 0.5 || self.mover_of(&t).is_some() {
+                continue;
+            }
+            for n in if t.two_sided { [t.n, -t.n].to_vec() } else { vec![t.n] } {
+                let (d0, d1) = (n.dot(from - t.a) - r, n.dot(to - t.a) - r);
+                if d0 >= -PENETRATION && d1 < -PENETRATION && inside(to - n * (r + d1), t.a, t.b, t.c, n) {
+                    to += n * (d0.min(0.0) - d1);
+                }
+            }
+        }
+        to
+    }
+
     /// The boundary wall segments (x/z pairs, level units), for diagnostics.
     pub fn boundary_segments(&self) -> &[[[f32; 2]; 2]] {
         &self.bounds
@@ -3107,6 +3128,7 @@ impl Player {
         if floor && v.y > 0.0 {
             v.y = 0.0;
         }
+        c = world.within_walls(start - lift, c, BODY_RADIUS);
         c = world.within_boundary(start - lift, c, BODY_RADIUS);
         self.pos = c + lift;
         self.on_floor = floor;

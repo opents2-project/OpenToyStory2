@@ -71,6 +71,8 @@ impl Script for Level12 {
         cr: &mut Creatures,
         _: i32,
     ) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         if cr.slots.is_empty() {
             return;
         }
