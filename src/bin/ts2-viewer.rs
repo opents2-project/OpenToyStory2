@@ -1613,6 +1613,9 @@ struct Interp {
     /// since they were last taken.
     pose: Option<(Vec<Option<[[f32; 4]; 4]>>, Vec<Option<[[f32; 4]; 4]>>)>,
     ticked: bool,
+    /// The latest tick put Buzz somewhere else at once (`buzz` doesn't blend that either): pulled
+    /// up onto an edge, his pose hangs as far down as his place went up, and must go with it.
+    jumped: bool,
 }
 
 impl Interp {
@@ -1656,6 +1659,7 @@ impl Interp {
     /// Buzz's pose `now` (this tick's node matrices), drawn between the last two ticks.
     fn player_pose(&mut self, now: Vec<Option<[[f32; 4]; 4]>>) -> Vec<Option<[[f32; 4]; 4]>> {
         let prev = match self.pose.take() {
+            _ if self.jumped => now.clone(),
             Some((_, last)) if self.ticked && last.len() == now.len() => last,
             Some((prev, _)) if prev.len() == now.len() => prev,
             _ => now.clone(),
@@ -2608,6 +2612,8 @@ impl Viewer {
             // What the last tick started from, however many ticks this frame runs: blending
             // from further back makes a slow frame jump backwards.
             let mut buzz_before = player.pos;
+            // (That's taken once a grab or a climb has already moved him.)
+            let buzz_start = player.pos;
             let mut facing_before = player.facing;
             let mut specials_before: std::collections::HashMap<u16, [f32; 3]> = std::collections::HashMap::new();
             // Ticks before the last one run the camera here, on Buzz as that tick left him; the
@@ -2734,6 +2740,7 @@ impl Viewer {
                 self.interp.smooth_buzz(buzz_before, player.pos, ticks, k);
                 self.interp.specials_prev = specials_before;
                 self.interp.ticked = true;
+                self.interp.jumped = buzz_start.distance(player.pos) >= 256.0;
             }
             // First person (0x4038E0) runs in place of the follow camera. Presses wait for a
             // frame that runs a tick, so a fast frame can't swallow them.
@@ -3874,6 +3881,18 @@ impl Viewer {
     /// The aspect ratio of the view being built (one half in split screen).
     fn view_aspect(&self, gfx: &Gfx) -> f32 {
         self.view_aspect.unwrap_or(gfx.config.width as f32 / gfx.config.height as f32)
+    }
+
+    /// Where the middle of Buzz's body is drawn this frame (level units), without a picture.
+    #[cfg(test)]
+    fn drawn_body(&mut self) -> Vec3 {
+        let (p, ci) = (self.player.as_ref().unwrap(), self.player_creature.unwrap());
+        let pose = p.anim.as_ref().and_then(|a| a.pose()).unwrap();
+        let layer = |(ai, f): (usize, f32)| self.anims[ci].get(ai).map(|a| (a, f));
+        let nodes = scene::layered_matrices(self.ngn.creatures[ci].nodes.len(), layer(pose.base), layer(pose.overlay));
+        let nodes = self.interp.player_pose(nodes);
+        let all: Vec<f32> = nodes.iter().flatten().map(|m| m[3][1]).collect();
+        self.interp.buzz(p.pos) + Vec3::Y * (all.iter().sum::<f32>() / all.len() as f32)
     }
 
     /// Builds what a view draws, from `self.cam`: models, pickups, effects, the HUD. In split
@@ -7417,6 +7436,60 @@ mod front_tests {
         v.key(KeyCode::KeyS);
         run(&mut v, 2);
         assert_eq!(v.token_choice, 1, "and still goes down");
+    }
+
+    /// Pulled up onto an edge, his place jumps up and his pose hangs down from there in the same
+    /// tick: drawn between the two ticks he goes straight there. (Only the pose was blended, so
+    /// he showed well above it for a frame or two.)
+    #[test]
+    fn grabbing_an_edge_doesnt_show_him_above_it() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 4).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        (0..60).for_each(|_| v.update(1.0 / 60.0));
+        let p = v.player.as_mut().unwrap();
+        // Falling past an edge of level 4, facing it.
+        (p.pos, p.vel, p.facing, p.target) = (Vec3::new(4422.35, -3000.0, 14132.66), [0; 3], 2695, 2695);
+        p.on_floor = false;
+        // Four frames a tick.
+        let (mut heights, mut grabbed) = (Vec::new(), None);
+        for f in 0..160 {
+            v.update(1.0 / 240.0);
+            heights.push(v.drawn_body().y);
+            if grabbed.is_none() && v.player.as_ref().unwrap().mantle > 0 {
+                grabbed = Some(f);
+            }
+        }
+        let g = grabbed.expect("he grabs the edge");
+        let round = &heights[g - 6..g + 12];
+        eprintln!("heights round the grab: {round:.0?}");
+        // (+y is down.)
+        assert!(round.iter().all(|&y| y > round[17] - 10.0), "he shows above where he hangs: {round:.0?}");
+    }
+
+    /// Jump pressed on the way to a token doesn't answer its menu.
+    #[test]
+    fn a_jump_before_the_token_menu_doesnt_answer_it() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 1).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+        run(&mut v, 60);
+        // While the camera shows him something (a token appearing), and after it.
+        v.script.as_mut().unwrap().look = Some(ts2::script::Look { from: [0; 3], at: [0, 0, 1000], ticks: 5 });
+        v.key(KeyCode::Space);
+        run(&mut v, 20);
+        assert!(v.script.as_ref().unwrap().look.is_none());
+        v.token_seq = 1;
+        run(&mut v, 60);
+        assert_eq!(v.token_seq, 9, "the menu opens");
+        run(&mut v, 60);
+        assert_eq!(v.token_seq, 9, "and waits for an answer");
+        v.key(KeyCode::Space);
+        run(&mut v, 3);
+        assert_eq!(v.token_seq, 0, "which jump gives");
     }
 
     /// The controller and what it holds outlive a scene change (it once died after the title).
