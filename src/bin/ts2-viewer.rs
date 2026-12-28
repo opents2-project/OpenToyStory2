@@ -1529,6 +1529,14 @@ fn update_rooms(cull: &mut Option<RoomCull>, world: &game::World, cam: &Camera, 
     c.mask
 }
 
+/// 0x4BA1F0 as 0x447BD0 uses it: whether a ball (centre and radius in level units) is at least
+/// partly within the sides of the camera's view.
+fn ball_in_view(cam: &Camera, aspect: f32, centre: Vec3, radius: f32) -> bool {
+    let p = cam.view() * game_to_world(centre.to_array()).extend(1.0);
+    let up = (fov() / 2.0).tan();
+    [(p.x, up * aspect), (p.y, up)].iter().all(|&(k, t)| (k.abs() + p.z * t) / (1.0 + t * t).sqrt() < radius * WORLD_SCALE)
+}
+
 /// Whether a special object is drawn this frame, by 0x4BC460 / 0x4BC720's per-instance tests:
 /// its room is in view (`rooms`, all bits set on levels not drawn by room), and its centre is
 /// within `NEAR_CULL` of the eye for the detailed set (layer 0, against 0x5088B0) or beyond
@@ -1605,6 +1613,9 @@ struct Interp {
     /// since they were last taken.
     pose: Option<(Vec<Option<[[f32; 4]; 4]>>, Vec<Option<[[f32; 4]; 4]>>)>,
     ticked: bool,
+    /// The latest tick put Buzz somewhere else at once (`buzz` doesn't blend that either): pulled
+    /// up onto an edge, his pose hangs as far down as his place went up, and must go with it.
+    jumped: bool,
 }
 
 impl Interp {
@@ -1648,6 +1659,7 @@ impl Interp {
     /// Buzz's pose `now` (this tick's node matrices), drawn between the last two ticks.
     fn player_pose(&mut self, now: Vec<Option<[[f32; 4]; 4]>>) -> Vec<Option<[[f32; 4]; 4]>> {
         let prev = match self.pose.take() {
+            _ if self.jumped => now.clone(),
             Some((_, last)) if self.ticked && last.len() == now.len() => last,
             Some((prev, _)) if prev.len() == now.len() => prev,
             _ => now.clone(),
@@ -2600,6 +2612,8 @@ impl Viewer {
             // What the last tick started from, however many ticks this frame runs: blending
             // from further back makes a slow frame jump backwards.
             let mut buzz_before = player.pos;
+            // (That's taken once a grab or a climb has already moved him.)
+            let buzz_start = player.pos;
             let mut facing_before = player.facing;
             let mut specials_before: std::collections::HashMap<u16, [f32; 3]> = std::collections::HashMap::new();
             // Ticks before the last one run the camera here, on Buzz as that tick left him; the
@@ -2726,6 +2740,7 @@ impl Viewer {
                 self.interp.smooth_buzz(buzz_before, player.pos, ticks, k);
                 self.interp.specials_prev = specials_before;
                 self.interp.ticked = true;
+                self.interp.jumped = buzz_start.distance(player.pos) >= 256.0;
             }
             // First person (0x4038E0) runs in place of the follow camera. Presses wait for a
             // frame that runs a tick, so a fast frame can't swallow them.
@@ -2864,6 +2879,7 @@ impl Viewer {
             // Laser shots fired this frame hit before the creatures move (0x434990 runs in
             // Buzz's update, before 0x4086F0).
             let cam_game = world_to_game(self.cam.pos);
+            let aspect = self.view_aspect.or(self.gfx.as_ref().map(|g| g.config.width as f32 / g.config.height as f32)).unwrap_or(4.0 / 3.0);
             let shots: Vec<game::Shot> = player.shots.drain(..).collect();
             if let Some(cr) = self.creatures.as_mut() {
                 let cg = Vec3::from(cam_game);
@@ -2930,7 +2946,11 @@ impl Viewer {
                     let target = if shot.first_person {
                         self.look.target
                     } else {
-                        cr.disc_target(player.pos_obj())
+                        // On screen, and in a room that is (0x447BD0).
+                        cr.disc_target(player.pos_obj(), &|at, r| {
+                            let room = self.world.room_at(at).map(u32::from);
+                            ball_in_view(&self.cam, aspect, at, r) && self.cull.as_ref().is_none_or(|c| room.is_none_or(|k| c.sees(k)))
+                        })
                     };
                     let sin = |x: i32| ts2::script::sin_table(x);
                     match target {
@@ -2957,9 +2977,16 @@ impl Viewer {
                 }
                 cr.sounds.extend(sounds);
             }
-            for (at, t, m, angle) in player.effects.drain(..) {
-                if let Some(k) = self.particles.spawn(at, t, m) {
-                    self.particles.slots[k].angle = angle & 0xFFF;
+            for e in player.effects.drain(..) {
+                match e {
+                    ts2::game::Effect::Thrown(at, t, m, angle) => {
+                        if let Some(k) = self.particles.spawn(at, t, m) {
+                            self.particles.slots[k].angle = angle & 0xFFF;
+                        }
+                    }
+                    ts2::game::Effect::Still(at, t, angle, spin) => {
+                        self.particles.create(at, [0; 3], 0, angle, spin, t);
+                    }
                 }
             }
             if std::mem::take(&mut player.rocket_lit) {
@@ -3166,6 +3193,12 @@ impl Viewer {
                         if let Some(k) = self.particles.spawn(at, t, m) {
                             self.particles.slots[k].spin = spin;
                             self.particles.slots[k].floor = Some(floor);
+                        }
+                    }
+                    for (at, t, m, angle) in l.balls.drain(..) {
+                        if let Some(k) = self.particles.spawn(at, t, m) {
+                            self.particles.slots[k].angle = angle;
+                            self.particles.slots[k].floor = Some(0);
                         }
                     }
                     for (at, t, m, spin, life) in l.spawns.drain(..) {
@@ -3692,6 +3725,10 @@ impl Viewer {
                                 }
                             } else {
                                 self.token_seq = 9;
+                                // (Not what was pressed on the way here: it opens on "keep on playing".)
+                                self.menu_nav = 0;
+                                // (Nor a jump left over: from while the camera showed him something.)
+                                (self.jump_pressed, self.talk_jump) = (false, false);
                             }
                         }
                     }
@@ -3857,6 +3894,18 @@ impl Viewer {
     /// The aspect ratio of the view being built (one half in split screen).
     fn view_aspect(&self, gfx: &Gfx) -> f32 {
         self.view_aspect.unwrap_or(gfx.config.width as f32 / gfx.config.height as f32)
+    }
+
+    /// Where the middle of Buzz's body is drawn this frame (level units), without a picture.
+    #[cfg(test)]
+    fn drawn_body(&mut self) -> Vec3 {
+        let (p, ci) = (self.player.as_ref().unwrap(), self.player_creature.unwrap());
+        let pose = p.anim.as_ref().and_then(|a| a.pose()).unwrap();
+        let layer = |(ai, f): (usize, f32)| self.anims[ci].get(ai).map(|a| (a, f));
+        let nodes = scene::layered_matrices(self.ngn.creatures[ci].nodes.len(), layer(pose.base), layer(pose.overlay));
+        let nodes = self.interp.player_pose(nodes);
+        let all: Vec<f32> = nodes.iter().flatten().map(|m| m[3][1]).collect();
+        self.interp.buzz(p.pos) + Vec3::Y * (all.iter().sum::<f32>() / all.len() as f32)
     }
 
     /// Builds what a view draws, from `self.cam`: models, pickups, effects, the HUD. In split
@@ -5136,6 +5185,14 @@ impl Viewer {
                         self.feed_replay();
                         self.update(1.0 / game::TICKS);
                         guard -= 1;
+                        // Nothing's drawn, so the uploads an update makes are let go here: they
+                        // pile up otherwise, and a long replay took all of the memory there is.
+                        if guard % 32 == 0
+                            && let Some(g) = self.gfx.as_ref()
+                        {
+                            g.queue.submit([]);
+                            g.device.poll(wgpu::Maintain::Wait);
+                        }
                     }
                 }
                 ShotStep::Replay(f) => {
@@ -7066,6 +7123,38 @@ mod front_tests {
         assert!(start - highest > 40.0, "thrown {} units above the drop (ticks {})", start - highest, v.ticks_run);
     }
 
+    /// A disc homes on the creature on screen and hurts it, level 4's drill here (0x4A4960); one
+    /// thrown with it out of view flies straight.
+    #[test]
+    fn discs_home_on_what_is_on_screen() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let path = ts2::campaign::level(4).unwrap().path(&game);
+        for (facing, homes) in [(0x800, true), (0, false)] {
+            let mut v = load(&path.to_string_lossy(), None).unwrap();
+            v.toggle_play();
+            let drill = Vec3::from(v.creatures.as_ref().unwrap().slots[24].pos.map(|k| k as f32 / 32.0));
+            // On the roof well clear of it, facing it or away, the camera right behind him.
+            let p = v.player.as_mut().unwrap();
+            ts2::coop::put(p, drill + Vec3::new(0.0, 0.0, 3000.0), facing);
+            v.orig_cam = Some(ts2::camera::Camera::new(p));
+            v.creatures.as_mut().unwrap().boss.state = 2;
+            v.update(1.0 / 60.0);
+            let p = v.player.as_mut().unwrap();
+            p.disc_ammo = 10;
+            let origin = p.pos_obj();
+            p.disc_shots.push(game::Shot { kind: 0x47, yaw: p.facing, pitch: 0, origin: [origin[0], origin[1] - 0x2C00, origin[2]], first_person: false });
+            v.update(1.0 / 60.0);
+            let disc = v.particles.slots.iter().find(|q| q.life > 0 && matches!(q.typ, 0x47 | 0x48)).expect("a disc");
+            assert_eq!((disc.typ, disc.target), if homes { (0x47, Some(24)) } else { (0x48, None) }, "facing {facing:#x}");
+            let before = v.creatures.as_ref().unwrap().slots[24].health;
+            for _ in 0..120 {
+                v.update(1.0 / 60.0);
+            }
+            assert_eq!(v.creatures.as_ref().unwrap().slots[24].health < before, homes, "facing {facing:#x}");
+        }
+    }
+
     /// Co-op (level 1, the owner's request): player 2 jumping and stomping onto room 3's
     /// spring (surface 8) is thrown by it, as player 1 is, with player 1 elsewhere.
     #[test]
@@ -7340,6 +7429,80 @@ mod front_tests {
         assert!(!v.whole_screen());
         v.level_ended = true;
         assert!(v.whole_screen());
+    }
+
+    /// The token menu opens on "keep on playing", whatever Buzz was steered with on the way to the
+    /// token (a step back once left it on "exit level").
+    #[test]
+    fn the_token_menu_opens_on_keep_playing() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 1).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+        run(&mut v, 60);
+        v.key(KeyCode::KeyS);
+        run(&mut v, 60);
+        v.token_seq = 1;
+        run(&mut v, 60);
+        assert_eq!((v.token_seq, v.token_choice), (9, 0), "opens on \"keep on playing\"");
+        v.key(KeyCode::KeyS);
+        run(&mut v, 2);
+        assert_eq!(v.token_choice, 1, "and still goes down");
+    }
+
+    /// Pulled up onto an edge, his place jumps up and his pose hangs down from there in the same
+    /// tick: drawn between the two ticks he goes straight there. (Only the pose was blended, so
+    /// he showed well above it for a frame or two.)
+    #[test]
+    fn grabbing_an_edge_doesnt_show_him_above_it() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 4).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        (0..60).for_each(|_| v.update(1.0 / 60.0));
+        let p = v.player.as_mut().unwrap();
+        // Falling past an edge of level 4, facing it.
+        (p.pos, p.vel, p.facing, p.target) = (Vec3::new(4422.35, -3000.0, 14132.66), [0; 3], 2695, 2695);
+        p.on_floor = false;
+        // Four frames a tick.
+        let (mut heights, mut grabbed) = (Vec::new(), None);
+        for f in 0..160 {
+            v.update(1.0 / 240.0);
+            heights.push(v.drawn_body().y);
+            if grabbed.is_none() && v.player.as_ref().unwrap().mantle > 0 {
+                grabbed = Some(f);
+            }
+        }
+        let g = grabbed.expect("he grabs the edge");
+        let round = &heights[g - 6..g + 12];
+        eprintln!("heights round the grab: {round:.0?}");
+        // (+y is down.)
+        assert!(round.iter().all(|&y| y > round[17] - 10.0), "he shows above where he hangs: {round:.0?}");
+    }
+
+    /// Jump pressed on the way to a token doesn't answer its menu.
+    #[test]
+    fn a_jump_before_the_token_menu_doesnt_answer_it() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::scene_path(&game, 1).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+        run(&mut v, 60);
+        // While the camera shows him something (a token appearing), and after it.
+        v.script.as_mut().unwrap().look = Some(ts2::script::Look { from: [0; 3], at: [0, 0, 1000], ticks: 5 });
+        v.key(KeyCode::Space);
+        run(&mut v, 20);
+        assert!(v.script.as_ref().unwrap().look.is_none());
+        v.token_seq = 1;
+        run(&mut v, 60);
+        assert_eq!(v.token_seq, 9, "the menu opens");
+        run(&mut v, 60);
+        assert_eq!(v.token_seq, 9, "and waits for an answer");
+        v.key(KeyCode::Space);
+        run(&mut v, 3);
+        assert_eq!(v.token_seq, 0, "which jump gives");
     }
 
     /// The controller and what it holds outlive a scene change (it once died after the title).

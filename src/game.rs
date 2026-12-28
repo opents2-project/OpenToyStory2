@@ -736,13 +736,13 @@ impl World {
     /// Earliest contact of a sphere of radius `r` moving from `p0` by `d` (the sweep 0x481FB0
     /// runs for each polygon: its face, then its edges as cylinders and corners as spheres).
     pub fn sweep(&self, p0: Vec3, d: Vec3, r: f32) -> Option<Hit> {
-        self.sweep_in(p0, d, r, None, 0)
+        self.sweep_in(p0, d, r, None, 0, None)
     }
 
     /// As `sweep` for the camera (0x48C860 / 0x48D530 with their camera argument): objects
     /// flagged 0x200 don't stop it.
     pub fn camera_sweep(&self, p0: Vec3, d: Vec3, r: f32) -> Option<Hit> {
-        self.sweep_in(p0, d, r, None, 0x200)
+        self.sweep_in(p0, d, r, None, 0x200, None)
     }
 
     /// 0x48D530 → 0x48C030 (and 0x4882F0 for boundary walls), the camera's look at Buzz: a thin
@@ -785,8 +785,9 @@ impl World {
     }
 
     /// As `sweep`, against one object's triangles only (no boundary walls) when `only`, and
-    /// skipping objects with any flag in `skip`.
-    fn sweep_in(&self, p0: Vec3, d: Vec3, r: f32, only: Option<usize>, skip: u16) -> Option<Hit> {
+    /// skipping objects with any flag in `skip`. `aboard`: the mover he's carried by isn't in his
+    /// way, nor are the boundary walls.
+    fn sweep_in(&self, p0: Vec3, d: Vec3, r: f32, only: Option<usize>, skip: u16, aboard: Option<i32>) -> Option<Hit> {
         let p1 = p0 + d;
         let reach = Vec3::splat(r + 2.0);
         let mut best: Option<Hit> = None;
@@ -802,6 +803,9 @@ impl World {
                 continue;
             }
             let mover = self.mover_of(&t);
+            if aboard.is_some() && mover == aboard {
+                continue;
+            }
             let surface = self.objects.get(t.obj as usize).map(|o| o.flags as u8).filter(|&f| f != 0xFF);
             let lo = t.a.min(t.b).min(t.c) - reach;
             let hi = t.a.max(t.b).max(t.c) + reach;
@@ -828,22 +832,62 @@ impl World {
                     // face's front (−0x80000 against normals of 2^14 × 2^14).
                     let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
                     for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
-                        keep(sweep_edge(p0, d, e0, e1, r + 1.0).filter(front).map(|h| Hit { mover, surface, ..h }));
+                        keep(sweep_edge(p0, d, e0, e1, r, 1.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
                     for v in [t.a, t.b, t.c] {
-                        keep(sweep_point(p0, d, v, r + 2.0).filter(front).map(|h| Hit { mover, surface, ..h }));
+                        keep(sweep_point(p0, d, v, r, 2.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
                 }
             }
         }
         let (lo, hi) = (p0.min(p1) - reach, p0.max(p1) + reach);
-        for &[a, b] in self.bounds.iter().filter(|_| only.is_none()) {
+        for &[a, b] in self.bounds.iter().filter(|_| only.is_none() && aboard.is_none()) {
             if a[0].max(b[0]) < lo.x || a[0].min(b[0]) > hi.x || a[1].max(b[1]) < lo.z || a[1].min(b[1]) > hi.z {
                 continue;
             }
             keep(sweep_boundary(p0, d, a, b, r));
         }
         best
+    }
+
+    /// How far mover `m`, moving by `by`, takes a body at `p` standing on it: along a wall that's
+    /// in the way across, not through it.
+    fn carry_by(&self, m: i32, p: Vec3, by: Vec3, r: f32) -> Vec3 {
+        let (mut at, mut rest) = (p, by.with_y(0.0));
+        for _ in 0..PASSES {
+            let len = rest.length();
+            if len < 1e-3 {
+                break;
+            }
+            // (Only what stands up in front of him: not a floor he passes over.)
+            let Some(h) = self.sweep_in(at, rest, r, None, 0, Some(m)).filter(|h| h.normal.y.abs() < 0.5) else {
+                at += rest;
+                break;
+            };
+            let s = (h.t - SKIN / len).max(0.0);
+            at += rest * s;
+            let n = h.normal.with_y(0.0).normalize_or_zero();
+            let left = rest * (1.0 - s);
+            rest = left - n * left.dot(n).min(0.0);
+        }
+        at - p + Vec3::Y * by.y
+    }
+
+    /// Where a centre that a tick took from `from` to `to` ends: a boundary wall it started in
+    /// front of and ended behind puts it back at the wall's limit. Being pushed off a wall, backing
+    /// out of what he has got into and keeping clear of slopes shift him without a sweep, and
+    /// these walls hold only from the front: a unit behind one and he could walk out of the level.
+    /// So does a mover that drifts under him.
+    /// (The original adds the push off a wall, 0x483491, to the motion its next pass sweeps.)
+    fn within_boundary(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
+        for &[a, b] in &self.bounds {
+            let n = glam::Vec2::new(a[1] - b[1], b[0] - a[0]).normalize_or_zero();
+            let behind = r - n.dot(glam::Vec2::new(to.x - a[0], to.z - a[1]));
+            if behind > 0.0 && sweep_face(from, to - from, a, b, r).is_some() {
+                to += Vec3::new(n.x, 0.0, n.y) * behind;
+            }
+        }
+        to
     }
 
     /// The boundary wall segments (x/z pairs, level units), for diagnostics.
@@ -886,20 +930,8 @@ fn inside(q: Vec3, a: Vec3, b: Vec3, c: Vec3, n: Vec3) -> bool {
 /// side, entered no more than 0x20 object units early. The contact normal is horizontal.
 fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option<Hit> {
     let (p, v) = (glam::Vec2::new(p0.x, p0.z), glam::Vec2::new(d.x, d.z));
-    let (a, b) = (glam::Vec2::from(a), glam::Vec2::from(b));
-    let wall = |t: f32, n: glam::Vec2| Hit { t, normal: Vec3::new(n.x, 0.0, n.y), depth: 0.0, mover: None, surface: None };
-    let mut best: Option<Hit> = None;
-    let n = glam::Vec2::new(a.y - b.y, b.x - a.x).normalize_or_zero();
-    let d0 = n.dot(p - a) - r;
-    let d1 = n.dot(p + v - a) - r;
-    if n != glam::Vec2::ZERO && d0 >= 0.0 && d1 < 0.0 {
-        let s = d0 / (d0 - d1);
-        let q = p + v * s - n * r;
-        let (e, tol) = (b - a, 0x2000 as f32 / 32.0);
-        if (q - a).dot(e) > -tol && (b - q).dot(e) > -tol {
-            best = Some(wall(s, n));
-        }
-    }
+    let mut best = sweep_face(p0, d, a, b, r);
+    let a = glam::Vec2::from(a);
     let len = v.length();
     if len > 1e-6 {
         let u = v / len;
@@ -911,7 +943,7 @@ fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option
             if s > -0x21 as f32 / 32.0 && s <= len {
                 let t = s.max(0.0) / len;
                 if best.is_none_or(|h| t < h.t) {
-                    best = Some(wall(t, (p + u * s - a).normalize_or_zero()));
+                    best = Some(boundary_hit(t, (p + u * s - a).normalize_or_zero()));
                 }
             }
         }
@@ -919,28 +951,69 @@ fn sweep_boundary(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option
     best
 }
 
-/// Sphere centre moving p0 → p0+d against a point: returns the entry time.
-fn sweep_point(p0: Vec3, d: Vec3, v: Vec3, r: f32) -> Option<Hit> {
-    let m = p0 - v;
-    let a = d.dot(d);
-    let b = m.dot(d);
-    let c = m.dot(m) - r * r;
+fn boundary_hit(t: f32, n: glam::Vec2) -> Hit {
+    Hit { t, normal: Vec3::new(n.x, 0.0, n.y), depth: 0.0, mover: None, surface: None }
+}
+
+/// The face of a boundary segment, without its first point: see `sweep_boundary`.
+fn sweep_face(p0: Vec3, d: Vec3, a: [f32; 2], b: [f32; 2], r: f32) -> Option<Hit> {
+    let (p, v) = (glam::Vec2::new(p0.x, p0.z), glam::Vec2::new(d.x, d.z));
+    let (a, b) = (glam::Vec2::from(a), glam::Vec2::from(b));
+    let n = glam::Vec2::new(a.y - b.y, b.x - a.x).normalize_or_zero();
+    let d0 = n.dot(p - a) - r;
+    let d1 = n.dot(p + v - a) - r;
+    // (The original counts in whole object units: a move that ends right at the limit starts the
+    // next one there, not a rounding error past it.)
+    if n != glam::Vec2::ZERO && d0 > -1.0 / 32.0 && d1 < 0.0 && d1 < d0 {
+        let s = (d0 / (d0 - d1)).max(0.0);
+        let q = p + v * s - n * r;
+        let (e, tol) = (b - a, 0x2000 as f32 / 32.0);
+        if (q - a).dot(e) > -tol && (b - q).dot(e) > -tol {
+            return Some(boundary_hit(s, n));
+        }
+    }
+    None
+}
+
+/// Where a centre at `m` from an edge or corner, moving by `d`, comes within its radius: the
+/// time and how deep it already is. Edges and corners stand `extra` further out than the faces'
+/// `r`. Sliding along a face leaves him inside that margin of its edges, so from in there the
+/// faces' own radius counts: past the end of a face, or over the ridge between two, nothing
+/// else would stop him. Deviation: how the original handles a start inside the margin hasn't
+/// been checked. (Counting the margin itself would bump him over every seam in a floor.)
+/// Only for what stands `still`: a mover that has come into him would shove him, through walls
+/// too, and `move_and_collide` sees to those itself.
+fn enter_round(m: Vec3, d: Vec3, r: f32, extra: f32, still: bool) -> Option<(f32, f32)> {
+    let (a, b) = (d.dot(d), m.dot(d));
     if a < 1e-9 || b >= 0.0 {
         return None;
     }
+    let within = |r: f32| m.dot(m) - r * r;
+    let mut c = within(r + extra);
     if c < 0.0 {
-        return None; // already inside: leave it to the faces
+        if !still {
+            return None;
+        }
+        c = within(r);
+        if c < 0.0 {
+            // A wall push can leave him a little inside, as with the faces.
+            let depth = r - m.length();
+            return (depth <= PENETRATION.min(r / 2.0)).then_some((0.0, depth));
+        }
     }
     let disc = b * b - a * c;
     if disc < 0.0 {
         return None;
     }
     let t = (-b - disc.sqrt()) / a;
-    if !(0.0..=1.0).contains(&t) {
-        return None;
-    }
+    (0.0..=1.0).contains(&t).then_some((t, 0.0))
+}
+
+/// Sphere centre moving p0 → p0+d against a point (see `enter_round`).
+fn sweep_point(p0: Vec3, d: Vec3, v: Vec3, r: f32, extra: f32, still: bool) -> Option<Hit> {
+    let (t, depth) = enter_round(p0 - v, d, r, extra, still)?;
     let normal = (p0 + d * t - v).normalize_or_zero();
-    Some(Hit { t, normal, depth: 0.0, mover: None, surface: None })
+    Some(Hit { t, normal, depth, mover: None, surface: None })
 }
 
 /// 0x482A00 stops a contact a set distance short measured along its normal (local_54 − 0x20),
@@ -951,8 +1024,8 @@ fn clearance(h: &Hit, s: f32, d: Vec3) -> Vec3 {
     h.normal * (SKIN - (h.t - s) * (-d.dot(h.normal)).max(0.0)).max(0.0)
 }
 
-/// Sphere centre moving p0 → p0+d against segment e0–e1 (a cylinder of radius r).
-fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32) -> Option<Hit> {
+/// Sphere centre moving p0 → p0+d against segment e0–e1 (a cylinder, see `enter_round`).
+fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32, extra: f32, still: bool) -> Option<Hit> {
     let ed = e1 - e0;
     let len2 = ed.dot(ed);
     if len2 < 1e-6 {
@@ -960,29 +1033,14 @@ fn sweep_edge(p0: Vec3, d: Vec3, e0: Vec3, e1: Vec3, r: f32) -> Option<Hit> {
     }
     // Work perpendicular to the edge.
     let perp = |v: Vec3| v - ed * (v.dot(ed) / len2);
-    let m = perp(p0 - e0);
-    let dp = perp(d);
-    let a = dp.dot(dp);
-    let b = m.dot(dp);
-    let c = m.dot(m) - r * r;
-    if a < 1e-9 || b >= 0.0 || c < 0.0 {
-        return None;
-    }
-    let disc = b * b - a * c;
-    if disc < 0.0 {
-        return None;
-    }
-    let t = (-b - disc.sqrt()) / a;
-    if !(0.0..=1.0).contains(&t) {
-        return None;
-    }
+    let (t, depth) = enter_round(perp(p0 - e0), perp(d), r, extra, still)?;
     let pc = p0 + d * t;
     let s = (pc - e0).dot(ed) / len2;
     if !(0.0..=1.0).contains(&s) {
         return None;
     }
     let normal = (pc - (e0 + ed * s)).normalize_or_zero();
-    Some(Hit { t, normal, depth: 0.0, mover: None, surface: None })
+    Some(Hit { t, normal, depth, mover: None, surface: None })
 }
 
 /// Code run inside a tick just before Buzz moves (see `Player::update_with`).
@@ -1097,6 +1155,15 @@ pub enum JumpPhase {
     DoubleReleased,
 }
 
+/// A particle Buzz makes: where (object units) and its type, then
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// a spawn mode (0x40FDF0) and an angle,
+    Thrown([i32; 3], u8, usize, i32),
+    /// or one that stays where it is, with an angle and a spin (0x40FAE0).
+    Still([i32; 3], u8, i32, i32),
+}
+
 #[derive(Debug, Clone)]
 pub struct Player {
     /// Feet position, game space, level units.
@@ -1183,7 +1250,7 @@ pub struct Player {
     look_latch: bool,
     /// Particles to make (position in object units, type, spawn mode, angle), drained by the
     /// caller: the spin's rings (0x434EB0).
-    pub effects: Vec<([i32; 3], u8, usize, i32)>,
+    pub effects: Vec<Effect>,
     /// Ticks until Buzz may say an idle line again (0x50A0BC) and the last line (0x50A0B0).
     voice_timer: i32,
     last_voice: u16,
@@ -1469,7 +1536,28 @@ impl Player {
         }
     }
 
-    /// Sets pole `i`'s kind (0 / 1 climbable, 2 slide-only).
+    /// Moves pole `i`'s bottom to `to` (object units), its length kept, taking Buzz along if
+    /// he's on it.
+    pub fn carry_pole(&mut self, i: usize, to: [i32; 3]) {
+        let Some(p) = self.poles.get_mut(i) else { return };
+        let up = to[1] - p.pos[1];
+        p.pos = to;
+        if self.climb > 0 && self.pole == i {
+            self.pos = Vec3::new(to[0] as f32 / 32.0, self.pos.y + up as f32 / 32.0, to[2] as f32 / 32.0);
+        }
+    }
+
+    /// Pole `i` is gone: Buzz falls if he's on it.
+    pub fn drop_pole(&mut self, i: usize) {
+        if self.climb > 0 && self.pole == i {
+            self.climb = 0;
+            self.state = state::FALL;
+            self.on_floor = false;
+            self.coyote = 0;
+        }
+    }
+
+    /// Sets pole `i`'s kind (0 / 1 climbable, 2 slide-only, 3 can't be grabbed).
     pub fn set_pole_kind(&mut self, i: usize, kind: i32) {
         if let Some(p) = self.poles.get_mut(i) {
             p.kind = kind;
@@ -1556,11 +1644,12 @@ impl Player {
         self.push += Vec3::from(d.map(|v| (v * self.push_ramp >> 12) as f32 / 32.0));
     }
 
-    /// As `launch`, with the velocity's sines shifted down by `shift` (level 7's spring: 3).
-    pub fn launch_at(&mut self, vy: i32, heading: i32, shift: u32) {
+    /// As `launch`, at one part in `part` of the sine table's 16384 (level 7's spring: 8). Undivided
+    /// that is far over what the air lets him do (0xB80), and `launch`'s 4096 comes to the same.
+    pub fn launch_at(&mut self, vy: i32, heading: i32, part: i32) {
         self.launch(vy, heading);
-        self.vel[0] >>= shift;
-        self.vel[2] >>= shift;
+        self.vel[0] = sin14(heading) / part;
+        self.vel[2] = sin14(heading + 0x400) / part;
     }
 
     /// Gives the player the game's random table (`data\rand.dat`); without it Buzz never fidgets.
@@ -1638,21 +1727,21 @@ impl Player {
                 Some(0) => {
                     self.footprints = 0xB4 << 16 | 1;
                     for _ in 0..4 {
-                        self.effects.push((at, 0x1E, 4, 0));
+                        self.effects.push(Effect::Thrown(at, 0x1E, 4, 0));
                     }
                 }
                 Some(4) => {
                     self.footprints = 0xB4 << 16 | 2;
-                    self.effects.push((at, 0x1C, 2, 0));
+                    self.effects.push(Effect::Thrown(at, 0x1C, 2, 0));
                 }
                 Some(5) => {
                     self.footprints = 0xB4 << 16 | 3;
                     for _ in 0..4 {
-                        self.effects.push((at, 0x1D, 4, 0));
+                        self.effects.push(Effect::Thrown(at, 0x1D, 4, 0));
                     }
                 }
                 None | Some(0xD) if self.footprints > 0 => {
-                    self.effects.push((at, 0x1E + kind as u8, 2, (-f - 0x400) & 0xFFF));
+                    self.effects.push(Effect::Thrown(at, 0x1E + kind as u8, 2, (-f - 0x400) & 0xFFF));
                 }
                 _ => {}
             }
@@ -1834,8 +1923,11 @@ impl Player {
             };
             if emit {
                 let at = self.pos_obj();
-                self.effects.push((at, 0x51 + jet, 0, 0x80));
-                self.effects.push((at, 0x51 + jet, 0, -0x80));
+                // Still, a pair turning opposite ways, each pair further round than the last (the
+                // tick counter 0x52AD62 << 7).
+                let angle = (600 - self.hover) << 7;
+                self.effects.push(Effect::Still(at, 0x51 + jet, angle, 0x80));
+                self.effects.push(Effect::Still(at, 0x51 + jet, -angle, -0x80));
             }
         }
         self.sound(0x50);
@@ -2275,7 +2367,18 @@ impl Player {
         if self.on_floor
             && let Some((m, _)) = self.floor_mover
         {
-            self.pos += world.mover_motion(m);
+            let by = world.mover_motion(m);
+            // Deviation: the original adds this whole and lets the next sweep push him back out of
+            // what he's taken into. Here a wall stops him and the mover goes on under him (level
+            // 7's office drawers, sliding shut, took him inside the cabinet).
+            let mut to = self.pos + world.carry_by(m, self.pos - Vec3::Y * BODY_LIFT, by, BODY_RADIUS);
+            // Deviation: the original adds this without a sweep, so a box that drifts a little
+            // as it rises (level 7's stockroom) could take him behind a boundary wall he leans
+            // on. One that really goes somewhere still takes him along.
+            if by.with_y(0.0).length() < 1.0 {
+                to = world.within_boundary(self.pos, to, BODY_RADIUS);
+            }
+            self.pos = to;
         }
         let motions = world.motions();
         world.clear_motion();
@@ -2521,8 +2624,8 @@ impl Player {
             world.shake.set(0x28);
             let p = self.pos_obj();
             let at = [p[0], p[1] - 0x400, p[2]];
-            self.effects.push((at, 0x12, 0xB, 0));
-            self.effects.push((at, 0x13, 0xC, 0));
+            self.effects.push(Effect::Thrown(at, 0x12, 0xB, 0));
+            self.effects.push(Effect::Thrown(at, 0x13, 0xC, 0));
             self.sound(0xF);
         }
         0
@@ -2931,7 +3034,7 @@ impl Player {
                 if len < 1e-3 {
                     break;
                 }
-                let Some(h) = world.sweep_in(at, rest, BODY_RADIUS, Some(m.obj), 0) else {
+                let Some(h) = world.sweep_in(at, rest, BODY_RADIUS, Some(m.obj), 0, None) else {
                     at += rest;
                     break;
                 };
@@ -2989,6 +3092,7 @@ impl Player {
         if floor && v.y > 0.0 {
             v.y = 0.0;
         }
+        c = world.within_boundary(start - lift, c, BODY_RADIUS);
         self.pos = c + lift;
         self.on_floor = floor;
         self.vel = [v.x.round() as i32, v.y.round() as i32, v.z.round() as i32];
@@ -3020,7 +3124,7 @@ impl Player {
             // Rings rising round him (types 0x16/0x17), turned by the tick.
             if self.spin > 0x14 {
                 let r = self.next_random().unwrap_or(0);
-                self.effects.push((self.pos_obj(), 0x16 + (r & 1), 2, ((-self.spin) & 0xF) << 7));
+                self.effects.push(Effect::Thrown(self.pos_obj(), 0x16 + (r & 1), 2, ((-self.spin) & 0xF) << 7));
             }
         }
         if pressed && self.coyote != 0 && !self.busy() && self.charge == 0 && self.spin == 0 && self.skid == 0 {
@@ -3043,7 +3147,7 @@ impl Player {
                 self.sound(0x26);
                 let r = self.next_random().unwrap_or(0);
                 let p = self.pos_obj();
-                self.effects.push(([p[0], p[1] - 0x3000, p[2]], 0x14 + (r & 1), 2, ((-self.charge) & 0xF) * 0xC0));
+                self.effects.push(Effect::Thrown([p[0], p[1] - 0x3000, p[2]], 0x14 + (r & 1), 2, ((-self.charge) & 0xF) * 0xC0));
             } else if was_spinning {
                 self.sound(0x18);
             }
@@ -3305,6 +3409,11 @@ impl Player {
 
     /// Fall timer, after the move (end of 0x436220).
     fn fall_bookkeeping(&mut self) {
+        // 0x436B49: on a pole, on an air jet or sliding down a slope he isn't falling, however
+        // fast he goes down (state bits 0x18010).
+        if self.climb > 0 || self.floating || self.slip != 0 {
+            self.fall_timer = 0;
+        }
         if self.fall_timer < 0 {
             return;
         }
@@ -3579,7 +3688,7 @@ impl Player {
     /// 0x30, turning along it (returns 2). At its end or on a jump press (not in the first 10
     /// ticks) he lets go with vy −0x5C0 and his speed along his facing (returns 1); 30 ticks
     /// pass before the next grab.
-    fn zip_tick(&mut self, _world: &World, jump_pressed: bool, jump_held: bool) -> i32 {
+    fn zip_tick(&mut self, world: &World, jump_pressed: bool, jump_held: bool) -> i32 {
         if self.zips.is_empty() {
             return 0;
         }
@@ -3653,6 +3762,13 @@ impl Player {
             if self.zip_at < self.zip_len && (!jump_pressed || self.grab_lock != 0) {
                 return 2;
             }
+            // Deviation: the ride isn't stopped by walls, and a line that ends right at a boundary
+            // wall (level 5's roofs) left him too close for it to hold him, so he could go on out
+            // of the level. He lets go in front of it. (Not on a line that goes through one.)
+            let held = world.within_boundary(Vec3::from(a.map(|v| v as f32 / 32.0)), self.pos, BODY_RADIUS);
+            if held.distance(self.pos) < BODY_RADIUS {
+                self.pos = held;
+            }
             self.zip = 0;
             self.zip_lock = 0x1E;
             self.vel[0] = (sin14(self.facing) >> 5) * self.zip_v;
@@ -3676,6 +3792,47 @@ impl Player {
 mod tests {
     use super::*;
     use crate::scene::{Batch, GpuVertex};
+
+    /// A step that ends right at a boundary wall's limit doesn't let the next one through, though
+    /// keeping his place has moved him a rounding error past it. The numbers are from a run in
+    /// which Buzz left level 6's arena: 3.5 units off the wall, at a speed of just that.
+    #[test]
+    fn a_boundary_wall_holds_from_right_at_its_limit() {
+        let (a, b) = ([6000.0, -6749.0], [9749.0, -6749.0]);
+        let sweep = |z: f32, d: [f32; 2]| sweep_boundary(Vec3::new(8593.484, -308.0, z), Vec3::new(d[0], 0.0, d[1]), a, b, BODY_RADIUS);
+        assert!(sweep(-6620.5, [-5.53125, -3.5]).is_none(), "up to the limit");
+        let hit = sweep(-6624.0005, [-3.78125, -6.03125]).expect("the wall holds");
+        assert_eq!((hit.t, hit.normal), (0.0, Vec3::Z));
+        assert!(sweep(-6624.0005, [-3.78125, 6.03125]).is_none(), "and lets him leave");
+        assert!(sweep(-6640.0, [0.0, -6.0]).is_none(), "from behind it isn't there, as in the original");
+    }
+
+    /// Running into something beside a boundary wall doesn't nudge him behind it, from where he
+    /// could walk on out of the level.
+    #[test]
+    fn nothing_nudges_him_behind_a_boundary_wall() {
+        let floor = [[Vec3::new(-1e4, 0.0, -1e4), Vec3::new(1e4, 0.0, 1e4), Vec3::new(1e4, 0.0, -1e4)], [Vec3::new(-1e4, 0.0, -1e4), Vec3::new(-1e4, 0.0, 1e4), Vec3::new(1e4, 0.0, 1e4)]];
+        // A wall across his way that turns him towards the boundary (z = 0, solid from z > 0).
+        let (a, b) = (Vec3::new(0.0, 0.0, 1000.0), Vec3::new(1000.0, 0.0, 0.0));
+        let up = Vec3::Y * -2000.0;
+        let mut tris = floor.to_vec();
+        tris.extend([[a, b, b + up], [a, b + up, a + up], [a, b + up, b], [a, a + up, b + up]]);
+        let mut world = World::from_triangles(tris);
+        world.bounds = vec![[[-5000.0, 0.0], [5000.0, 0.0]]];
+        let mut least = f32::MAX;
+        for from in [140.0, 160.0, 200.0, 300.0] {
+            for turn in 0..16 {
+                let mut p = Player::new(Vec3::new(-300.0, 0.0, from));
+                for t in 0..240 {
+                    let r = turn as f32 / 16.0 * std::f32::consts::TAU;
+                    let u = if t < 120 { [1.0, -0.2] } else { [r.sin(), r.cos()] };
+                    p.update(&world, Input { move_xz: u, ..Default::default() }, 1.0 / TICKS);
+                    least = least.min(p.pos.z);
+                }
+            }
+        }
+        assert!(least > BODY_RADIUS - 0.1, "got to {least} from the wall");
+    }
 
     #[test]
     fn tilted_mover_matches_rendered_special_rotation() {
@@ -3765,6 +3922,40 @@ mod tests {
         tris.extend(q(Vec3::new(1000., 0., -3000.), Vec3::new(1000., -top, -3000.), Vec3::new(1000., -top, 3000.), Vec3::new(1000., 0., 3000.)));
         tris.extend(q(Vec3::new(1000., -top, -3000.), Vec3::new(4000., -top, -3000.), Vec3::new(4000., -top, 3000.), Vec3::new(1000., -top, 3000.)));
         World::from_triangles(tris)
+    }
+
+    /// Two panes meeting at a shallow ridge, and Buzz's body straight in front of it, as near as
+    /// sliding along either pane leaves him. His contact points are off the ends of both, so the
+    /// ridge itself has to stop him.
+    #[test]
+    fn a_ridge_between_two_walls_stops_him_from_close_up() {
+        let pane = |x: f32| {
+            let (a, b, c, d) = (Vec3::new(0., -1000., 0.), Vec3::new(0., 1000., 0.), Vec3::new(x, 1000., 200.), Vec3::new(x, -1000., 200.));
+            [[a, b, c], [a, c, d]]
+        };
+        let w = World::from_triangles([pane(-1000.), pane(1000.)].concat());
+        for gap in [125.2, 125.5, 125.9, 126.2, 140.] {
+            let h = w.sweep(Vec3::new(0., 0., -gap), Vec3::new(0., 0., 60.), BODY_RADIUS);
+            assert!(h.is_some_and(|h| h.normal.z < -0.9), "from {gap} away: {h:?}");
+        }
+    }
+
+    /// The seams between a floor's triangles lift him no more than they did (under 7 units), and don't slow him down.
+    #[test]
+    fn a_floor_of_many_pieces_is_as_smooth_as_one() {
+        let mut tris = Vec::new();
+        for (x, z) in (-4..40).flat_map(|x| (-4..40).map(move |z| (x as f32 * 150., z as f32 * 150.))) {
+            let (a, b, c, d) = (Vec3::new(x, 0., z), Vec3::new(x + 150., 0., z), Vec3::new(x + 150., 0., z + 150.), Vec3::new(x, 0., z + 150.));
+            tris.extend([[a, b, c], [a, c, d]]);
+        }
+        let run = |w: &World| {
+            let mut p = landed(w);
+            (0..150).map(|_| { p.tick(w, [0.5, 0.8], false, false); p.pos }).collect::<Vec<_>>()
+        };
+        let (many, one) = (run(&World::from_triangles(tris)), run(&flat_world()));
+        let lift = many.iter().zip(&one).map(|(a, b)| (a.y - b.y).abs()).fold(0.0, f32::max);
+        let (went, whole) = (many[149].length(), one[149].length());
+        assert!(lift < 7.0 && went > whole * 0.98, "lifted {lift}, went {went} of {whole}");
     }
 
     /// A floor at 0, 40000 units across.

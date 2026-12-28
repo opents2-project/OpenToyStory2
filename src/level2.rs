@@ -4,7 +4,7 @@
 //! - Water: the pool past x −0x246FF (mode 1, surface 0x4400) and the pond (mode 2, 0x1800).
 //! - Hamm (slot 0xF, token 0), the hint Hamm (slot 0x1B), the sarge (slot 6) who wants his
 //!   five troops found (token 1) and the Zurg kite boss on the roof (slot 0x1A, token 4).
-//!   (The script also has level 1's RC race for slot 0x1D, but level 2 has only 28 slots.)
+//! - The RC race round the street (slot 0x1D, token 2, see `Level2::race`).
 //! - Two stomp switches (surfaces 8 and 9): each sinks its button (specials 2 / 3), shows its
 //!   marker (0x20 / 0x21) and puts out its reward sparkle; with one down the planks
 //!   (specials 4, 8, 9, 10) sway, with both they settle, the gate (mover 5) closes the old way
@@ -33,10 +33,22 @@ const SARGE_ASK: u32 = 0x4F0FC0;
 const SARGE_THANKS: u32 = 0x4F1078;
 const KITE_TEXT: u32 = 0x4F10BC;
 
+const RC_ASK: u32 = 0x4F10F8;
+/// The race's checkpoints: which side of two lines Buzz has to be on, eight in a lap.
+const CHECKPOINTS: u32 = 0x4F1508;
+
 const HAMM: (usize, i16) = (0xF, 8);
 const HINT: (usize, i16) = (0x1B, 0xB);
 const SARGE: (usize, i16) = (6, 7);
 const KITE: (usize, i16) = (0x1A, 9);
+const RC: (usize, i16) = (0x1D, 5);
+
+/// The RC car's waypoints (level.dat list 1), the last one it drives to in a lap, and the laps.
+const RC_TRACK: i16 = 1;
+const RC_LAST: usize = 0x40;
+const RC_LAPS: i32 = 3;
+/// Past this z is the finish's side of the street.
+const FINISH_Z: i32 = -0x24269;
 
 pub struct Level2 {
     /// 0x52F6C4: the pool texture's phase.
@@ -72,6 +84,12 @@ pub struct Level2 {
     canopy: Vec<[i32; 3]>,
     leaf_at: usize,
     leaf_due: bool,
+    /// The RC race: the car's waypoint and laps (0x52F668 / 0x52F620), and Buzz's next
+    /// checkpoint (0x52F6B0). Its state and Buzz's laps are `race` / `laps` in [`Common`].
+    waypoint: usize,
+    rc_laps: i32,
+    checkpoint: usize,
+    checkpoints: Vec<i16>,
     common: Common,
 }
 
@@ -126,6 +144,10 @@ impl Level2 {
             canopy: Vec::new(),
             leaf_at: 0,
             leaf_due: false,
+            waypoint: 0,
+            rc_laps: 0,
+            checkpoint: 0,
+            checkpoints: Vec::new(),
             common: Common {
                 given: [false, false, false, true, false],
                 ..Default::default()
@@ -146,7 +168,8 @@ impl Level2 {
             self.holes.filled = vec![false; l.points.len()];
         }
         self.story.hints = (0..5).filter_map(|k| exe.at(HINTS + 4 * k, 4).ok().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))).collect();
-        let texts = [crate::script::HAMM_THANKS, crate::script::HAMM_ASK, crate::script::ALL_TOKENS, SARGE_ASK, SARGE_THANKS, KITE_TEXT];
+        let texts = [crate::script::HAMM_THANKS, crate::script::HAMM_ASK, crate::script::ALL_TOKENS, SARGE_ASK, SARGE_THANKS, KITE_TEXT, RC_ASK];
+        self.checkpoints = exe.at(CHECKPOINTS, 16).map(|b| b.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()).unwrap_or_default();
         self.load_story(exe, lists, &texts, Some(INFO_TABLE));
     }
 
@@ -493,6 +516,96 @@ impl Level2 {
         specials.set_scale(0x1B, [0x1000, s, 0x1000]);
     }
 
+    /// The RC race (0x4190C0): touching the car (before its token) starts a challenge
+    /// conversation; when it's over the car drives 3 laps round its waypoints. Buzz passes
+    /// checkpoints round the far end of the street, then the near one, in order, and laps when
+    /// he's back past the finish; three before the car is done win token 2. Going off to the
+    /// gardens or up the tree calls it off, once the car is out of the camera's reach.
+    fn race(&mut self, player: &Player, cr: &mut Creatures) {
+        let Some(rc) = cr.slots.get(RC.0).filter(|c| c.id == 8).map(|c| c.pos) else { return };
+        let [x, y, z] = player.pos_obj();
+        let touched = cr.slots[RC.0].flags & 0x200 != 0;
+        cr.slots[RC.0].flags &= !0x200;
+        if touched && !self.given[2] && self.race == 0 {
+            self.talk(RC.0, RC.1, RC_ASK, None, Some([0, 0]));
+            self.race = 1;
+            self.waypoint = 0;
+            self.rc_laps = 0;
+            self.laps = 0;
+            self.checkpoint = 0;
+            cr.slots[RC.0].health = 0xCA;
+        }
+        if self.race == 1 && self.cutscene.is_none() {
+            cr.slots[RC.0].flags |= 4;
+            cr.racing = true;
+            self.race = 2;
+        }
+        if self.race == 2 {
+            let (east, south) = if self.checkpoint < 4 { (0x25342, 0x3CC17) } else { (0xB9C2, -0x42069) };
+            if self.checkpoints.get(self.checkpoint) == Some(&((x > east) as i16 + 2 * (z > south) as i16)) {
+                self.checkpoint += 1;
+            }
+            if self.checkpoint == 8 && z > FINISH_Z {
+                self.checkpoint = 0;
+                self.laps += 1;
+            }
+        }
+        if self.race >= 2 {
+            self.drive(cr, rc);
+        }
+        if self.laps == RC_LAPS && self.race == 2 {
+            self.reveals.push(2);
+            self.given[2] = true;
+            self.race = 3;
+        }
+        let away = x < -0x27000 || (x > 0x279B1 && z < 0) || y < -0x182D5;
+        if away && self.race != 0 && !self.given[2] && cr.slots[RC.0].flags & 1 == 0 {
+            self.race = 0;
+            cr.racing = false;
+            cr.restart(RC.0);
+        }
+    }
+
+    /// The car on its way round: it splashes where it would sink below the street, and stops at
+    /// the finish after its laps.
+    fn drive(&mut self, cr: &mut Creatures, rc: [i32; 3]) {
+        const LOWEST: i32 = 0x2000;
+        if rc[1] > LOWEST {
+            cr.slots[RC.0].pos[1] = LOWEST;
+            let off = (self.rand() - 0x80) << 5;
+            self.spawns.push(([rc[0] + off, LOWEST, rc[2] + off], 0x35, 4, 0, None));
+        }
+        let track = self.story.lists.get(&RC_TRACK).cloned().unwrap_or_default();
+        if track.is_empty() {
+            return;
+        }
+        let point = |k: usize| track[k.min(track.len() - 1)];
+        let wp = point(self.waypoint);
+        let (dx, dz) = (wp[0] - (rc[0] >> 5), wp[2] - (rc[2] >> 5));
+        let c = &mut cr.slots[RC.0];
+        if dx * dx + dz * dz < 360_000 {
+            c.home[0] = wp[0] << 5;
+            c.home[2] = wp[2] << 5;
+            if self.rc_laps < RC_LAPS {
+                self.waypoint += 1;
+                if self.waypoint > RC_LAST || self.waypoint >= track.len() {
+                    self.rc_laps += 1;
+                    self.waypoint = 0;
+                }
+            } else if rc[2] > FINISH_Z {
+                if self.race == 2 && self.laps < RC_LAPS {
+                    self.race = 3;
+                }
+                c.health = 1;
+                cr.racing = false;
+            }
+        }
+        let wp = point(self.waypoint);
+        let c = &mut cr.slots[RC.0];
+        c.target[0] = wp[0] << 5;
+        c.target[2] = wp[2] << 5;
+    }
+
     /// The Zurg kite (0x52F664 is `cr.boss.state`): Buzz standing up on the roof's middle
     /// starts the challenge (list 9); after it the kite's fight script runs (behaviour entry
     /// + 0x1C); its bar is health × 54 / 10; once it's gone, 120 ticks later, token 4.
@@ -576,6 +689,7 @@ impl Script for Level2 {
         self.hint_character(cr, HINT.0, HINT.1);
         self.call(cr, SARGE.0, 0xB2, cr.sheep >= 0);
         self.finder(cr, SARGE.0, SARGE.1, SARGE_ASK, SARGE_THANKS, Some([0x700, 0x200]), 1);
+        self.race(player, cr);
         self.kite(player, cr);
         self.troop_holes(player, cr);
     }

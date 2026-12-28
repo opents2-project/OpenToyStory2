@@ -59,7 +59,6 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 ## Known issues
 
 **Reported but not reproduced** (needs the reporter's spot or steps)
-- Level 1: falling out at the living-room windowsill.
 - Level 4: Buzz clipping through the hanging iron bar and the digger's scoop. Fixes went in (mover sweep, scoop ride) without a test reproducing the report.
 - Level 13: oily footprints. They are ported and appear on ordinary floor after the oil.
 - Level 14: "things not animated" (which things is unknown).
@@ -70,7 +69,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 
 **Collision**
 - A body that starts inside an edge cylinder ignores that edge, as 0x4813B0 does.
-- Being carried by a mover isn't swept against static walls (as in the original); turning movers carry Buzz only where a level script asks.
+- Being carried sideways by a mover stops at walls (a deviation, below); turning movers carry Buzz only where a level script asks.
 - Open edges in levels 5, 7, 8 and 10 found by `examples/clipsweep.rs` are unverified against the original.
 
 **Drawing**
@@ -88,7 +87,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 - The shield slowing Buzz; some one-off light flashes (level 8's boss hitting Buzz among them).
 - Camera shake isn't cleared when the camera resets (it lasts at most 40 ticks).
 - With a low ceiling just above Buzz the follow camera can drift through it (the exe does the same).
-- Level 5's stomp-started machine and its bubbles, and underwater fog. Level 8's "cannon" is still to be checked against the original.
+- Level 5's underwater fog. Level 8's "cannon" is still to be checked against the original.
 - Health isn't carried between levels, and the volume settings aren't saved.
 - **About 1 in 100 `ts2-viewer --shot` runs crashes while closing** (exit code 0xC0000409), after the picture is written. Release 0.2.0 does it too (3 of 200 runs; 2 of 208 in Dec 2026). It can fail `crates/launcher/tests/launch.rs` at random: run it again. The cause isn't known, nor whether closing the game's window can do it.
 
@@ -358,6 +357,10 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - The PS1 background picture is drawn behind windows and the sky (the PC version only used two colours from it).
 - Faces stored pure black in otherwise lit objects take the object's light, and fully transparent-textured glass (the kitchen jars) is drawn as green glass.
 - Coins are alpha-tested and write depth (no distance fade).
+- The edges and corners of walls and floors that don't move also stop Buzz when he starts a tick just inside their margin (`enter_round`); without it he could get out of level 1 at the living-room windowsill and in the attic nook (`tests/holes.rs`). Whether the original stops him there hasn't been checked.
+- A mover carrying Buzz into a wall slides on under him (`World::carry_by`); the original adds the whole move and lets the next sweep push him back out. Level 7's office drawers, sliding shut, took him inside their cabinet, where he fell through it (`tests/level7.rs`).
+- A mover that drifts less than a unit a tick sideways doesn't carry Buzz behind a boundary wall (`Player::tick`); on level 7's rising stockroom boxes he could walk out of the level from there (`tests/level7.rs`).
+- A zip line that ends right at a boundary wall lets Buzz go in front of the wall (`Player::zip_tick`); off one of level 5's roof lines he could steer round behind it and fall out of the level (`tests/level5.rs`).
 - Level 1's garage drill bits move and hurt, matched to the original by eye.
 - Pushing can start just after leaving the floor, for the sloped kitchen shelf; the push animation only plays while the box moves.
 - The pickup jingle plays its first note only.

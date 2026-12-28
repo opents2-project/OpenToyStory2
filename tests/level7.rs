@@ -4,7 +4,7 @@ use glam::Vec3;
 use std::{env, fs, path::PathBuf};
 use ts2::creatures::Creatures;
 use ts2::formats::{exe, leveldat, ngn, packets, terrain};
-use ts2::game::{Player, World};
+use ts2::game::{Input, Player, World};
 use ts2::script::Script;
 
 #[allow(dead_code)]
@@ -78,10 +78,97 @@ fn paths_run() {
         l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
         for (k, m) in [7, 8, 9].into_iter().enumerate() {
             far[k] = far[k].max((l.world.mover_pos(m).unwrap() - start[k]).length());
+            // What's drawn of it from far off comes along.
+            let at = |id: i32| l.specials.pos_obj(id).unwrap().map(|v| v >> 5);
+            assert_eq!(at(0x12 + k as i32), at(0xF + k as i32), "mover {m}'s far copy");
         }
     }
     eprintln!("furthest {far:?}");
     assert!(far.iter().all(|&d| d > 50.0));
+}
+
+/// The office's drawers start shut with their locks in front of them, in sight from
+/// the chair; a lock that's gone lets its drawer ride out.
+#[test]
+fn locked_drawers_start_shut() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::new(3500.0, -2000.0, 12700.0));
+    let tick = |l: &mut L2, p: &Player| {
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, p, &mut l.cr, 0);
+    };
+    tick(&mut l, &p);
+    for (lock, mover, special) in [(7, 0xD, 0xC), (8, 0xC, 0xD), (9, 0xB, 0xE)] {
+        let at = Vec3::from(l.cr.slots[lock].pos.map(|v| v as f32 / 32.0));
+        let shut = l.world.mover_pos(mover).unwrap();
+        assert_eq!(l.specials.pos_obj(special).unwrap().map(|v| (v >> 5) as f32), shut.to_array(), "drawer {mover:x} isn't drawn where it is");
+        let from = at - Vec3::X * 2700.0;
+        p.pos = from;
+        assert!(l.world.sweep(from, at - from, 1.0).is_none(), "lock {lock} is behind something");
+        for _ in 0..300 {
+            tick(&mut l, &p);
+        }
+        assert_eq!(l.world.mover_pos(mover), Some(shut), "drawer {mover:x} moved with its lock on");
+        // The laser bounces off; the disc launcher breaks it.
+        let ray = |l: &mut L2| {
+            let mut d = [2 * 2700 * 32, 0, 0];
+            l.cr.laser_ray((from * 32.0).to_array().map(|v| v as i32), &mut d, 1, 0)
+        };
+        assert_eq!((ray(&mut l), l.cr.slots[lock].health), (4, 1), "the laser on lock {lock}");
+        l.cr.discs_out = true;
+        tick(&mut l, &p);
+        assert_eq!(l.cr.slots[lock].rec.state, 5);
+        l.cr.hit(lock, 0, 3);
+        l.cr.discs_out = false;
+        let mut out = shut;
+        for _ in 0..600 {
+            tick(&mut l, &p);
+            out = out.min(l.world.mover_pos(mover).unwrap());
+        }
+        assert!(shut.x - out.x > 700.0, "drawer {mover:x} only came out to {out:?} from {shut:?}");
+    }
+}
+
+/// The enemies' crate on the race track gives way to the pushable box that slides past it
+/// (0x420F70).
+#[test]
+fn the_crate_gives_way_to_the_box() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::from(l.cr.slots[0x13].pos.map(|v| v as f32 / 32.0)));
+    let crate_at = l.cr.slots[0x13].pos;
+    l.boxes.boxes[1].pos = [crate_at[0] + 0x20 * 100, crate_at[1], crate_at[2]];
+    l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+    let (c, b) = (l.cr.slots[0x13].pos, l.boxes.boxes[1].pos);
+    let apart = (((c[0] - b[0]) as f32).hypot((c[2] - b[2]) as f32) / 32.0).round();
+    assert_eq!(apart, 700.0, "crate at {c:?}, box at {b:?}");
+}
+
+/// The hay bale throws him across the shop to the gumball machines, where a chick is: at a
+/// seventh of the sine table's 16384, not of 4096.
+#[test]
+fn hay_bale_throws_him_to_the_gumball_machines() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(l.world.mover_pos(0xF).unwrap() - Vec3::Y * 40.0);
+    p.on_floor = true;
+    p.floor_mover = Some((0xF, Vec3::NEG_Y));
+    p.stomp = -40;
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    let chick = Vec3::from(l.cr.slots[4].pos.map(|v| v as f32 / 32.0));
+    let mut p = Player::new(l.world.mover_pos(0).unwrap() - Vec3::Y * 1500.0);
+    let mut thrown = false;
+    for _ in 0..600 {
+        p.update_with(&l.world, ts2::game::Input::default(), 1.0 / 60.0, &mut |p, w| {
+            l.script.step(w, &mut l.specials, p, &l.boxes);
+        });
+        thrown |= p.launched;
+        if thrown && p.on_floor {
+            break;
+        }
+    }
+    eprintln!("thrown {thrown}, landed at {:?}, chick at {chick:?}", p.pos);
+    assert!(thrown && p.pos.distance(chick) < 700.0, "landed at {:?}, the chick is at {chick:?}", p.pos);
 }
 
 /// Drops Buzz onto mover `m`'s top (above `at`, level units), running the script's pre-move
@@ -211,4 +298,178 @@ fn hay_bale_ride() {
     l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
     assert_eq!(l.script.race, 0);
     assert_eq!(l.world.mover_turn(0xF), [0; 3]);
+}
+
+/// All the way down the rope in the dinosaur's room (0x436B49): the slide is no fall, so he keeps
+/// his grip, can climb again at any time, and lands on his feet at the bottom.
+#[test]
+fn a_long_slide_down_a_rope_is_no_fall() {
+    use ts2::game::pad;
+    let Some(l) = load() else { return };
+    let lists = leveldat::parse(&fs::read(PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level07/level.dat")).unwrap()).unwrap();
+    let rope = leveldat::poles(&lists)[1];
+    assert!(rope.length > 4000 * 32);
+    let top = Vec3::from(rope.pos.map(|v| v as f32 / 32.0)) - Vec3::Y * (rope.length as f32 / 32.0 - 500.0);
+    for back_up in [false, true] {
+        let mut p = Player::new(top);
+        p.set_poles(leveldat::poles(&lists));
+        p.tick_pad(&l.world, [0.0; 2], 0, false, false, false);
+        assert!(p.climb > 0, "on the rope");
+        for t in 0..400 {
+            p.tick_pad(&l.world, [0.0; 2], pad::DOWN, false, false, false);
+            if p.climb <= 0 || back_up && t == 100 {
+                break;
+            }
+            assert!((0..2).contains(&p.fall_timer), "falling at tick {t}, y {}", p.pos.y);
+        }
+        if back_up {
+            let y = p.pos.y;
+            for _ in 0..60 {
+                p.tick_pad(&l.world, [0.0; 2], pad::UP, false, false, false);
+            }
+            assert!(p.climb > 0 && p.pos.y < y - 400.0, "climbs again: {y} to {}", p.pos.y);
+        } else {
+            assert!(p.climb <= 0 && p.pos.y > top.y + 3500.0, "down: {}", p.pos.y);
+        }
+    }
+}
+
+/// The Rooster's second round (from 0x422338): the token shows, and goes again if the clock runs
+/// out (0x42248F); taken in time, the gate stays up.
+#[test]
+fn the_eggs_token_goes_when_time_is_up() {
+    let Some(mut l) = load() else { return };
+    let p = Player::new(Vec3::new(0.0, 0.0, -9000.0));
+    let step = |l: &mut L2, ticks: usize| {
+        let mut seen = (Vec::new(), Vec::new());
+        for _ in 0..ticks {
+            l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+            if let Some(c) = l.script.cutscene.take() {
+                seen.0.extend(c.token);
+            }
+            seen.0.append(&mut l.script.reveals);
+            seen.1.append(&mut l.script.hides);
+        }
+        seen
+    };
+    l.cr.slots[13].flags |= 0x200;
+    step(&mut l, 5);
+    assert_eq!(l.script.race, 2);
+    l.cr.slots[6].id = 0;
+    step(&mut l, 2);
+    assert_eq!(l.script.race, 0, "the egg reached");
+    for in_time in [false, true] {
+        l.cr.slots[13].flags |= 0x200;
+        assert_eq!(step(&mut l, 5), (vec![2], vec![]));
+        assert_eq!(l.script.race, 2);
+        if in_time {
+            l.script.tokens |= 4;
+        }
+        assert_eq!(step(&mut l, 64 * 40), (vec![], if in_time { vec![] } else { vec![2] }));
+        assert_eq!(l.script.race, 0);
+    }
+}
+
+/// The boxes in the stockroom that go up and down start a unit off their paths, so the first rise
+/// drifts sideways. Standing against the level's boundary wall on one, he stays in front of it: from
+/// a unit behind he could walk out of the level.
+#[test]
+fn a_rising_box_doesnt_carry_him_behind_the_wall() {
+    let Some(mut l) = load() else { return };
+    let limit = -14989.0 + 125.0;
+    let top = l.world.floor_below(-14700.0, 22096.0, -9000.0).expect("the box");
+    let mut p = Player::new(Vec3::new(limit + 0.75, top - 6.0, 22096.0));
+    let mut high = f32::MAX;
+    for t in 0..700 {
+        // Still for the ride, then up against the wall.
+        let input = Input { move_xz: if t < 500 { [0.0; 2] } else { [-1.0, 0.0] }, ..Default::default() };
+        p.update_with(&l.world, input, 1.0 / 60.0, &mut |p, w| {
+            l.script.step(w, &mut l.specials, p, &l.boxes);
+        });
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        high = high.min(p.pos.y);
+        assert!(p.pos.x > limit - 0.05, "tick {t}: {} behind the wall's limit at {:?}", limit - p.pos.x, p.pos);
+    }
+    assert!(high < top - 2000.0, "the box took him up: {top} to {high}");
+}
+
+/// Standing on an office drawer as it slides shut, he's stopped by the front of the cabinet, not
+/// taken inside it.
+#[test]
+fn a_closing_drawer_doesnt_take_him_into_the_cabinet() {
+    for (mover, top, z) in [(13, -2449.0, 12749.0), (12, -2449.0, 14749.0), (11, -3199.0, 16749.0)] {
+        let Some(mut l) = load() else { return };
+        for s in 7..=9 {
+            (l.cr.slots[s].health, l.cr.slots[s].respawn) = (0, i32::MAX);
+        }
+        let mut p = Player::new(Vec3::new(4300.0, -40.0, 14000.0));
+        let (mut x, mut ridden) = (l.world.mover_pos(mover).unwrap().x, 0);
+        // Put on it, by the cabinet, each time it's all the way out, and left alone.
+        let mut out = false;
+        for t in 0..6000 {
+            p.update_with(&l.world, Input::default(), 1.0 / 60.0, &mut |p, w| l.script.step(w, &mut l.specials, p, &l.boxes));
+            l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+            l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+            let now = l.world.mover_pos(mover).unwrap().x;
+            let closing = now > x + 1.0;
+            if closing && !out {
+                p = Player::new(Vec3::new(6050.0, top - 20.0, z));
+            }
+            out = closing;
+            x = now;
+            if closing && p.on_floor && p.floor_mover.is_some_and(|m| m.0 == mover) {
+                ridden += 1;
+            }
+            assert!(p.pos.x < 6126.0 || p.pos.y < -3990.0, "drawer {mover} took him into the cabinet: {:?} at tick {t}", p.pos);
+        }
+        eprintln!("drawer {mover}: rode it shut for {ridden} ticks, ended at {:?}", p.pos);
+        assert!(ridden > 20, "he never rode drawer {mover}");
+    }
+}
+
+/// The bicycles' wheels turn, drawn and solid alike.
+#[test]
+fn the_bicycle_wheels_turn() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::new(-4001.0, -8.0, -10388.0));
+    for _ in 0..100 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    }
+    for (special, spin) in [(7, 0x24), (6, 0x2C), (4, 0x24), (5, 0x2C)] {
+        assert_eq!(l.specials.angles(special), Some([0, 0, (spin * 100 & 0x3FFF) >> 2]), "wheel {special}");
+    }
+}
+
+/// The two hula hoops roll down the aisle again and again: at the far end each goes, and sets
+/// off again a little later. The big box pushed into the aisle turns them back.
+#[test]
+fn the_hula_hoops_keep_rolling() {
+    let Some(mut l) = load() else { return };
+    l.cr.always_active = true;
+    let mut p = Player::new(Vec3::new(-14600.0, -8.0, 4500.0));
+    let (mut starts, mut last) = ([0; 2], [0; 2]);
+    for _ in 0..2400 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        for k in 0..2 {
+            let z = l.cr.slots[10 + k].pos[2] / 32;
+            starts[k] += (z < last[k] - 3000) as i32;
+            last[k] = z;
+            assert!(z < 9200, "hoop {k} at {z}");
+        }
+    }
+    eprintln!("the hoops started again {starts:?} times");
+    assert!(starts.iter().all(|&n| n >= 3), "they stop rolling: {starts:?}");
+    l.boxes.boxes[0].pos = [-14200 * 32, 0, 5000 * 32];
+    let mut back = false;
+    for _ in 0..1200 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        let c = &l.cr.slots[10];
+        back |= c.vel[2] < 0;
+        assert!(c.health == 0 || c.pos[2] <= (5000 - 1216) * 32, "through the box: {:?}", c.pos);
+    }
+    assert!(back, "the box doesn't turn them back");
 }

@@ -80,6 +80,8 @@ pub struct Creature {
     pub vel: [i32; 3],
     /// +0x40.
     pub flags: u16,
+    /// Its bit 2 as the last tick left it: on the ground.
+    pub standing: bool,
     pub home: [i32; 3],
     pub target: [i32; 3],
     /// +0x68: the facing it turns towards.
@@ -479,6 +481,7 @@ impl Creatures {
                 floor: 0,
                 jump: 0,
                 active: false,
+                standing: false,
                 dying_script: false,
                 lit: false,
                 light: [0x2000; 3],
@@ -525,12 +528,15 @@ impl Creatures {
     }
 
     /// 0x4A4960's pick: the nearest creature a disc can home on (record state set, not
-    /// dying, flags & 3 = 3) within 4096 units of `from`.
-    pub fn disc_target(&self, from: [i32; 3]) -> Option<usize> {
+    /// dying, flags & 3 = 3) within 4096 units of `from`. Flag 1 is on screen (0x447BD0:
+    /// `on_screen`, given its position and bounding radius in level units), 2 in play
+    /// (0x4086F0).
+    pub fn disc_target(&self, from: [i32; 3], on_screen: &dyn Fn(glam::Vec3, f32) -> bool) -> Option<usize> {
         self.slots
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.id != 0 && c.rec.state != 0 && c.hurt >= 0 && c.flags & 3 == 3)
+            .filter(|(_, c)| c.id != 0 && c.rec.state != 0 && c.hurt >= 0 && c.active)
+            .filter(|(_, c)| on_screen(glam::Vec3::from(c.pos.map(|v| v as f32 / 32.0)), self.shape(c.id).sphere[3] as f32))
             .map(|(i, c)| {
                 let d = [0, 1, 2].map(|k| ((c.pos[k] - from[k]) >> 5) as i64);
                 (i, d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
@@ -1749,6 +1755,13 @@ impl Creatures {
         c.timer = 0;
     }
 
+    /// 0x405D20 mode 2 on slot `i`: gone without a trace, and back at its start later.
+    pub fn remove_slot(&mut self, i: usize) {
+        let Some(mut c) = self.slots.get(i).cloned() else { return };
+        self.remove(&mut c);
+        self.slots[i] = c;
+    }
+
     /// 0x405D20 mode 1 on slot `i`: its death (animation, coin, burst).
     pub fn kill_slot(&mut self, i: usize) {
         let Some(mut c) = self.slots.get(i).cloned() else { return };
@@ -2010,7 +2023,8 @@ impl Creatures {
 
     /// The animation clock, then the report for the type routine.
     fn finish(&self, c: &mut Creature, mut step: Step, side: i32, fwd: i32) -> Step {
-        let rate = c.rates[if step.flags & 2 != 0 { 0 } else { 1 }] as i32;
+        c.standing = step.flags & 2 != 0;
+        let rate = c.rates[if c.standing { 0 } else { 1 }] as i32;
         let adv = if rate < 0 { -rate * 0x200 } else { fwd * rate / 2 };
         if adv > 0 {
             let mut adv = adv as u32;

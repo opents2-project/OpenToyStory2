@@ -320,3 +320,74 @@ fn leaves_fall_from_the_tree() {
         "below them"
     );
 }
+
+/// RC is in slot 29, after an empty one.
+const RC: usize = 0x1D;
+
+/// Touching RC starts his challenge; the race is on once he's done talking.
+fn start_race(l: &mut L2) {
+    assert_eq!(l.cr.slots.get(RC).map(|c| c.id), Some(8), "RC is missing");
+    assert_eq!(l.cr.slots[RC - 1].id, 0, "the slot before his is empty");
+    let at = Vec3::from(l.cr.slots[RC].pos.map(|v| v as f32 / 32.0));
+    let mut p = Player::new(at);
+    for _ in 0..3 {
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        p.pos = Vec3::from(l.cr.slots[RC].pos.map(|v| v as f32 / 32.0));
+        l.cr.contact(&mut p);
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+    }
+    assert_eq!(l.script.race, 1, "RC's challenge");
+    l.script.cutscene = None;
+}
+
+fn race_tick(l: &mut L2, at: Vec3) {
+    let p = Player::new(at);
+    l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+    l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+}
+
+/// Buzz going round the street three times ahead of the car wins token 2.
+#[test]
+fn rc_race_is_won_by_three_laps_of_the_street() {
+    let Some(mut l) = load() else { return };
+    let game = env::var_os("TS2_GAME_DIR").map(PathBuf::from).unwrap();
+    let lists = leveldat::parse(&fs::read(game.join("data/level02/level.dat")).unwrap()).unwrap();
+    let track = lists.iter().find(|p| p.kind == 1).unwrap().points.clone();
+    start_race(&mut l);
+    for lap in 0..3 {
+        assert_eq!((l.script.race, l.script.laps), (if lap == 0 { 1 } else { 2 }, lap));
+        for p in track.iter().chain(&track[..1]) {
+            for _ in 0..4 {
+                race_tick(&mut l, Vec3::from(p.map(|v| v as f32)));
+            }
+        }
+    }
+    assert_eq!((l.script.race, l.script.laps), (3, 3));
+    assert_eq!(l.script.reveals, [2], "the race's token");
+}
+
+/// Without Buzz the car does its laps and wins; leaving the street calls the race off.
+#[test]
+fn rc_race_is_lost_or_called_off() {
+    let Some(mut l) = load() else { return };
+    start_race(&mut l);
+    let street = Vec3::new(0.0, 0.0, -3000.0);
+    let mut ticks = 0;
+    while l.script.race != 3 && ticks < 20_000 {
+        race_tick(&mut l, street);
+        ticks += 1;
+    }
+    eprintln!("RC was round in {ticks} ticks");
+    assert_eq!(l.script.race, 3, "the car never finished: it's at {:?}", l.cr.slots[RC].pos.map(|v| v >> 5));
+    assert!(l.script.reveals.is_empty());
+
+    let mut l = load().unwrap();
+    start_race(&mut l);
+    race_tick(&mut l, street);
+    assert_eq!(l.script.race, 2);
+    // Into the garden with the pool; the car goes back once it's out of reach.
+    for _ in 0..3000 {
+        race_tick(&mut l, Vec3::new(-14000.0, 0.0, 9000.0));
+    }
+    assert_eq!(l.script.race, 0, "still racing with Buzz gone");
+}
