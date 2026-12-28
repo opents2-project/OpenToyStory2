@@ -3707,6 +3707,8 @@ impl Viewer {
                                 self.token_seq = 9;
                                 // (Not what was pressed on the way here: it opens on "keep on playing".)
                                 self.menu_nav = 0;
+                                // (Nor a jump left over: from while the camera showed him something.)
+                                (self.jump_pressed, self.talk_jump) = (false, false);
                             }
                         }
                     }
