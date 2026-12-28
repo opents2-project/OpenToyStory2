@@ -36,7 +36,7 @@ Unpacked data starts with a little-endian u32 **packet type**:
 - **Long offset:** a prefix code for the high part (`0` → 0, `110` → 1, `100x` → 2–3, `1u1c1` → 4–7, `1u1c0d` → 8–15), then the low byte. That gives a 4 KB window.
 
 ## Creature list (type 35)
-32-byte records after the type word, ending at the first all-zero record:
+64 slots of 32-byte records after the type word. An all-zero record is an empty slot, and used ones can follow it (level 2's RC car is in slot 29, after an empty slot 28):
 
 | Bytes | Meaning |
 |---|---|

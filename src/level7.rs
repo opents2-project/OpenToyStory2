@@ -2,7 +2,7 @@
 //!
 //! - Path movers 7–9 (specials 0xF–0x11, programs 0x4F294C / 0x4F2970 / 0x4F2994) and 0xD /
 //!   0xC / 0xB (specials 0xC–0xE, 0x4F29B8 / 0x4F29DC / 0x4F2A00); the second three only run
-//!   once the lock holding each (slots 7–9, laser targets) is shot.
+//!   once the lock holding each (slots 7–9; only the disc launcher hurts them) is shot.
 //! - A spring on surface 8 (thrown along 0x81E) and a trampoline on surface 9 (special 3
 //!   squashes).
 //! - The finder (slot 0xC, list 4: five chicks, token 1), the hatching egg challenge (slot
@@ -17,14 +17,17 @@
 //! - "Ride the HayBale" (mover 0 / special 0, button mover 0xF / special 0x21): stomping the
 //!   button starts a 45-second ride; see `Level7::hay_bale`.
 //!
-//! Not ported: the chicks pushed by boxes (0x420F70), the drips and sparks.
+//! - The bicycles' wheels turn (movers 1-4 / specials 7, 6, 4, 5), and balls roll out in the
+//!   toy shop and drop through the basketball hoops.
+//!
+//! Not ported: the sparks.
 
-use crate::boxes::Boxes;
+use crate::boxes::{angle12, Boxes};
 use crate::creatures::Creatures;
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{JumpPhase, Player, Sound, World};
-use crate::script::{touched, Common, PathRunner, Script};
+use crate::script::{sin_table, touched, Common, PathRunner, Script};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -56,11 +59,49 @@ const PATHS: [(i32, i32, u32, Option<usize>); 6] = [
     (0xB, 0xE, 0x4F2A00, Some(9)),
 ];
 
+/// The far copies of what moves, and the special each goes with (0x421A2F, 0x421EBC): the
+/// pushable boxes and the three that go up and down.
+const FAR: [(i32, i32); 5] = [(0x15, 8), (0x16, 9), (0x12, 0xF), (0x13, 0x10), (0x14, 0x11)];
+
+/// The hula hoops' creature slots.
+const HOOPS: [usize; 2] = [10, 11];
+
+/// The bicycle wheels: mover, special, and how far each turns a tick (0x4000 a turn).
+const WHEELS: [(i32, i32, i32); 4] = [(1, 7, 0x24), (2, 6, 0x2C), (3, 4, 0x24), (4, 5, 0x2C)];
+
+/// How far in from its place in the level file a shut drawer is (0x62C0, start-up 0x421090).
+const DRAWER_SHUT: f32 = 790.0;
+
+/// 0x420F70: keeps creature `slot`, on the ground, out of a pushable box at `b` (object units): up on its top if
+/// it's nearly there, else 700 level units from its middle.
+fn clear_of_box(slot: usize, b: [i32; 3], cr: &mut Creatures) {
+    let Some(c) = cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.standing) else { return };
+    let (dx, dz) = ((b[0] - c.pos[0]) >> 5, (b[2] - c.pos[2]) >> 5);
+    if c.pos[1] <= b[1] - 0x9000 || dx as i64 * dx as i64 + dz as i64 * dz as i64 >= 700 * 700 {
+        return;
+    }
+    if c.pos[1] < b[1] - 0x8800 {
+        c.pos[1] = b[1] - 0x9000;
+        return;
+    }
+    let a = angle12(dx as f32, dz as f32);
+    c.pos[0] = b[0] - (sin_table(a) * 700 >> 9);
+    c.pos[2] = b[2] - (sin_table(a + 0x400) * 700 >> 9);
+}
+
 pub struct Level7 {
     paths: [PathRunner; 6],
     path_flags: u16,
-    /// 0x52FA0C: the next of list 6's drips.
-    drip_next: usize,
+    /// 0x52FA0C: the next of list 6's balls.
+    ball_next: usize,
+    /// The bicycle wheels' angles (mover +0x30, 0x4000 a turn).
+    wheels: [i32; 4],
+    /// Where pushable box 0 is (object units), for the hoops it stops; and whether each hoop has
+    /// been near the camera since it set off (0x52F9DC / 0x52F9E0).
+    hoop_box: Option<[i32; 3]>,
+    hoop_seen: [bool; 2],
+    /// Where pushable box 1 is (object units), for the crate in its way (0x420F70).
+    crate_box: Option<[i32; 3]>,
     /// The spring (0x52F9C0) and the trampoline's squash (0x52F9EC).
     spring: i32,
     squash: i32,
@@ -89,7 +130,13 @@ impl Level7 {
         for id in [0x1E, 3] {
             specials.set_scale(id, [0x1000, 0, 0x1000]);
         }
-        let _ = world;
+        // The office's three drawers start shut, a lock on each front (they ride out from there).
+        for (m, s, _, _) in PATHS.into_iter().filter(|p| p.3.is_some()) {
+            world.move_mover(m, glam::Vec3::X * DRAWER_SHUT);
+            if let Some(p) = world.mover_pos(m) {
+                specials.set_pos(s, [p.x as i32, p.y as i32, p.z as i32]);
+            }
+        }
         let load = |va: u32| exe.map(|e| PathRunner::load(e, va)).unwrap_or_default();
         Level7 {
             paths: PATHS.map(|p| load(p.2)),
@@ -107,14 +154,19 @@ impl Level7 {
             tip_state: 0,
             tip: 0,
             // 0x503A30: level 7's missing item (1) and gift (bit 2, the rocket boots).
-            drip_next: 0,
+            ball_next: 0,
+            wheels: [0; 4],
+            hoop_box: None,
+            hoop_seen: [false; 2],
+            crate_box: None,
             common: Common { given: [false, false, false, true, false], item: 1, ..Default::default() },
         }
     }
 
-    /// 0x421340: every 0x40 ticks, in one area a drip from list 6's points in turn (0x56, onto
-    /// floor 0, sound 0x74), in another one from a random point of list 7 (0x50).
-    fn drips(&mut self, player: &Player) {
+    /// 0x421340: every 0x40 ticks, in one area a ball rolls out at list 6's points in turn (0x56,
+    /// sound 0x74), in another a basketball drops at a random point of list 7 (0x50); how they
+    /// bounce is `Particles` kinds 0x26 and 0x23.
+    fn balls(&mut self, player: &Player) {
         if !self.common.every(0x40) {
             return;
         }
@@ -123,9 +175,9 @@ impl Level7 {
         if inside(-0x5CF57, -0x36A57, 0x6D7D, 0x5247D)
             && let Some(l) = self.common.story.lists.get(&6).cloned().filter(|l| !l.is_empty())
         {
-            self.drip_next = (self.drip_next + 1) % l.len();
-            let at = l[self.drip_next].map(|v| v << 5);
-            self.common.drops.push((at, 0x56, 0x19, 0, 0));
+            self.ball_next = (self.ball_next + 1) % l.len();
+            let at = l[self.ball_next].map(|v| v << 5);
+            self.common.balls.push((at, 0x56, 0x19, 0));
             self.common.sounds.push((0x74, at));
         }
         if inside(-0x3BB3A, -0x1B73A, -0xA7DD, 0x48FA3)
@@ -133,7 +185,8 @@ impl Level7 {
         {
             let r = (self.common.rand() & 7) as usize;
             let at = l[if r > 5 { r - 6 } else { r } % l.len()].map(|v| v << 5);
-            self.common.spawns.push((at, 0x50, 0x18, 0, None));
+            let turned = (self.common.rand() as i32 & 3) << 10;
+            self.common.balls.push((at, 0x50, 0x18, turned));
         }
     }
 
@@ -142,6 +195,15 @@ impl Level7 {
         let mut texts = vec![crate::script::HAMM_THANKS, crate::script::HAMM_ASK, crate::script::ALL_TOKENS, FINDER_ASK, FINDER_THANKS, EGG_FIRST, EGG_HURRY, EGG_AGAIN, DINO_TEXT];
         texts.extend(POTATO_TEXTS);
         self.load_story(exe, lists, &texts, Some(INFO_TABLE));
+    }
+
+    /// 0x4217E5: the bicycles' four wheels turn all the time, and their movers with them.
+    fn wheels(&mut self, world: &World, specials: &mut Specials) {
+        for (angle, (m, special, spin)) in self.wheels.iter_mut().zip(WHEELS) {
+            *angle = (*angle + spin) & 0x3FFF;
+            world.turn_mover(m, [0, 0, *angle >> 2]);
+            specials.set_angles(special, [0, 0, *angle >> 2]);
+        }
     }
 
     /// The spring (surface 8) and the trampoline (surface 9), as level 1's.
@@ -167,7 +229,7 @@ impl Level7 {
             if self.spring < 0x21 {
                 if self.spring == 7 {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xC00, 0x81E, 3);
+                    player.launch_at(-0xC00, 0x81E, 8);
                 }
             } else {
                 self.spring = -0x20;
@@ -249,7 +311,7 @@ impl Level7 {
                 self.board[0] = -1;
                 if on(10).is_some() {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xA00, 0x81E, 5);
+                    player.launch_at(-0xA00, 0x81E, 32);
                 }
             } else {
                 // The fall speed the bounce just chose is the one that moves it.
@@ -275,7 +337,7 @@ impl Level7 {
                 self.board[1] = self.board[1] * -7 / 8;
                 if on(0xE).is_some() {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
-                    player.launch_at(-0xA00, 0x81E, 4);
+                    player.launch_at(-0xA00, 0x81E, 16);
                 }
             }
         }
@@ -352,9 +414,7 @@ impl Level7 {
 
         if self.ride > 0 && player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == 0) {
             self.tip_state = 1;
-            player.launch(-0xC00, 0xB90);
-            player.vel[0] /= 7;
-            player.vel[2] /= 7;
+            player.launch_at(-0xC00, 0xB90, 7);
             player.sounds.push(Sound {
                 id: 0x1C,
                 voice: false,
@@ -442,6 +502,11 @@ impl Level7 {
                     self.laps = 100;
                     self.race = 0;
                     self.gate_goal = 0;
+                    if self.egg == 1 {
+                        // 0x42248F: too late, the token goes again.
+                        self.hides.push(2);
+                        self.given[2] = false;
+                    }
                 }
             }
         }
@@ -464,6 +529,31 @@ impl Level7 {
         world.set_mover(0x12, self.gate == 0);
         if let Some(h) = specials.home_obj(0x1F) {
             specials.set_pos(0x1F, [h[0] >> 5, (h[1] - self.gate) >> 5, h[2] >> 5]);
+        }
+    }
+
+    /// 0x422112: the two hula hoops (slots 10 and 11) that roll down the toy shop's aisle. They stay
+    /// off its near corner and the big pushable box, which in the aisle sends them back the way
+    /// they came; at the far end, or once left behind, each goes and sets off again later.
+    fn hoops(&mut self, cr: &mut Creatures) {
+        for (slot, seen) in HOOPS.into_iter().zip(&mut self.hoop_seen) {
+            let Some(c) = cr.slots.get_mut(slot).filter(|c| c.id == 29) else { continue };
+            c.pos[0] = c.pos[0].max(-0x79D8F);
+            c.pos[2] = c.pos[2].max(-0x38C8);
+            if let Some(b) = self.hoop_box {
+                let beside = b[0] - 0x4800;
+                if b[2] < 0xAE00 {
+                    c.pos[0] = c.pos[0].min(beside);
+                } else if c.pos[2] > b[2] - 0x9800 && c.pos[0] > beside {
+                    c.pos[2] = b[2] - 0x9800;
+                    c.vel[2] = -0x900;
+                }
+            }
+            *seen |= c.in_reach;
+            if c.health > 0 && *seen && (c.pos[2] > 0x47000 || !c.in_reach) {
+                *seen = false;
+                cr.remove_slot(slot);
+            }
         }
     }
 
@@ -522,12 +612,20 @@ impl std::ops::DerefMut for Level7 {
 }
 
 impl Script for Level7 {
-    fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, _boxes: &Boxes) {
+    fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes) {
+        self.hoop_box = boxes.boxes.first().map(|b| b.pos);
+        self.crate_box = boxes.boxes.get(1).map(|b| b.pos);
         self.clock = self.clock.wrapping_add(1);
-        self.drips(player);
+        self.balls(player);
+        self.wheels(world, specials);
         self.springs(specials, player);
         self.hay_bale(world, specials, player);
         self.skateboards(world, specials, player);
+        // 0x42261D: on the rocket boots he hops off whatever is at this height (the tops of the
+        // ramps).
+        if player.rocket > 0 && player.on_floor && (-0xCFFF..-0xC400).contains(&player.pos_obj()[1]) {
+            player.start_jump(-0x780, JumpPhase::None);
+        }
         self.gate(world, specials);
     }
 
@@ -545,10 +643,17 @@ impl Script for Level7 {
             self.path_flags = flags;
         }
         self.common.story.lists = lists;
-        // The locks can be shot (record state 5).
+        for (far, near) in FAR {
+            if let Some(p) = specials.pos_obj(near) {
+                specials.set_pos(far, p.map(|v| v >> 5));
+            }
+        }
+        // The locks (from 0x421F39): only while his discs are out can they be hit; the laser
+        // bounces off.
+        let state = if cr.discs_out { 5 } else { 4 };
         for l in 7..=9 {
             if let Some(c) = cr.slots.get_mut(l).filter(|c| c.id == 30) {
-                c.rec.state = 5;
+                c.rec.state = state;
             }
         }
         let room = world.room_at(player.pos);
@@ -566,6 +671,16 @@ impl Script for Level7 {
             }
         }
         self.egg_challenge(world, player, cr);
+        self.hoops(cr);
+        // 0x422604: this flying enemy stays no higher than where it started.
+        if let Some(c) = cr.slots.get_mut(27).filter(|c| c.id != 0) {
+            c.pos[1] = c.pos[1].max(c.home[1]);
+        }
+        if let Some(b) = self.crate_box {
+            for slot in 0x13..=0x15 {
+                clear_of_box(slot, b, cr);
+            }
+        }
         let list = if self.item < 1 { 2 } else { 10 };
         // Level 7's gift (0x503A31): the rocket boots.
         self.potato(cr, POTATO, list, POTATO_TEXTS, [0x600, 0xE00], 2);

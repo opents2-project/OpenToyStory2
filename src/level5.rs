@@ -3,7 +3,7 @@
 //! - Eight gliding platforms (0x41E150) in pairs along level.dat lists 0, 5, 2 and 3: each
 //!   heads for the point a parameter t (0x1000 a segment) gives along its list, moving at
 //!   speed × 4 object units a tick, t stepping on as it gets there and wrapping to the start;
-//!   a pair stops while Buzz stands on either.
+//!   a pair stops while Buzz climbs onto either (standing on one, it carries him along).
 //! - Two see-saws (movers 2 / 1, specials 4 / 6, mode 2, ±0x1C0, /1); specials 5 / 7 copy them.
 //! - A trampoline (mover 3).
 //! - Live zip wires (list 62): a spark runs along one every 0x14 ticks; see `Level5::sparks`.
@@ -15,8 +15,10 @@
 //! - The gate (box 2: mover 0x12, specials 2 / 3) holds the crate (box 1) where it is until
 //!   Buzz pushes the gate; it then falls flat (mover 0x13 takes over), with a crash and dust.
 //!
-//! Not ported: the stomp-started machine and the bubbles it blows (specials 0xC / 0xD and
-//! 0x12 / 0x13 carrying poles 0 / 1), underwater fog and sounds.
+//! - The balloons (specials 0xC / 0xD and 0x12 / 0x13, strings poles 0 / 1) and the fan that
+//!   blows them along once its switch (mover 4) is stomped: see `Level5::fan` and `balloon`.
+//!
+//! Not ported: underwater fog and sounds.
 
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
@@ -41,7 +43,7 @@ const HINT: (usize, i16) = (0x22, 0x14);
 const FINDER: (usize, i16) = (0x13, 0x10);
 const CHALLENGE: (usize, i16) = (0x12, 0xE);
 
-/// The gliding platforms: mover, list, specials, speed, starting t; pairs share a stop.
+/// The gliding platforms: mover, list, specials, speed, starting t; pairs stop together.
 const GLIDES: [(i32, i16, i32, i32, i32, i32); 8] = [
     (8, 0, 0x1D, 0x21, 0x60, 0),
     (5, 0, 0x1E, 0x22, 0x60, 0x3C000),
@@ -53,7 +55,42 @@ const GLIDES: [(i32, i16, i32, i32, i32, i32); 8] = [
     (12, 3, 0x18, 0, 0xC0, 0x3C000),
 ];
 
+/// Where a balloon grows (object units), and how far along (x) it bursts.
+const BALLOON: [i32; 3] = [-0xE4433, -0xC5A4, -0xAB32D];
+const BURST: i32 = -0x108D51;
+
+/// A balloon (0x52F910 / 0x52F920): where it is and its speed, object units, and its age: 0
+/// not there, below 0x1000 growing, −1 burst.
+#[derive(Clone, Copy)]
+struct Balloon {
+    pos: [i32; 3],
+    vel: [i32; 2],
+    age: i32,
+}
+
+impl Balloon {
+    fn new(age: i32) -> Balloon {
+        Balloon { pos: BALLOON, vel: [0; 2], age }
+    }
+}
+
+/// The fan: whether it's on (0x52F938 bit 0) and turning back (bit 1), the blades' speed
+/// (0x52F8D0) and angle (0x52F904), the head's angle (0x52F8D4) and speed (0x52F90C), and the
+/// clock it blows balloons by (0x52F8F8).
+#[derive(Default)]
+struct Fan {
+    on: bool,
+    back: bool,
+    spin: i32,
+    blades: i32,
+    head: i32,
+    swing: i32,
+    clock: i32,
+}
+
 pub struct Level5 {
+    fan: Fan,
+    balloons: [Balloon; 2],
     glide: [i32; 8],
     placed: bool,
     saws: [Tilt; 2],
@@ -80,8 +117,13 @@ fn along(list: &[[i32; 3]], t: i32) -> [i32; 3] {
 impl Level5 {
     pub fn new(specials: &mut Specials, world: &World) -> Level5 {
         world.set_mover(0x13, false);
-        let _ = specials;
+        for id in [0xC, 0xD, 0x12, 0x13] {
+            specials.set_scale(id, [0; 3]);
+        }
         Level5 {
+            fan: Fan::default(),
+            // 0x41E390: one is on its way from the start.
+            balloons: [Balloon::new(1), Balloon::new(0)],
             glide: GLIDES.map(|g| g.5),
             placed: false,
             saws: Default::default(),
@@ -148,6 +190,115 @@ impl Level5 {
         specials.turn_from_own(2, [0, 0, self.gate]);
         specials.turn_from_own(3, [0, 0, self.gate]);
         self.gate_speed += 1;
+    }
+
+    /// 0x41E880: the fan. Its switch (mover 4) goes down 0xE10 when stomped, for good. The
+    /// blades speed up to 0x80 a tick and the head swings to and fro; a balloon grows on
+    /// either half of a 0x200-tick clock, if that one isn't out.
+    fn fan(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+        if !self.fan.on {
+            let down = player.on_floor && player.stomp != 0 && player.floor_mover.is_some_and(|(m, n)| m == 4 && n.y < -0.75);
+            if !down {
+                return;
+            }
+            self.fan.on = true;
+            world.move_mover(4, Vec3::Y * (0xE10 as f32 / 32.0));
+            for id in [0x10, 0x11] {
+                specials.set_scale(id, [0x1000, 0x960, 0x1000]);
+            }
+            self.put_out.push((0, 1));
+        }
+        let f = &mut self.fan;
+        f.spin = (f.spin + 1).min(0x80);
+        f.blades = f.blades.wrapping_add(f.spin);
+        // The head speeds up to 0x20 / 8 a tick, and slows down to turn past either end.
+        let to_go = if f.back { f.head > 0x180 } else { f.head < 0x200 };
+        f.swing = if to_go { (f.swing + 1).min(0x20) } else { f.swing - 1 };
+        let way = if f.back { -1 } else { 1 };
+        if f.swing < 0 {
+            f.swing = 0;
+            f.back = !f.back;
+        }
+        f.head += way * (f.swing / 8);
+        for id in [0xA, 0xB] {
+            specials.turn_from_own(id, [0, -f.head, 0]);
+        }
+        specials.turn_from_own(0x14, [0, -f.head, f.blades.wrapping_mul(-2)]);
+        f.clock = (f.clock + 1) & 0x1FF;
+        let due = match f.clock {
+            0x21..0x28 => Some(0),
+            0x121..0x128 => Some(1),
+            _ => None,
+        };
+        if let Some(at) = specials.pos_obj(0xA) {
+            self.sounds.push((0xA3, at));
+        }
+        if let Some(k) = due
+            && self.balloons[k].age == 0
+        {
+            self.balloons[k].age = 1;
+            let at = self.balloons[k].pos;
+            self.sounds.push((0xA0, at));
+        }
+    }
+
+    /// 0x41E880: balloon `k`. It grows, rises to bob about y −0x1D714, and with the fan on is
+    /// blown along −x until it bursts, dropping Buzz if he's on its string. He can catch the
+    /// string once it's up, if he has stood on something since he last did.
+    fn balloon(&mut self, specials: &mut Specials, player: &mut Player, k: usize) {
+        let blown = self.fan.on;
+        let b = &mut self.balloons[k];
+        let ids = [[0xC, 0xD], [0x12, 0x13]][k];
+        if player.coyote != 0 {
+            player.set_pole_kind(k, 0);
+        }
+        if b.age == 0 {
+            player.set_pole_kind(k, 3);
+            return;
+        }
+        if b.age < 0 {
+            *b = Balloon::new(0);
+            for id in ids {
+                specials.set_scale(id, [0; 3]);
+            }
+            player.set_pole_kind(k, 3);
+            player.drop_pole(k);
+            return;
+        }
+        let wide = 0x1000 + crate::script::sin_table(b.age * 3) / 0x100;
+        b.age += 0x20;
+        let tall = b.age.min(0x1000);
+        let mut size = [tall * wide / 0x1000, tall, tall * wide / 0x1000];
+        if b.age < 0x1000 || b.pos[1] > -0xECB4 {
+            player.set_pole_kind(k, 3);
+        }
+        if b.age >= 0x1000 {
+            b.vel[1] = if b.pos[1] > -0x1D714 { (b.vel[1] - 0x10).max(-0x200) } else { (b.vel[1] + 0x10).min(0x200) };
+            if blown && (b.pos[1] + 0x1CCF0).abs() < 0x4E20 {
+                b.vel[0] = (b.vel[0] - 0x10).max(-0x2BC);
+            }
+            b.pos[0] += b.vel[0];
+            b.pos[1] += b.vel[1];
+        }
+        let (at, turn) = (b.pos, crate::script::sin_table(b.age) / 0x80);
+        if at[0] < BURST {
+            size = [0x157C; 3];
+            b.age = -1;
+        }
+        for id in ids {
+            specials.set_scale(id, size);
+            specials.turn_from_own(id, [0, turn, 0]);
+            specials.set_pos(id, at.map(|v| v >> 5));
+        }
+        if b.age < 0 {
+            self.sounds.push((0xB, at));
+        }
+        if player.climb > 0 && player.pole_held() == Some(k) {
+            player.set_pole_kind(k, 3);
+        }
+        if let Some(p) = player.pole(k) {
+            player.carry_pole(k, [at[0], at[1] + p.length, at[2]]);
+        }
     }
 
     /// 0x41E880: the zip wires are live. Every 0x14 ticks a spark (particle 0x4C, life 0x80,
@@ -314,9 +465,10 @@ impl Script for Level5 {
             }
             world.clear_motion();
         }
-        let on = player.floor_mover.filter(|_| player.on_floor).map(|(m, _)| m);
+        // Only climbing onto one holds its pair still (0x559E80), as on level 4.
+        let climbing = player.mantle_mover;
         for pair in [[0, 1], [2, 3], [4, 5], [6, 7]] {
-            if pair.iter().any(|&k| on == Some(GLIDES[k].0)) {
+            if pair.iter().any(|&k| climbing == Some(GLIDES[k].0)) {
                 continue;
             }
             for k in pair {
@@ -330,6 +482,10 @@ impl Script for Level5 {
         }
         if let Some(a) = specials.angles(6) {
             specials.turn_from_own(7, a);
+        }
+        self.fan(world, specials, player);
+        for k in 0..2 {
+            self.balloon(specials, player, k);
         }
         // The trampoline (mover 3), as level 1's.
         if player.on_floor

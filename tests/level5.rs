@@ -4,7 +4,7 @@ use glam::Vec3;
 use std::{env, fs, path::PathBuf};
 use ts2::creatures::Creatures;
 use ts2::formats::{exe, leveldat, ngn, packets, terrain};
-use ts2::game::{Player, World};
+use ts2::game::{Input, Player, World};
 use ts2::script::Script;
 
 struct L2 {
@@ -50,6 +50,31 @@ fn platforms_glide() {
     }
     eprintln!("furthest: {far:?}");
     assert!(far.iter().all(|&d| d > 100.0));
+}
+
+/// Standing on a gliding platform it carries on; only climbing onto one holds its pair still
+/// (0x559E80, 0x41E880).
+#[test]
+fn platforms_glide_with_buzz_on_them() {
+    let run = |climbing: bool| {
+        let mut l = load()?;
+        let mut p = Player::new(Vec3::new(0.0, -100000.0, 0.0));
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        let place = |l: &L2| [8, 5, 6].map(|m| l.world.mover_pos(m).unwrap());
+        let start = place(&l);
+        for _ in 0..100 {
+            p.on_floor = true;
+            p.floor_mover = Some((8, Vec3::NEG_Y));
+            p.mantle_mover = climbing.then_some(8);
+            l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        }
+        let end = place(&l);
+        Some([0, 1, 2].map(|k| end[k].distance(start[k])))
+    };
+    let Some(standing) = run(false) else { return };
+    let climbing = run(true).unwrap();
+    assert!(standing.iter().all(|&d| d > 1000.0), "standing on it, all go on: {standing:?}");
+    assert!(climbing[0] == 0.0 && climbing[1] == 0.0 && climbing[2] > 1000.0, "climbing on, its pair waits: {climbing:?}");
 }
 
 /// In room 2 the clown's challenge starts; after it the bar shows.
@@ -162,4 +187,73 @@ fn the_gate_falls_when_pushed_and_holds_the_crate_till_then() {
     push(&mut l, 2, 120);
     let fallen = l.specials.angles(2).unwrap();
     assert_eq!((fallen[2] - standing.unwrap()[2]) & 0xFFF, 0x400, "a quarter turn");
+}
+
+/// 0x41E880: stomping the switch starts the fan, which blows the balloons along; Buzz hangs on
+/// one's string until it bursts by the fourth token.
+#[test]
+fn a_balloon_carries_buzz_to_the_token() {
+    let Some(mut l) = load() else { return };
+    let lists = leveldat::parse(&fs::read(PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level05/level.dat")).unwrap()).unwrap();
+    let mut p = Player::new(Vec3::new(-29217.0, -4000.0, -21913.0));
+    p.set_poles(leveldat::poles(&lists));
+    let still = p.pole(0).unwrap().pos[0];
+    for _ in 0..600 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    }
+    assert!((p.pole(0).unwrap().pos[0] - still).abs() < 64, "nothing blows it yet");
+    let switch = l.world.mover_pos(4).unwrap();
+    (p.on_floor, p.stomp, p.coyote) = (true, 1, 6);
+    p.floor_mover = Some((4, -Vec3::Y));
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    assert_eq!(l.world.mover_pos(4).unwrap() - switch, Vec3::Y * 112.5, "the switch goes down");
+    (p.on_floor, p.stomp, p.floor_mover) = (false, 0, None);
+    // Up in the air with the string in reach.
+    let mut held = 0;
+    for _ in 0..2000 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        let string = p.pole(0).unwrap();
+        if held == 0 {
+            p.pos = Vec3::from(string.pos.map(|v| v as f32 / 32.0)) - Vec3::Y * (string.length / 64) as f32;
+            p.vel = Vec3::ZERO.to_array().map(|v| v as i32);
+        }
+        p.tick_pad(&l.world, [0.0, 0.0], 0, false, false, false);
+        if p.climb > 0 {
+            held += 1;
+        } else if held > 0 {
+            break;
+        }
+    }
+    eprintln!("held for {held} ticks, dropped at {:?}", p.pos);
+    assert!(held > 60 && p.climb <= 0, "carried, then dropped");
+    let token = Vec3::new(-33855.0, -2843.0, -22158.0);
+    assert!((p.pos - token).length() < 1500.0, "by the token: {:?}", p.pos);
+}
+
+/// The roof line that ends right at the level's outer wall lets him go in front of it: whichever
+/// way he steers off it, he comes down on something. (He could go on out of the level.)
+#[test]
+fn the_roof_line_doesnt_end_outside() {
+    let Some(l) = load() else { return };
+    let dir = PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap()).join("data/level05");
+    let lists = leveldat::parse(&fs::read(dir.join("level.dat")).unwrap()).unwrap();
+    let zips = leveldat::segments(&lists, leveldat::ZIP_LINES);
+    let [a, b] = zips[4].map(|e| Vec3::from(e.map(|v| v as f32 / 32.0)));
+    for k in 0..16 {
+        let mut p = Player::new(a.lerp(b, 0.7) + Vec3::Y * 480.0);
+        p.set_ledges(Vec::new(), zips.clone());
+        let way = std::f32::consts::TAU * k as f32 / 16.0;
+        let (mut rode, mut down) = (0, false);
+        for _ in 0..900 {
+            // (Steering all along: on the line it does nothing.)
+            p.run_ticks(&l.world, Input { move_xz: [way.sin(), way.cos()], ..Default::default() }, 1, &mut |_, _| {});
+            rode += (p.zip == 2) as usize;
+            down |= rode > 0 && p.zip == 0 && p.on_floor;
+            if down || p.dying > 0 {
+                break;
+            }
+        }
+        assert!(rode > 20, "heading {k}: only {rode} ticks on the line");
+        assert!(down, "heading {k}: fell out of the level, at {:.0?}", p.pos);
+    }
 }
