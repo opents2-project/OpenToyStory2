@@ -567,6 +567,51 @@ impl Particles {
                 p.size[1] = p.size[0];
                 7
             }
+            0x23 => {
+                // A basketball (level 7's hoops): longer the faster it falls, whichever way up
+                // it's turned, and it bounces on the ground (height 0) with three quarters of
+                // its speed (sound 0x71). Its shadow (0x54F098) isn't drawn.
+                p.floor = Some(0);
+                let v = p.vel[1] >> 6;
+                p.size = if p.angle & 0x400 != 0 { [0xFA - v, 0xFA + v] } else { [0xFA + v, 0xFA - v] };
+                self.bounce(p, 3, 4);
+                0
+            }
+            0x24 => {
+                // The hover boots' jets: one under each foot (which: its spin's sign), sinking
+                // and spreading as they fade.
+                let (b, f) = buzz;
+                let side = if p.spin < 0 { -1 } else { 1 };
+                p.pos = [
+                    b[0] + side * (sin14(f + 0x400) / 10),
+                    b[1] + (0x18 - p.life) * 0x120,
+                    b[2] + side * (sin14(f - 0x800) / 10),
+                ];
+                p.size = [p.size[0] + 4; 2];
+                1
+            }
+            0x26 => {
+                // A ball rolled out across level 7's toy shop: high enough at the far side it
+                // lands on the shelf there, else it bounces off its front, and back off the wall
+                // it came from; bounces with half its speed (sound 0x71).
+                if p.vel[0] > 0 {
+                    if p.pos[0] > -0x36A57 {
+                        p.floor = Some(1);
+                    } else if p.pos[0] > -0x42754 && p.floor == Some(0) {
+                        if p.pos[1] < -0xAAF7 {
+                            p.floor = Some(-0xAAF7);
+                        } else {
+                            p.pos[0] = -0x42754;
+                            p.vel[0] = -p.vel[0];
+                        }
+                    }
+                } else if p.pos[0] < -0x5AA13 {
+                    p.pos[0] = -0x5AA13;
+                    p.vel[0] = -p.vel[0];
+                }
+                self.bounce(p, 1, 2);
+                0
+            }
             0x25 => {
                 p.size[0] = (p.size[0] - grow).max(1);
                 p.size[1] = p.size[0] / 2;
@@ -859,6 +904,18 @@ impl Particles {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Back up off its floor with `num` / `den` of its speed.
+    fn bounce(&mut self, p: &mut Particle, num: i32, den: i32) {
+        let floor = p.floor.unwrap_or(0) - p.size[1] * 0x20;
+        if p.pos[1] > floor {
+            p.pos[1] = floor;
+            if p.vel[1] > 0 {
+                p.vel[1] = -p.vel[1] * num / den;
+            }
+            self.events.push(Event::Sound(0x71, p.pos));
         }
     }
 

@@ -736,13 +736,13 @@ impl World {
     /// Earliest contact of a sphere of radius `r` moving from `p0` by `d` (the sweep 0x481FB0
     /// runs for each polygon: its face, then its edges as cylinders and corners as spheres).
     pub fn sweep(&self, p0: Vec3, d: Vec3, r: f32) -> Option<Hit> {
-        self.sweep_in(p0, d, r, None, 0)
+        self.sweep_in(p0, d, r, None, 0, None)
     }
 
     /// As `sweep` for the camera (0x48C860 / 0x48D530 with their camera argument): objects
     /// flagged 0x200 don't stop it.
     pub fn camera_sweep(&self, p0: Vec3, d: Vec3, r: f32) -> Option<Hit> {
-        self.sweep_in(p0, d, r, None, 0x200)
+        self.sweep_in(p0, d, r, None, 0x200, None)
     }
 
     /// 0x48D530 → 0x48C030 (and 0x4882F0 for boundary walls), the camera's look at Buzz: a thin
@@ -785,8 +785,9 @@ impl World {
     }
 
     /// As `sweep`, against one object's triangles only (no boundary walls) when `only`, and
-    /// skipping objects with any flag in `skip`.
-    fn sweep_in(&self, p0: Vec3, d: Vec3, r: f32, only: Option<usize>, skip: u16) -> Option<Hit> {
+    /// skipping objects with any flag in `skip`. `aboard`: the mover he's carried by isn't in his
+    /// way, nor are the boundary walls.
+    fn sweep_in(&self, p0: Vec3, d: Vec3, r: f32, only: Option<usize>, skip: u16, aboard: Option<i32>) -> Option<Hit> {
         let p1 = p0 + d;
         let reach = Vec3::splat(r + 2.0);
         let mut best: Option<Hit> = None;
@@ -802,6 +803,9 @@ impl World {
                 continue;
             }
             let mover = self.mover_of(&t);
+            if aboard.is_some() && mover == aboard {
+                continue;
+            }
             let surface = self.objects.get(t.obj as usize).map(|o| o.flags as u8).filter(|&f| f != 0xFF);
             let lo = t.a.min(t.b).min(t.c) - reach;
             let hi = t.a.max(t.b).max(t.c) + reach;
@@ -837,13 +841,36 @@ impl World {
             }
         }
         let (lo, hi) = (p0.min(p1) - reach, p0.max(p1) + reach);
-        for &[a, b] in self.bounds.iter().filter(|_| only.is_none()) {
+        for &[a, b] in self.bounds.iter().filter(|_| only.is_none() && aboard.is_none()) {
             if a[0].max(b[0]) < lo.x || a[0].min(b[0]) > hi.x || a[1].max(b[1]) < lo.z || a[1].min(b[1]) > hi.z {
                 continue;
             }
             keep(sweep_boundary(p0, d, a, b, r));
         }
         best
+    }
+
+    /// How far mover `m`, moving by `by`, takes a body at `p` standing on it: along a wall that's
+    /// in the way across, not through it.
+    fn carry_by(&self, m: i32, p: Vec3, by: Vec3, r: f32) -> Vec3 {
+        let (mut at, mut rest) = (p, by.with_y(0.0));
+        for _ in 0..PASSES {
+            let len = rest.length();
+            if len < 1e-3 {
+                break;
+            }
+            // (Only what stands up in front of him: not a floor he passes over.)
+            let Some(h) = self.sweep_in(at, rest, r, None, 0, Some(m)).filter(|h| h.normal.y.abs() < 0.5) else {
+                at += rest;
+                break;
+            };
+            let s = (h.t - SKIN / len).max(0.0);
+            at += rest * s;
+            let n = h.normal.with_y(0.0).normalize_or_zero();
+            let left = rest * (1.0 - s);
+            rest = left - n * left.dot(n).min(0.0);
+        }
+        at - p + Vec3::Y * by.y
     }
 
     /// Where a centre that a tick took from `from` to `to` ends: a boundary wall it started in
@@ -1128,6 +1155,15 @@ pub enum JumpPhase {
     DoubleReleased,
 }
 
+/// A particle Buzz makes: where (object units) and its type, then
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// a spawn mode (0x40FDF0) and an angle,
+    Thrown([i32; 3], u8, usize, i32),
+    /// or one that stays where it is, with an angle and a spin (0x40FAE0).
+    Still([i32; 3], u8, i32, i32),
+}
+
 #[derive(Debug, Clone)]
 pub struct Player {
     /// Feet position, game space, level units.
@@ -1214,7 +1250,7 @@ pub struct Player {
     look_latch: bool,
     /// Particles to make (position in object units, type, spawn mode, angle), drained by the
     /// caller: the spin's rings (0x434EB0).
-    pub effects: Vec<([i32; 3], u8, usize, i32)>,
+    pub effects: Vec<Effect>,
     /// Ticks until Buzz may say an idle line again (0x50A0BC) and the last line (0x50A0B0).
     voice_timer: i32,
     last_voice: u16,
@@ -1691,21 +1727,21 @@ impl Player {
                 Some(0) => {
                     self.footprints = 0xB4 << 16 | 1;
                     for _ in 0..4 {
-                        self.effects.push((at, 0x1E, 4, 0));
+                        self.effects.push(Effect::Thrown(at, 0x1E, 4, 0));
                     }
                 }
                 Some(4) => {
                     self.footprints = 0xB4 << 16 | 2;
-                    self.effects.push((at, 0x1C, 2, 0));
+                    self.effects.push(Effect::Thrown(at, 0x1C, 2, 0));
                 }
                 Some(5) => {
                     self.footprints = 0xB4 << 16 | 3;
                     for _ in 0..4 {
-                        self.effects.push((at, 0x1D, 4, 0));
+                        self.effects.push(Effect::Thrown(at, 0x1D, 4, 0));
                     }
                 }
                 None | Some(0xD) if self.footprints > 0 => {
-                    self.effects.push((at, 0x1E + kind as u8, 2, (-f - 0x400) & 0xFFF));
+                    self.effects.push(Effect::Thrown(at, 0x1E + kind as u8, 2, (-f - 0x400) & 0xFFF));
                 }
                 _ => {}
             }
@@ -1887,8 +1923,11 @@ impl Player {
             };
             if emit {
                 let at = self.pos_obj();
-                self.effects.push((at, 0x51 + jet, 0, 0x80));
-                self.effects.push((at, 0x51 + jet, 0, -0x80));
+                // Still, a pair turning opposite ways, each pair further round than the last (the
+                // tick counter 0x52AD62 << 7).
+                let angle = (600 - self.hover) << 7;
+                self.effects.push(Effect::Still(at, 0x51 + jet, angle, 0x80));
+                self.effects.push(Effect::Still(at, 0x51 + jet, -angle, -0x80));
             }
         }
         self.sound(0x50);
@@ -2329,7 +2368,10 @@ impl Player {
             && let Some((m, _)) = self.floor_mover
         {
             let by = world.mover_motion(m);
-            let mut to = self.pos + by;
+            // Deviation: the original adds this whole and lets the next sweep push him back out of
+            // what he's taken into. Here a wall stops him and the mover goes on under him (level
+            // 7's office drawers, sliding shut, took him inside the cabinet).
+            let mut to = self.pos + world.carry_by(m, self.pos - Vec3::Y * BODY_LIFT, by, BODY_RADIUS);
             // Deviation: the original adds this without a sweep, so a box that drifts a little
             // as it rises (level 7's stockroom) could take him behind a boundary wall he leans
             // on. One that really goes somewhere still takes him along.
@@ -2582,8 +2624,8 @@ impl Player {
             world.shake.set(0x28);
             let p = self.pos_obj();
             let at = [p[0], p[1] - 0x400, p[2]];
-            self.effects.push((at, 0x12, 0xB, 0));
-            self.effects.push((at, 0x13, 0xC, 0));
+            self.effects.push(Effect::Thrown(at, 0x12, 0xB, 0));
+            self.effects.push(Effect::Thrown(at, 0x13, 0xC, 0));
             self.sound(0xF);
         }
         0
@@ -2992,7 +3034,7 @@ impl Player {
                 if len < 1e-3 {
                     break;
                 }
-                let Some(h) = world.sweep_in(at, rest, BODY_RADIUS, Some(m.obj), 0) else {
+                let Some(h) = world.sweep_in(at, rest, BODY_RADIUS, Some(m.obj), 0, None) else {
                     at += rest;
                     break;
                 };
@@ -3082,7 +3124,7 @@ impl Player {
             // Rings rising round him (types 0x16/0x17), turned by the tick.
             if self.spin > 0x14 {
                 let r = self.next_random().unwrap_or(0);
-                self.effects.push((self.pos_obj(), 0x16 + (r & 1), 2, ((-self.spin) & 0xF) << 7));
+                self.effects.push(Effect::Thrown(self.pos_obj(), 0x16 + (r & 1), 2, ((-self.spin) & 0xF) << 7));
             }
         }
         if pressed && self.coyote != 0 && !self.busy() && self.charge == 0 && self.spin == 0 && self.skid == 0 {
@@ -3105,7 +3147,7 @@ impl Player {
                 self.sound(0x26);
                 let r = self.next_random().unwrap_or(0);
                 let p = self.pos_obj();
-                self.effects.push(([p[0], p[1] - 0x3000, p[2]], 0x14 + (r & 1), 2, ((-self.charge) & 0xF) * 0xC0));
+                self.effects.push(Effect::Thrown([p[0], p[1] - 0x3000, p[2]], 0x14 + (r & 1), 2, ((-self.charge) & 0xF) * 0xC0));
             } else if was_spinning {
                 self.sound(0x18);
             }
