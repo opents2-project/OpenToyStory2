@@ -798,6 +798,8 @@ impl World {
                 best = Some(h);
             }
         };
+        // Contacts with edges further round than their face's limit below: the hit and the face.
+        let mut round: Vec<(Hit, Vec3)> = Vec::new();
         for t in self.candidates(p0.min(p1) - reach, p0.max(p1) + reach) {
             if only.is_some_and(|o| o != t.obj as usize) || (skip != 0 && self.objects.get(t.obj as usize).is_some_and(|o| o.flags & skip != 0)) {
                 continue;
@@ -827,10 +829,23 @@ impl World {
                 }
                 // Edges and corners only near the plane, as the original limits them.
                 let near = (d0 < 8.0 || d1 < 8.0) && (d0 >= -8.0 - r / 2.0 || d1 >= -8.0 - r / 2.0);
+                // 0x4813B0 / 0x481D00 take any motion, but a contact must come from this
+                // face's front (−0x80000 against normals of 2^14 × 2^14).
+                let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
+                // Deviation: that limit reaches some 64° round an edge from each of its faces, so
+                // where two meet in a sharp wedge there's a gap between them that neither holds,
+                // and he sinks past the edge into both (off the lip of a slide in level 10, and
+                // out of the level). An edge both faces see from their front holds there too.
+                if !near && mover.is_none() && (d0 < 8.0 || d1 < 8.0) && d0.max(d1) >= -r {
+                    for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+                        let Some(h) = sweep_edge(p0, d, e0, e1, r, 1.0, true).filter(front) else { continue };
+                        if round.iter().any(|(g, m)| m.dot(n) < 0.0 && (g.t - h.t).abs() < 1e-3 && g.normal.dot(h.normal) > 0.9999) {
+                            keep(Some(Hit { mover, surface, ..h }));
+                        }
+                        round.push((h, n));
+                    }
+                }
                 if near {
-                    // 0x4813B0 / 0x481D00 take any motion, but a contact must come from this
-                    // face's front (−0x80000 against normals of 2^14 × 2^14).
-                    let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
                     for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
                         keep(sweep_edge(p0, d, e0, e1, r, 1.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
@@ -3805,6 +3820,46 @@ mod tests {
         assert_eq!((hit.t, hit.normal), (0.0, Vec3::Z));
         assert!(sweep(-6624.0005, [-3.78125, 6.03125]).is_none(), "and lets him leave");
         assert!(sweep(-6640.0, [0.0, -6.0]).is_none(), "from behind it isn't there, as in the original");
+    }
+
+    /// The edge where two faces meet in a sharp wedge (a slide's lip over a wall) holds him all
+    /// the way round: dropped anywhere beside it he never gets into the wedge.
+    #[test]
+    fn a_sharp_edge_holds_all_the_way_round() {
+        // The top slopes down towards -z at 45°, the wall under its lip faces +z.
+        let (l, r) = (Vec3::X * -2000.0, Vec3::X * 2000.0);
+        let (foot, base) = (Vec3::new(0.0, 3000.0, -3000.0), Vec3::Y * 3000.0);
+        let mut tris = vec![[l, foot + r, r], [l, foot + l, foot + r], [l, r, base + r], [l, base + r, base + l]];
+        for t in &mut tris {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let out = if t.iter().any(|v| v.z < 0.0) { Vec3::new(0.0, -1.0, -1.0) } else { Vec3::Z };
+            if n.dot(out) < 0.0 {
+                t.swap(1, 2);
+            }
+        }
+        // (Whichever way round the engine winds them.)
+        let flipped = World::from_triangles(tris.iter().map(|t| [t[0], t[2], t[1]]).collect());
+        let world = World::from_triangles(tris);
+        let world = if world.sweep(Vec3::new(0.0, 1500.0, 500.0), Vec3::Z * -1000.0, BODY_RADIUS).is_some() { world } else { flipped };
+        for z in (0..125).step_by(3) {
+            let mut c = Vec3::new(0.0, -300.0, z as f32);
+            for _ in 0..200 {
+                let d = Vec3::Y * 20.0;
+                let Some(h) = world.sweep(c, d, BODY_RADIUS) else {
+                    c += d;
+                    continue;
+                };
+                let s = (h.t - SKIN / 20.0).max(0.0);
+                c += d * s + if h.depth > 0.0 { h.normal * (h.depth + SKIN) } else { clearance(&h, s, d) };
+                let rest = d * (1.0 - s);
+                c += rest - h.normal * rest.dot(h.normal).min(0.0);
+            }
+            let slope = (c.y + c.z) * -std::f32::consts::FRAC_1_SQRT_2;
+            let clear = BODY_RADIUS - 10.0;
+            // Below the lip, clear of the wall; above it, of the slope or the edge itself.
+            let held = if c.y > 0.0 { c.z > clear } else { slope > clear || c.z >= 0.0 && c.y.hypot(c.z) > clear };
+            assert!(held, "dropped {z} beyond the lip he ends inside it, at {c:?}");
+        }
     }
 
     /// Running into something beside a boundary wall doesn't nudge him behind it, from where he

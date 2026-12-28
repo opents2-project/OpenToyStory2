@@ -22,8 +22,6 @@
 //!   floor starts it; the arena fans run on a random cycle.
 //!
 //! - The mice on walls and the ceiling (0x425A80, `Creatures::wall_mice`).
-//!
-//! Not ported: the lights (list 13, 0x44F200).
 
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
