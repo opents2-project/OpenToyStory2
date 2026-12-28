@@ -143,3 +143,70 @@ fn conkers_fall_and_splat() {
     assert!(p.slots.iter().any(|q| q.life > 0 && q.typ == 0x1E), "green drops");
     assert!(p.events.iter().any(|e| matches!(e, ts2::particles::Event::Sound(0x4A, _))), "the splat");
 }
+
+/// Level 7's balls bounce: a basketball under a hoop three quarters as fast each time, squashing
+/// back to round; a ball rolled across the toy shop off the far shelf's front and back.
+#[test]
+fn level_7_balls_bounce() {
+    let Some(dir) = env::var_os("TS2_GAME_DIR").map(PathBuf::from) else { return };
+    let e = Exe::parse(fs::read(dir.join("toy2.exe")).unwrap()).unwrap();
+    let world = ts2::game::World::from_triangles(Vec::new());
+    let mut p = Particles::new(Some(&e), fs::read(dir.join("data/rand.dat")).unwrap());
+    let feet = ([0; 3], 0);
+    let at = [-6429 * 32, -2601 * 32, 9247 * 32];
+    p.camera = at;
+    let k = p.spawn(at, 0x50, 0x18).unwrap();
+    let (mut tops, mut top, mut stretched) = (Vec::new(), i32::MAX, false);
+    while p.slots[k].life > 1 {
+        p.tick(&world, feet);
+        let q = p.slots[k];
+        assert!(q.pos[1] + q.size[1] * 32 <= 0, "through the floor: {q:?}");
+        stretched |= q.size[0] != q.size[1];
+        top = top.min(q.pos[1]);
+        if p.events.drain(..).any(|ev| matches!(ev, ts2::particles::Event::Sound(0x71, _))) {
+            // (Rounding out as it leaves the ground it touches it again.)
+            if top < -300 * 32 {
+                tops.push(top / 32);
+            }
+            top = i32::MAX;
+        }
+    }
+    eprintln!("basketball tops {tops:?}");
+    assert!(stretched && tops.len() >= 3 && tops.windows(2).all(|w| w[1] > w[0]), "bounces lower each time: {tops:?}");
+
+    let at = [-11650 * 32, -450 * 32, 2800 * 32];
+    p.camera = at;
+    let k = p.spawn(at, 0x56, 0x19).unwrap();
+    p.slots[k].floor = Some(0);
+    let (mut bounces, mut far, mut back) = (0, i32::MIN, false);
+    while p.slots[k].life > 1 {
+        p.tick(&world, feet);
+        far = far.max(p.slots[k].pos[0] / 32);
+        back |= p.slots[k].vel[0] < 0;
+        bounces += p.events.drain(..).filter(|ev| matches!(ev, ts2::particles::Event::Sound(0x71, _))).count();
+    }
+    eprintln!("rolled ball: {bounces} bounces, got to {far}, back {back}");
+    assert!(bounces > 0 && back && far <= -8506);
+}
+
+/// The hover boots' jets stay under his feet, one each side, sinking and spreading.
+#[test]
+fn hover_jets_stay_under_his_feet() {
+    let Some(dir) = env::var_os("TS2_GAME_DIR").map(PathBuf::from) else { return };
+    let e = Exe::parse(fs::read(dir.join("toy2.exe")).unwrap()).unwrap();
+    let world = ts2::game::World::from_triangles(Vec::new());
+    let mut p = Particles::new(Some(&e), fs::read(dir.join("data/rand.dat")).unwrap());
+    let pair = [0x80, -0x80].map(|spin| p.create([0; 3], [0; 3], 0, 0, spin, 0x51).unwrap());
+    let mut last = pair.map(|k| p.slots[k]);
+    for t in 1..20 {
+        let feet = [t * 100, -t * 50, 0];
+        p.tick(&world, (feet, 0));
+        let now = pair.map(|k| p.slots[k]);
+        for (n, l) in now.iter().zip(&last) {
+            assert!((n.pos[0] - feet[0]).abs() < 60 * 32 && n.pos[1] >= feet[1] && n.size[0] > l.size[0], "{n:?} at {feet:?}");
+        }
+        assert_eq!(now[0].pos[0] - feet[0], feet[0] - now[1].pos[0], "one each side");
+        assert_ne!(now[0].pos[0], now[1].pos[0]);
+        last = now;
+    }
+}

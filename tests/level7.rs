@@ -392,3 +392,84 @@ fn a_rising_box_doesnt_carry_him_behind_the_wall() {
     }
     assert!(high < top - 2000.0, "the box took him up: {top} to {high}");
 }
+
+/// Standing on an office drawer as it slides shut, he's stopped by the front of the cabinet, not
+/// taken inside it.
+#[test]
+fn a_closing_drawer_doesnt_take_him_into_the_cabinet() {
+    for (mover, top, z) in [(13, -2449.0, 12749.0), (12, -2449.0, 14749.0), (11, -3199.0, 16749.0)] {
+        let Some(mut l) = load() else { return };
+        for s in 7..=9 {
+            (l.cr.slots[s].health, l.cr.slots[s].respawn) = (0, i32::MAX);
+        }
+        let mut p = Player::new(Vec3::new(4300.0, -40.0, 14000.0));
+        let (mut x, mut ridden) = (l.world.mover_pos(mover).unwrap().x, 0);
+        // Put on it, by the cabinet, each time it's all the way out, and left alone.
+        let mut out = false;
+        for t in 0..6000 {
+            p.update_with(&l.world, Input::default(), 1.0 / 60.0, &mut |p, w| l.script.step(w, &mut l.specials, p, &l.boxes));
+            l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+            l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+            let now = l.world.mover_pos(mover).unwrap().x;
+            let closing = now > x + 1.0;
+            if closing && !out {
+                p = Player::new(Vec3::new(6050.0, top - 20.0, z));
+            }
+            out = closing;
+            x = now;
+            if closing && p.on_floor && p.floor_mover.is_some_and(|m| m.0 == mover) {
+                ridden += 1;
+            }
+            assert!(p.pos.x < 6126.0 || p.pos.y < -3990.0, "drawer {mover} took him into the cabinet: {:?} at tick {t}", p.pos);
+        }
+        eprintln!("drawer {mover}: rode it shut for {ridden} ticks, ended at {:?}", p.pos);
+        assert!(ridden > 20, "he never rode drawer {mover}");
+    }
+}
+
+/// The bicycles' wheels turn, drawn and solid alike.
+#[test]
+fn the_bicycle_wheels_turn() {
+    let Some(mut l) = load() else { return };
+    let mut p = Player::new(Vec3::new(-4001.0, -8.0, -10388.0));
+    for _ in 0..100 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    }
+    for (special, spin) in [(7, 0x24), (6, 0x2C), (4, 0x24), (5, 0x2C)] {
+        assert_eq!(l.specials.angles(special), Some([0, 0, (spin * 100 & 0x3FFF) >> 2]), "wheel {special}");
+    }
+}
+
+/// The two hula hoops roll down the aisle again and again: at the far end each goes, and sets
+/// off again a little later. The big box pushed into the aisle turns them back.
+#[test]
+fn the_hula_hoops_keep_rolling() {
+    let Some(mut l) = load() else { return };
+    l.cr.always_active = true;
+    let mut p = Player::new(Vec3::new(-14600.0, -8.0, 4500.0));
+    let (mut starts, mut last) = ([0; 2], [0; 2]);
+    for _ in 0..2400 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        for k in 0..2 {
+            let z = l.cr.slots[10 + k].pos[2] / 32;
+            starts[k] += (z < last[k] - 3000) as i32;
+            last[k] = z;
+            assert!(z < 9200, "hoop {k} at {z}");
+        }
+    }
+    eprintln!("the hoops started again {starts:?} times");
+    assert!(starts.iter().all(|&n| n >= 3), "they stop rolling: {starts:?}");
+    l.boxes.boxes[0].pos = [-14200 * 32, 0, 5000 * 32];
+    let mut back = false;
+    for _ in 0..1200 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        let c = &l.cr.slots[10];
+        back |= c.vel[2] < 0;
+        assert!(c.health == 0 || c.pos[2] <= (5000 - 1216) * 32, "through the box: {:?}", c.pos);
+    }
+    assert!(back, "the box doesn't turn them back");
+}

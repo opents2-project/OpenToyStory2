@@ -67,6 +67,8 @@ pub struct Common {
     /// Particles that settle on a floor the script picked: where, type, mode, spin, floor
     /// (object units).
     pub drops: Vec<([i32; 3], u8, usize, i32, i32)>,
+    /// Balls that bounce on the ground, at height 0: where, type, mode and angle.
+    pub balls: Vec<([i32; 3], u8, usize, i32)>,
     /// Fully specified particles (0x40FAE0) given their own life (+0x24).
     pub lasting: Vec<(ParticleRequest, i32)>,
     /// Particles by type and mode (0x40FDF0) then given a velocity (+0x0C, stored as is)

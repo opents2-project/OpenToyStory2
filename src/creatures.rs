@@ -1755,6 +1755,13 @@ impl Creatures {
         c.timer = 0;
     }
 
+    /// 0x405D20 mode 2 on slot `i`: gone without a trace, and back at its start later.
+    pub fn remove_slot(&mut self, i: usize) {
+        let Some(mut c) = self.slots.get(i).cloned() else { return };
+        self.remove(&mut c);
+        self.slots[i] = c;
+    }
+
     /// 0x405D20 mode 1 on slot `i`: its death (animation, coin, burst).
     pub fn kill_slot(&mut self, i: usize) {
         let Some(mut c) = self.slots.get(i).cloned() else { return };

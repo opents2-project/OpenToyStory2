@@ -2977,9 +2977,16 @@ impl Viewer {
                 }
                 cr.sounds.extend(sounds);
             }
-            for (at, t, m, angle) in player.effects.drain(..) {
-                if let Some(k) = self.particles.spawn(at, t, m) {
-                    self.particles.slots[k].angle = angle & 0xFFF;
+            for e in player.effects.drain(..) {
+                match e {
+                    ts2::game::Effect::Thrown(at, t, m, angle) => {
+                        if let Some(k) = self.particles.spawn(at, t, m) {
+                            self.particles.slots[k].angle = angle & 0xFFF;
+                        }
+                    }
+                    ts2::game::Effect::Still(at, t, angle, spin) => {
+                        self.particles.create(at, [0; 3], 0, angle, spin, t);
+                    }
                 }
             }
             if std::mem::take(&mut player.rocket_lit) {
@@ -3186,6 +3193,12 @@ impl Viewer {
                         if let Some(k) = self.particles.spawn(at, t, m) {
                             self.particles.slots[k].spin = spin;
                             self.particles.slots[k].floor = Some(floor);
+                        }
+                    }
+                    for (at, t, m, angle) in l.balls.drain(..) {
+                        if let Some(k) = self.particles.spawn(at, t, m) {
+                            self.particles.slots[k].angle = angle;
+                            self.particles.slots[k].floor = Some(0);
                         }
                     }
                     for (at, t, m, spin, life) in l.spawns.drain(..) {
