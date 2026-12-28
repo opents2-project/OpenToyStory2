@@ -68,6 +68,7 @@ fn zurg_enters_fires_recovers_and_finishes() {
         }
     }
     assert!(saw_fight);
+    assert!(!script.boss_hud, "the boss's bar goes");
     assert!(shots.contains(&0x6c), "lobbed shots");
     assert!(shots.contains(&0x6d), "retaliation shots");
     assert!(recovered, "hit recovery restores the combat state");

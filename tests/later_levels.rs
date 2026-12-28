@@ -149,6 +149,7 @@ fn airport_prospector_intro_damage_and_reward() {
             .step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
     }
     assert_eq!(l.script.boss_bar, Some(0));
+    assert!(!l.script.boss_hud, "his bar goes when he's beaten");
     assert!(l.script.reveals.contains(&4));
 }
 
@@ -214,6 +215,7 @@ fn tarmac_plane_turns_and_boss_intro_damage_and_reward() {
             .step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
     }
     assert_eq!(l.script.boss_bar, Some(0));
+    assert!(!l.script.boss_hud, "his bar goes when he's beaten");
     assert!(l.script.reveals.contains(&4));
 }
 
@@ -302,6 +304,7 @@ fn penthouse_gunslinger_intro_fight_and_token() {
     for _ in 0..0x78 {
         l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
     }
+    assert!(!l.script.boss_hud, "his bar goes when he's beaten");
     assert!(l.script.reveals.contains(&4));
 }
 
@@ -699,4 +702,27 @@ fn sliding_floors_carry_buzz_downhill() {
         "slid downhill along +z: {:?}",
         p.pos
     );
+}
+
+/// Pushed along the shade of the living room's lamp (level 11) into the wall behind it, he stays
+/// on this side of the wall. (He crept in, a unit or two a tick, till it no longer held him.)
+#[test]
+fn penthouse_lamp_does_not_push_him_through_the_wall() {
+    let Some(l) = load(11) else { return };
+    // The wall is the plane x = 1887; his body's radius is 125.
+    let mut deepest = (0.0f32, 0, 0);
+    for z in (-7900..-7100).step_by(23) {
+        for h in 0..16 {
+            let mut p = Player::new(Vec3::new(1623.0, 959.0, z as f32));
+            let a = h as f32 / 16.0 * std::f32::consts::TAU;
+            for _ in 0..160 {
+                p.tick(&l.world, [a.sin(), a.cos()], false, false);
+                if p.pos.y > 1200.0 {
+                    break;
+                }
+                deepest = if p.pos.x - 1762.0 > deepest.0 { (p.pos.x - 1762.0, z, h) } else { deepest };
+            }
+        }
+    }
+    assert!(deepest.0 < 16.0, "{} units into the wall, from z {} heading {}", deepest.0, deepest.1, deepest.2);
 }

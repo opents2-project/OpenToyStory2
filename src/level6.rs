@@ -69,6 +69,8 @@ impl Script for Level6 {
     fn step(&mut self, _world: &World, _specials: &mut Specials, _player: &mut Player, _boxes: &Boxes) {}
 
     fn step_creatures(&mut self, _world: &World, _specials: &mut Specials, player: &Player, cr: &mut Creatures, _coins: i32) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         self.clock = self.clock.wrapping_add(1);
         let Some(c0) = cr.slots.get_mut(BOSS) else { return };
         if !std::mem::replace(&mut self.started, true) {

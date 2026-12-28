@@ -375,6 +375,8 @@ impl Script for Level14 {
         cr: &mut Creatures,
         coins: i32,
     ) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         // 0x42E600 sets every creature's draw distance (+0x42, beside the flags at +0x40) to
         // 0x708 (normally 0x500, 0x406CD0). The port doesn't model draw distance; this must not
         // touch the flags: 0x708 there marked every creature touched (0x200: Hamm and the

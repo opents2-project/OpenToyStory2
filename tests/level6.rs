@@ -47,4 +47,5 @@ fn boss_fight_ends_the_level() {
     eprintln!("{hits} hits, fought {fought}, bar {:?}, done {}", script.boss_bar, script.done);
     assert!(fought, "the fight starts");
     assert!(script.done, "beaten, the level ends");
+    assert!(!script.boss_hud, "the boss's bar goes");
 }
