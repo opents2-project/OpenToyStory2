@@ -892,7 +892,7 @@ impl World {
     /// front of and ended behind puts it back at the wall's limit. Being pushed off a wall, backing
     /// out of what he has got into and keeping clear of slopes shift him without a sweep, and
     /// these walls hold only from the front: a unit behind one and he could walk out of the level.
-    /// So does a mover that drifts under him.
+    /// So does what carries him.
     /// (The original adds the push off a wall, 0x483491, to the motion its next pass sweeps.)
     fn within_boundary(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
         for &[a, b] in &self.bounds {
@@ -900,6 +900,17 @@ impl World {
             let behind = r - n.dot(glam::Vec2::new(to.x - a[0], to.z - a[1]));
             if behind > 0.0 && sweep_face(from, to - from, a, b, r).is_some() {
                 to += Vec3::new(n.x, 0.0, n.y) * behind;
+            }
+            // Its first point holds him on its own (`sweep_boundary`), where two walls meet in a
+            // corner: once too near that, neither wall would.
+            let off = |p: Vec3| glam::Vec2::new(p.x - a[0], p.z - a[1]);
+            if off(from).length() > r - 1.0 / 32.0 && off(to).length() < r {
+                let mut out = off(to).try_normalize().unwrap_or(n) * r;
+                // (Past it along the wall already: right up to where that holds him.)
+                if out.dot(glam::Vec2::new(b[0] - a[0], b[1] - a[1])) > 0.0 && out.dot(n) > 0.0 {
+                    out += n * (r - out.dot(n));
+                }
+                (to.x, to.z) = (a[0] + out.x, a[1] + out.y);
             }
         }
         to
@@ -1251,6 +1262,8 @@ pub struct Player {
     /// bit 1 and the contact data 0x4885A0 reads), and the mover he stands on (bit 2).
     pub wall_mover: Option<(i32, Vec3)>,
     pub floor_mover: Option<(i32, Vec3)>,
+    /// On that mover by `keep_on`, for this tick's carry.
+    kept: bool,
     /// The stick is pushed this tick (pad & 0xF0).
     pub stick_pushed: bool,
     /// 0x53C5DC.
@@ -1465,6 +1478,7 @@ impl Player {
             sounds_at: Vec::new(),
             wall_mover: None,
             floor_mover: None,
+            kept: false,
             stick_pushed: false,
             push_lock: 0,
             health: 14,
@@ -1632,6 +1646,21 @@ impl Player {
     /// Standing on a low-grip floor: surface types 4–7 (0x436220), level 13's oil.
     pub fn slick(&self) -> bool {
         self.on_floor && self.surface.is_some_and(|s| s & 0xFC == 4)
+    }
+
+    /// Whether mover `id` is what's under him, as the original tells who rides on a mover
+    /// (0x4863A0): its floor from 32 above his feet to 16 below. Running up a slope his feet
+    /// leave it every other tick; on one that moves off meanwhile (level 14's plane) that would
+    /// lose him. Then he's on it all the same.
+    pub fn keep_on(&mut self, world: &World, id: i32) {
+        if self.floor_mover.is_none()
+            && let Some((y, Some(m), _, n)) = world.floor_below_full(self.pos.x, self.pos.z, self.pos.y - 32.0)
+            && m == id
+            && y - self.pos.y < 16.0
+        {
+            self.floor_mover = Some((m, n));
+            self.kept = true;
+        }
     }
 
     /// 0x48B640: Buzz touches mover `m`: it is the floor under him (0x4863A0 sets its flags
@@ -1935,7 +1964,9 @@ impl Player {
     fn hover_step(&mut self, world: &World, jump_held: bool) {
         self.fall_timer = 0;
         let y = self.y_obj();
-        let floor = world.floor_below(self.pos.x, self.pos.z, self.pos.y).map_or(y, |f| (f * 32.0) as i32);
+        // (His floor, 0x4863A0, is looked for from 0x400 above him: standing, his feet are a
+        // little under it.)
+        let floor = world.floor_below(self.pos.x, self.pos.z, self.pos.y - 32.0).map_or(y, |f| (f * 32.0) as i32);
         let vy = &mut self.vel[1];
         *vy = if y < floor - self.hover_height { (*vy + 0x20).min(0x180) } else { (*vy - 0x20).max(-0x180) };
         let mut jet = if jump_held {
@@ -2400,7 +2431,7 @@ impl Player {
         pre_move(self, world);
         // Standing on a mover that moved since the last tick (this tick's script, or the
         // creature-side scripts after the last one): carried with it (0x488E10).
-        if self.on_floor
+        if (std::mem::take(&mut self.kept) || self.on_floor)
             && let Some((m, _)) = self.floor_mover
         {
             let by = world.mover_motion(m);
@@ -2410,10 +2441,9 @@ impl Player {
             let mut to = self.pos + world.carry_by(m, self.pos - Vec3::Y * BODY_LIFT, by, BODY_RADIUS);
             // Deviation: the original adds this without a sweep, so a box that drifts a little
             // as it rises (level 7's stockroom) could take him behind a boundary wall he leans
-            // on. One that really goes somewhere still takes him along.
-            if by.with_y(0.0).length() < 1.0 {
-                to = world.within_boundary(self.pos, to, BODY_RADIUS);
-            }
+            // on, and level 13's suitcases, which leave through the wall at a belt's end, took
+            // him out of the level with them. The wall holds him.
+            to = world.within_boundary(self.pos, to, BODY_RADIUS);
             self.pos = to;
         }
         let motions = world.motions();
@@ -4178,6 +4208,27 @@ mod tests {
         }
         assert_eq!(p.hover, 0);
         assert!(p.on_floor);
+    }
+
+    /// They lift him off the floor he's on, not the one under it (the platforms about level 13's
+    /// plane).
+    #[test]
+    fn hover_boots_lift_him_off_a_platform_over_a_floor() {
+        let floor = |y: f32| {
+            let (a, b, c, d) = (Vec3::new(-20000., y, -20000.), Vec3::new(20000., y, -20000.), Vec3::new(20000., y, 20000.), Vec3::new(-20000., y, 20000.));
+            [[a, b, c], [a, c, d]]
+        };
+        let w = World::from_triangles([floor(0.0), floor(3000.0)].concat());
+        let mut p = Player::new(Vec3::ZERO);
+        for _ in 0..5 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        assert!(p.on_floor && p.pos.y < 50.0, "on the platform: {:?}", p.pos);
+        p.start_hover();
+        for _ in 0..120 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        assert!(p.y_obj() < -0x1000, "hovering at {:#x}", -p.y_obj());
     }
 
     /// Wading through concrete or slime (water mode 2, feet below its surface) he runs at

@@ -125,6 +125,28 @@ fn airport_weights_challenge_times_out_and_can_be_won_on_retry() {
     assert_eq!(l.script.race, 3);
     assert_eq!(l.script.cutscene.as_ref().unwrap().token, Some(2));
 }
+/// Each of the pilot's five passengers (0x42C150) is found with a touch, and he gives his token.
+#[test]
+fn airport_passengers_are_found_and_the_pilot_thanks_buzz() {
+    let Some(mut l) = load(13) else { return };
+    let lost: Vec<usize> = (0..l.cr.slots.len()).filter(|&i| l.cr.slots[i].health == 0x66).collect();
+    assert_eq!(lost.len(), 5);
+    for (n, &i) in lost.iter().enumerate() {
+        let at = l.cr.slots[i].pos;
+        let mut p = Player::new(Vec3::from(at.map(|v| v as f32 / 32.0)));
+        for _ in 0..3 {
+            l.cr.tick(&l.world, at, at);
+            l.cr.contact(&mut p);
+        }
+        assert_eq!(l.cr.sheep, n as i32 + 1, "passenger {i}");
+        assert_eq!(l.cr.slots[i].id, 0, "and goes");
+    }
+    let mut p = Player::new(Vec3::from(l.cr.slots[7].pos.map(|v| v as f32 / 32.0)));
+    p.on_floor = true;
+    touch(&mut l, 7, &p);
+    assert_eq!(l.script.cutscene.as_ref().expect("the pilot talks").token, Some(1));
+    assert_eq!(l.cr.sheep, -1);
+}
 #[test]
 fn airport_prospector_intro_damage_and_reward() {
     let Some(mut l) = load(13) else { return };
@@ -725,4 +747,109 @@ fn penthouse_lamp_does_not_push_him_through_the_wall() {
         }
     }
     assert!(deepest.0 < 16.0, "{} units into the wall, from z {} heading {}", deepest.0, deepest.1, deepest.2);
+}
+/// Every level with a Mr Potato Head has him missing the part the original's table (0x503A22)
+/// gives for it, and level 13's gives Buzz the hover boots for his mouth, not before.
+#[test]
+fn mr_potato_head_misses_his_part_and_gives_the_hover_boots_for_it() {
+    let Some(game) = env::var_os("TS2_GAME_DIR").map(PathBuf::from) else { return };
+    let exe = Exe::parse(fs::read(game.join("toy2.exe")).unwrap()).unwrap();
+    let table = |n: u32| <[u8; 2]>::try_from(exe.at(0x503A22 + 2 * n, 2).unwrap()).unwrap();
+    for n in 1..=15 {
+        assert_eq!(load(n).unwrap().script.item, table(n as u32)[0] as i32, "level {n}'s missing part");
+    }
+    let mut l = load(13).unwrap();
+    let mut p = Player::new(Vec3::from(l.cr.slots[8].pos.map(|v| v as f32 / 32.0)));
+    p.on_floor = true;
+    touch(&mut l, 8, &p);
+    assert_eq!(l.script.abilities, 0, "nothing without the mouth");
+    l.script.cutscene = None;
+    l.script.item = -l.script.item;
+    touch(&mut l, 8, &p);
+    assert_eq!((l.script.item, l.script.abilities), (0, table(13)[1]));
+}
+
+/// Tarmac Trouble's second piece of luggage rides on the plane's back, all the way round (it's
+/// put in the plane's middle and goes to the floor above it; it bounces).
+#[test]
+fn the_planes_luggage_stays_on_its_back() {
+    let Some(mut l) = load(14) else { return };
+    let mut p = Player::new(Vec3::new(-10011.0, -8.0, 30728.0));
+    for t in 0..4200 {
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+        let at = l.cr.slots[43].pos;
+        l.cr.tick(&l.world, at, at);
+        l.script.step_creatures(&l.world, &mut l.specials, &p, &mut l.cr, 0);
+        let q = Vec3::from(l.cr.slots[43].pos.map(|v| v as f32 / 32.0));
+        if t > 200 {
+            let (y, on) = l.world.floor_below_obj(q.x, q.z, -9000.0).unwrap();
+            assert!(on == Some(0) && (-800.0..60.0).contains(&(q.y - y)), "tick {t}: luggage at {q}, the plane's back at {y} ({on:?})");
+        }
+    }
+}
+
+/// The token that comes down with Tarmac Trouble's helicopter is the lights' own. (Hamm's went
+/// there instead, across the level from him.)
+#[test]
+fn the_helicopter_brings_down_its_own_token() {
+    let Some(mut l) = load(14) else { return };
+    let game = PathBuf::from(env::var_os("TS2_GAME_DIR").unwrap());
+    let lv = ts2::campaign::level(14).unwrap();
+    let exe = Exe::parse(fs::read(game.join("toy2.exe")).unwrap()).unwrap();
+    let dat = fs::read(lv.path(&game).with_extension("dat")).unwrap();
+    let pickups = ts2::pickups::Pickups::new(lv.internal_id, &dat, Some(&exe)).unwrap();
+    let mut p = Player::new(Vec3::new(-10011.0, -8.0, 30728.0));
+    l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    let moves = std::mem::take(&mut l.script.token_moves);
+    assert!(!moves.is_empty());
+    for (k, at) in moves {
+        assert_eq!(pickups.token_ids[k], 0x74, "token {k} moved to {at:?}");
+    }
+}
+
+/// A piece of Tarmac Trouble's luggage, touched, counts, sparkles and is gone for good.
+#[test]
+fn found_luggage_sparkles_and_goes() {
+    let Some(mut l) = load(14) else { return };
+    let mut p = Player::new(Vec3::new(-10011.0, -8.0, 30728.0));
+    for (n, k) in (41..46).enumerate() {
+        l.cr.particles.clear();
+        l.cr.spawns.clear();
+        touch(&mut l, k, &p);
+        assert_eq!(l.cr.sheep, n as i32 + 1);
+        assert_eq!(l.cr.slots[k].id, 0, "luggage {k} is still there");
+        assert!(l.cr.particles.len() + l.cr.spawns.len() > 0, "no sparkles");
+        l.script.step(&l.world, &mut l.specials, &mut p, &l.boxes);
+    }
+}
+
+/// Running along the plane's back in Tarmac Trouble he goes with it as it turns: as far along it
+/// as if it stood still. (Uphill his feet leave it every other tick, and it slid from under him.)
+#[test]
+fn running_on_the_plane_he_goes_with_it() {
+    let run = |moving: bool, way: f32| -> Option<f32> {
+        let mut l = load(14)?;
+        let mut p = Player::new(Vec3::new(-15400.0, -6100.0, -1800.0));
+        let mut tick = |p: &mut Player, by: [f32; 2]| {
+            let (script, specials, boxes) = (&mut l.script, &mut l.specials, &l.boxes);
+            let input = ts2::game::Input { move_xz: by, ..Default::default() };
+            p.run_ticks(&l.world, input, 1, &mut |p, w| if moving { script.step(w, specials, p, boxes) });
+            // Where that is on the plane.
+            let at = p.pos - l.world.mover_pos(0).unwrap();
+            l.world.ride_turn(0, l.world.mover_turn(0), [0; 3], l.world.mover_pos(0).unwrap() + at) - l.world.mover_pos(0).unwrap()
+        };
+        let mut from = Vec3::ZERO;
+        for _ in 0..40 {
+            from = tick(&mut p, [0.0; 2]);
+        }
+        let mut to = from;
+        for _ in 0..60 {
+            to = tick(&mut p, [0.0, way]);
+        }
+        Some((to.z - from.z) * way)
+    };
+    for way in [1.0, -1.0] {
+        let (Some(still), Some(moving)) = (run(false, way), run(true, way)) else { return };
+        assert!(still > 1000.0 && (moving - still).abs() < 150.0, "heading {way}: {moving} along it in a second, {still} when it stands");
+    }
 }
