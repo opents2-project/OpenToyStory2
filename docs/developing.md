@@ -351,6 +351,7 @@ It writes one C file per function to `re/out/c/<address>.c`, plus `functions.tsv
 A few things are deliberately different, mostly to fix what looked wrong when drawn further or sharper than the original:
 
 - Every creature keeps moving wherever the camera is (the original freezes distant ones); only nearby ones make sound.
+- Creatures only look for a floor below them. The original's lookup (0x486280) takes one up to 2048 above them first; only level 14's luggage on the plane does that here (`Creatures::rides`, `tests/later_levels.rs`), since for all of them it changes how levels 1, 2, 4, 5 and 8 play, and level 1 is the regression reference.
 - First-person mode has mouse look.
 - Controllers (`src/bin/ts2-viewer/gamepad.rs`): the left stick and buttons work as the original's pad. The right stick, which the original never reads, turns the passive camera (pause menu, camera mode; the active camera follows Buzz by itself, so there it does nothing) and aims in first person (up looks up; on the left stick up looks down, as in the original). B also goes back in menus. In the first-person mods RT fires as well.
 - The options' controller page has a second column for the controller's buttons (not the directions or Start, and menus keep their own). They are kept with the camera mode in `controller.txt` beside the saves.
@@ -361,7 +362,9 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - An edge where two faces meet in a sharp wedge (under about 52°) stops Buzz all the way round (`World::sweep_in`). The original's limit on how far round an edge counts, taken from each face, leaves a gap between the two; in it he sank through the lip of a slide in level 10 and out of the level (`tests/level10.rs`).
 - A wall that was holding Buzz keeps holding him when something else pushes him into it (`World::within_walls`). The pushes off what he touches aren't swept against each other, so between the lamp in level 11's living room and the wall behind it he crept through and out of the level (`tests/later_levels.rs`).
 - A mover carrying Buzz into a wall slides on under him (`World::carry_by`); the original adds the whole move and lets the next sweep push him back out. Level 7's office drawers, sliding shut, took him inside their cabinet, where he fell through it (`tests/level7.rs`).
-- A mover that drifts less than a unit a tick sideways doesn't carry Buzz behind a boundary wall (`Player::tick`); on level 7's rising stockroom boxes he could walk out of the level from there (`tests/level7.rs`).
+- A mover doesn't carry Buzz behind a boundary wall (`Player::tick`); on level 7's rising stockroom boxes he could walk out of the level from there (`tests/level7.rs`), and level 13's suitcases took him out through the wall at the belt's end (`tests/level13.rs`).
+- A boundary wall also holds Buzz off its first corner point (`within_boundary`); between two walls that meet outwards he could be squeezed out past the corner (`tests/level13.rs`).
+- Running on something that moves, Buzz counts as riding it with his feet from 32 above its floor to 16 below (the original's 0x4863A0) only on level 14's plane (`Player::keep_on`). Elsewhere his feet have to be on it.
 - A zip line that ends right at a boundary wall lets Buzz go in front of the wall (`Player::zip_tick`); off one of level 5's roof lines he could steer round behind it and fall out of the level (`tests/level5.rs`).
 - Level 1's garage drill bits move and hurt, matched to the original by eye.
 - Pushing can start just after leaving the floor, for the sloped kitchen shelf; the push animation only plays while the box moves.

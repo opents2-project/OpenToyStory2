@@ -302,6 +302,9 @@ pub struct Creatures {
     /// Deviation (mod): types lent by other levels (`guests`), with the internal id of the level
     /// whose sounds they make (the high byte of a sound id, `audio`).
     pub homes: std::collections::HashMap<u8, u8>,
+    /// The creature (home, type) riding on a mover its level puts it inside of: the floor above it is the one it
+    /// goes to (level 14's luggage, onto the plane's back).
+    pub rides: Option<([i32; 3], u8)>,
     /// Hit kinds (0x4E066C): (type, knock-back ticks, damage).
     hits: Vec<[i16; 3]>,
     /// 0x4E05EE: each creature type's shadow half size (0: none).
@@ -440,6 +443,7 @@ impl Creatures {
             ribbons: Vec::new(),
             shapes: Default::default(),
             homes: Default::default(),
+            rides: None,
             default_shape: HitShapes {
                 sphere: [0, 500, 0, 500],
                 ellipsoids: vec![
@@ -934,6 +938,8 @@ impl Creatures {
             0x2B => self.friend(c, 0xA2, 0xA2, 0x3C, true),
             // 0x428650, level 11's critters: they squeak whether found or not.
             0x28 => self.friend(c, 0x96, 0x96, 0x3C, false),
+            // 0x42C150, level 13's passengers (0x35, the pilot, isn't one to be found).
+            0x32..=0x35 => self.friend(c, 0x6B, 0x6C, 0x5A, true),
             0x29 => self.hummer(c, s),
             0x2E => self.side_shooter(c, world),
             5 => self.tin_man(slot, c, s),
@@ -1074,7 +1080,7 @@ impl Creatures {
     }
 
     /// 0x410410 (n = 0x32): five sparkles bursting from `at`.
-    fn sparkle_burst(&mut self, at: [i32; 3]) {
+    pub fn sparkle_burst(&mut self, at: [i32; 3]) {
         for _ in 0..5 {
             let r = self.rand() as i32;
             let o = ((r & 0x3F) - 0x20) * 0x32 * 2;
@@ -1086,7 +1092,7 @@ impl Creatures {
     /// The "find them all" characters (health 0x66): a call (`call`) every (r & 0x7F) + `every`
     /// ticks (`only_friendly`: while health is 0x66); touched, the level's count (0x52B7D8)
     /// goes up with sparkles and `found`, and it's gone. 0x41BB80 (0x13), 0x4259B0 (0x17),
-    /// 0x420ED0 (0x1C), 0x422C70 (0x26), 0x41DEC0 (0x2B).
+    /// 0x420ED0 (0x1C), 0x422C70 (0x26), 0x41DEC0 (0x2B), 0x42C150 (0x32 to 0x35).
     fn friend(&mut self, c: &mut Creature, call: u16, found: u16, every: i32, only_friendly: bool) {
         let friendly = c.health == 0x66;
         if !only_friendly || friendly {
@@ -1974,7 +1980,13 @@ impl Creatures {
         }
         // Height: fall onto the floor, or hover.
         let y0 = c.pos[1];
-        let floor_at = |p: [i32; 3]| world.floor_below(p[0] as f32 / 32.0, p[2] as f32 / 32.0, (p[1] - 0x1900) as f32 / 32.0).map(|f| (f * 32.0) as i32);
+        // 0x486280 takes a floor above him first, if there's one within 2048; here only those the
+        // level says ride on something do (`rides`), the rest only look down.
+        let floor_at = |p: [i32; 3]| {
+            let (x, y, z) = (p[0] as f32 / 32.0, (p[1] - 0x1900) as f32 / 32.0, p[2] as f32 / 32.0);
+            let f = if self.rides == Some((c.home, c.id)) { world.floor_near(x, z, y).map(|f| f.0) } else { world.floor_below(x, z, y) };
+            f.map(|f| (f * 32.0) as i32)
+        };
         if c.flags & 0x10 == 0 {
             c.vel[1] = (c.vel[1] + 0x40).min(0x800);
             let ny = y0 + c.vel[1];

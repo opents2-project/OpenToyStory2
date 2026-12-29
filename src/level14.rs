@@ -209,7 +209,7 @@ impl Level14 {
                 let pos = pos.map(|v| v >> 5);
                 specials.set_pos(id, pos);
                 if id == 0x74 {
-                    self.token_moves.push((0, pos));
+                    self.token_moves.push((3, pos));
                 }
             }
         }
@@ -219,6 +219,7 @@ impl Level14 {
         self.float_phase = (self.float_phase + 33) & 0xFFF;
     }
     fn plane(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+        player.keep_on(world, 0);
         let before = world.mover_turn(0);
         self.plane_angle = (self.plane_angle + 1) & 0xFFF;
         let a = self.plane_angle;
@@ -390,8 +391,8 @@ impl Script for Level14 {
             if cr.slots[k].health == 0x66 && cr.slots[k].id == 0x3B && touched(cr, k) {
                 cr.sheep += 1;
                 let pos = cr.slots[k].pos;
-                cr.slots[k].health = 0;
-                cr.slots[k].respawn = 10000;
+                cr.sparkle_burst([pos[0], pos[1] - 0x2000, pos[2]]);
+                cr.remove_slot(k);
                 self.sounds.push((0x1F, pos));
             }
         }
@@ -428,6 +429,7 @@ impl Script for Level14 {
             c.pos[0] = pos[0];
             c.pos[2] = pos[2];
             c.home = pos;
+            cr.rides = Some((pos, c.id));
         }
         self.boss(p, cr);
     }

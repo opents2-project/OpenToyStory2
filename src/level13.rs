@@ -53,8 +53,10 @@ impl Level13 {
         exe: Option<&Exe>,
     ) -> Self {
         let mut s = Self {
+            // 0x503A3C: level 13's missing item (5, the mouth) and gift (bit 8, the hover boots).
             common: Common {
                 given: [false, false, false, true, false],
+                item: 5,
                 show_collectables: Some(false),
                 ..Default::default()
             },
@@ -429,7 +431,7 @@ impl Script for Level13 {
             0x1F,
             [0x4F4268, 0x4F42B8, 0x4F4384],
             [-1, 0xE00],
-            0x10,
+            8,
         );
         self.hamm(cr, 6, 0x1D, None, 0, coins);
         self.hint_character(cr, 0x21, 0x22);
