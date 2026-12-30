@@ -1,7 +1,7 @@
 # A long way down. Made by examples/the_drop.py, in Blender. How to make a level:
 # https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
 name = "The Drop"
-author = "OpenToyStory2"
+author = "lewiloon2k"
 description = "1012 creatures are waiting for you to step off the plank. Dying puts you back on it."
 
 base = 10

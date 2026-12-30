@@ -1,7 +1,7 @@
 # An example of a level of one's own. How to make one:
 # https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
 name = "Training Yard"
-author = "OpenToyStory2"
+author = "lewiloon2k"
 description = "Find 8 coins, then climb the steps to the gold block."
 
 # The game's level whose sky, music, sounds, creatures and pickups this one borrows.

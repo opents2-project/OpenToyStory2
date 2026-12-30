@@ -1,6 +1,6 @@
 id = "dream-run"
 name = "Dream Run"
-version = "0.1.0"
-authors = ["OpenToyStory2"]
+version = "0.1.1"
+authors = ["lewiloon2k"]
 description = "A separate level (see Custom Levels): ten seconds of hard platforming through a dream that builds itself as you run."
 engine = "0.1"

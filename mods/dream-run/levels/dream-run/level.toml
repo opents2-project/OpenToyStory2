@@ -1,7 +1,7 @@
 # Ten seconds of a dream. Made by examples/dream_run.py, in Blender. How to make a level:
 # https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
 name = "Dream Run"
-author = "OpenToyStory2"
+author = "lewiloon2k"
 description = "Run, and don't stop: it builds itself ahead of you and falls away behind. Fall and you start again."
 
 base = 7
