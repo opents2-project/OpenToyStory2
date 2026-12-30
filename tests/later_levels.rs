@@ -807,6 +807,75 @@ fn the_helicopter_brings_down_its_own_token() {
     }
 }
 
+/// Tarmac Trouble's lights: the markers over the buttons stay through a failed try, and go when
+/// it's solved. Then every lamp flashes and the helicopter comes down whole, its low-detail copy
+/// with it.
+#[test]
+fn tarmac_lights_can_be_failed_then_solved() {
+    use ts2::level14::switch_bits;
+    let Some(mut l) = load(14) else { return };
+    let mut p = Player::new(Vec3::new(-26966.0, -1999.0, -19563.0));
+    let lit = |l: &Level| {
+        let ids = [0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x33, 0x34];
+        ids.iter().fold(0u8, |b, &id| b << 1 | !l.specials.get(id).unwrap().hidden as u8)
+    };
+    let left = |l: &Level| (0..4).find(|k| !l.specials.get(0x36 + k).unwrap().hidden).unwrap();
+    let step = |l: &mut Level, p: &mut Player, button: Option<usize>| {
+        (p.stomp, p.surface) = button.map_or((0, None), |k| (-40, Some(0x20 + k as u8)));
+        l.script.step(&l.world, &mut l.specials, p, &l.boxes);
+    };
+    // Three presses that end (or don't) with the two rows alike.
+    let tries = |bits: u8, solves: bool| {
+        (0..64usize).map(|n| [n & 3, n >> 2 & 3, n >> 4]).find(|t| {
+            let ends = t.iter().scan(bits, |b, &k| {
+                *b = *b & 0xF0 | switch_bits(*b & 15, k) & 15;
+                Some(*b >> 4 == *b & 15)
+            });
+            let ends: Vec<bool> = ends.collect();
+            if solves { ends == [false, false, true] } else { !ends.contains(&true) }
+        })
+    };
+    step(&mut l, &mut p, None);
+    for k in tries(lit(&l), false).unwrap() {
+        step(&mut l, &mut p, Some(k));
+        step(&mut l, &mut p, None);
+    }
+    assert_eq!(lit(&l), 0, "failed: all out");
+    assert!(l.script.put_out.is_empty(), "the markers stay");
+    (0..70).for_each(|_| step(&mut l, &mut p, None));
+    assert_eq!(left(&l), 3, "and he can try again");
+    // (Some sets of lamps match sooner; go on to one that takes all three.)
+    let solve = loop {
+        if let Some(t) = tries(lit(&l), true) {
+            break t;
+        }
+        for k in tries(lit(&l), false).unwrap() {
+            step(&mut l, &mut p, Some(k));
+        }
+        (0..70).for_each(|_| step(&mut l, &mut p, None));
+    };
+    let height = |l: &Level, id| l.specials.get(id).unwrap().pos[1];
+    let before = height(&l, 3);
+    for k in solve {
+        assert!(l.script.put_out.is_empty());
+        step(&mut l, &mut p, Some(k));
+    }
+    step(&mut l, &mut p, None);
+    let mut out: Vec<usize> = l.script.put_out.drain(..).map(|(k, _)| k).collect();
+    out.sort();
+    assert_eq!(out, [0, 1, 2, 3], "solved: the markers go");
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..400 {
+        step(&mut l, &mut p, None);
+        seen.insert(lit(&l));
+        for (near, far) in [(3, 0x31), (0x30, 0x32)] {
+            assert!((height(&l, near) - height(&l, far)).abs() < 5.0, "{near:#x} and {far:#x} apart");
+        }
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 0xFF], "the lamps flash");
+    assert!(height(&l, 3) - before > 1300.0, "the helicopter is down");
+}
+
 /// A piece of Tarmac Trouble's luggage, touched, counts, sparkles and is gone for good.
 #[test]
 fn found_luggage_sparkles_and_goes() {

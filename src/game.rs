@@ -2528,7 +2528,8 @@ impl Player {
     /// 0x4354E0: grab, climb, slide down and leave poles. Returns 0 when not on a pole, 1 on
     /// the tick Buzz lets go, 2 while climbing.
     fn climb_tick(&mut self, dpad: u8, stick: [f32; 2], jump_pressed: bool) -> i32 {
-        if self.poles.is_empty() || self.stomp != 0 || self.fall_timer < 0 || self.fall_timer == FALL_PANIC {
+        // (Climbing onto a ledge or hanging from it, among others: a pole beside it waits.)
+        if self.poles.is_empty() || self.state_bits() & 0xF_FF6E != 0 {
             return 0;
         }
         let was_sliding = self.climb > 0 && self.climb & 4 != 0;
@@ -4409,6 +4410,29 @@ mod tests {
         eprintln!("peak {peak}, end {:?}, caught {caught}", p.pos);
         assert!(caught, "no mantle (peak {peak})");
         assert!((p.pos.y + 800.0).abs() < 20.0 && p.pos.x > 1000.0, "not on the ledge: {:?}", p.pos);
+    }
+
+    /// Climbing onto a ledge that a pole stands on, he finishes climbing (0x4354E0 waits for
+    /// that) before the pole can have him. It took him up it in the climb's pose.
+    #[test]
+    fn a_pole_on_a_ledge_waits_for_him_to_climb_up() {
+        let w = ledge_world(800.0);
+        let mut p = Player::new(Vec3::new(800.0, 0.0, 0.0));
+        p.set_poles(vec![Pole { pos: [1080 * 32, -800 * 32, 0], kind: 0, length: 1000 * 32 }]);
+        for _ in 0..10 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        p.set_facing(0x400);
+        let (mut climbing, mut grabbed) = (0, false);
+        for i in 0..300 {
+            let jump = (i < 12) || (30..42).contains(&i);
+            p.update(&w, Input { move_xz: [1.0, 0.0], jump: i == 0 || i == 30, jump_held: jump, ..Default::default() }, 1.0 / 60.0);
+            climbing += (p.mantle > 0) as i32;
+            grabbed |= p.climb > 0;
+            assert!(p.mantle == 0 || p.climb <= 0, "tick {i}: on the pole in the middle of the climb");
+        }
+        assert!((70..90).contains(&climbing), "{climbing} ticks of climbing up");
+        assert!(grabbed, "then the pole has him");
     }
 
     /// Deviation (mod): moving in first person (`fp_move`), the mantle still takes him onto a
