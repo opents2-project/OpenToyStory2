@@ -409,6 +409,15 @@ pub fn fit_view(quads: &mut [Quad], w: f32, h: f32, k: f32) {
     }
 }
 
+/// Co-op (deviation): as [`fit_view`], for lines centred low in the view: they stay in one
+/// piece about its middle.
+pub fn fit_middle(quads: &mut [Quad], w: f32, h: f32, k: f32) {
+    for q in quads {
+        q.pos = [q.width * (0.5 + k * (q.pos[0] / q.width - 0.5) / w), 256.0 * (1.0 - k * (1.0 - q.pos[1] / 256.0) / h)];
+        q.size = [q.size[0] * k / w, q.size[1] * k / h];
+    }
+}
+
 pub fn batches(quads: &[Quad], sprites: &[Option<SpriteDef>], texture: &dyn Fn(i16) -> Option<(usize, [f32; 2])>) -> Vec<Batch> {
     let mut out = Vec::new();
     for q in quads {

@@ -189,6 +189,45 @@ pub fn down(p: &Player) -> bool {
     p.health < 0 && p.dying == 0
 }
 
+/// The players this far apart (level units) are told they can warp; near again, they can be
+/// told anew.
+pub const APART: f32 = 6000.0;
+pub const TOGETHER: f32 = 3000.0;
+/// How long they are told (5 s).
+pub const PROMPT_TICKS: u32 = 300;
+
+/// The on-screen reminder that a player can warp to their partner: the whole time the partner
+/// is in a boss fight they could join, and for a while each time the two get far apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WarpPrompt {
+    left: u32,
+    told: bool,
+    fight: bool,
+}
+
+impl WarpPrompt {
+    /// One tick: how far the partner is, whether warping to them would work now, and whether a
+    /// boss fight is on.
+    pub fn tick(&mut self, distance: f32, can: bool, fight: bool) {
+        self.fight = can && fight;
+        self.left = self.left.saturating_sub(1);
+        if distance < TOGETHER {
+            *self = WarpPrompt { fight: self.fight, ..WarpPrompt::default() };
+        } else if can && !self.told && distance > APART {
+            self.told = true;
+            self.left = PROMPT_TICKS;
+        }
+        if !can {
+            self.left = 0;
+        }
+    }
+
+    /// What to say: `Some(true)` to join a fight, `Some(false)` to warp over.
+    pub fn show(&self) -> Option<bool> {
+        if self.fight { Some(true) } else { (self.left > 0).then_some(false) }
+    }
+}
+
 /// Where a player can come back or warp to: beside `partner` (as [`beside`]), if the partner
 /// is alive and standing on solid ground.
 pub fn landing(partner: &Player) -> Option<(Vec3, i32)> {
@@ -478,6 +517,28 @@ mod tests {
             p3.player.laser != 0
         });
         assert!(fired, "with the laser, the same press fires");
+    }
+
+    /// The warp reminder: once each time they get far apart, for 5 s; all through a boss fight.
+    #[test]
+    fn the_warp_prompt_shows_when_apart_and_in_a_fight() {
+        let mut w = WarpPrompt::default();
+        w.tick(100.0, true, false);
+        assert_eq!(w.show(), None);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), Some(false));
+        (0..PROMPT_TICKS).for_each(|_| w.tick(APART + 1.0, true, false));
+        assert_eq!(w.show(), None, "not for ever");
+        w.tick(APART - 500.0, true, false);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), None, "nor again for going back and forth");
+        w.tick(100.0, true, false);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), Some(false));
+        (0..1000).for_each(|_| w.tick(APART + 1.0, true, true));
+        assert_eq!(w.show(), Some(true), "all through a fight");
+        w.tick(APART + 1.0, false, true);
+        assert_eq!(w.show(), None, "not when it wouldn't work");
     }
 
     /// Warp works once a second of holding, and only to a partner standing on solid ground.

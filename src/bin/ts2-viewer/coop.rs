@@ -36,6 +36,22 @@ pub fn load_binds() -> [KeyCode; 8] {
     b
 }
 
+/// A key's name in the menu font's letters: "numpad 3", "g".
+fn key_label(k: KeyCode) -> String {
+    let s = format!("{k:?}");
+    let s = s.strip_prefix("Key").or_else(|| s.strip_prefix("Digit")).unwrap_or(&s).to_string();
+    let mut out = String::new();
+    let mut last = ' ';
+    for c in s.chars() {
+        if !out.is_empty() && (c.is_uppercase() || (c.is_ascii_digit() && last.is_lowercase())) {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+        last = c;
+    }
+    out
+}
+
 pub struct Coop {
     pub partners: Vec<Partner>,
     /// Player 2's keys, as bound: row k acts as `P2_KEYS[k]`.
@@ -60,6 +76,9 @@ pub struct Coop {
     /// Who the shield's ball rides with (0: player 1), and whose rocket boots burn.
     pub shield: usize,
     pub rockets: Vec<bool>,
+    /// The warp reminder of each player (player 1 first), and who has used a controller.
+    pub prompts: Vec<ts2::coop::WarpPrompt>,
+    pub pad_used: [bool; 2],
 }
 
 /// See [`Coop::pressed`].
@@ -83,7 +102,17 @@ impl Coop {
             })
             .collect();
         let rockets = vec![false; partners.len()];
-        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets }
+        let prompts = vec![Default::default(); 1 + partners.len()];
+        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets, prompts, pad_used: [false; 2] }
+    }
+
+    /// The warp reminder for player `n` (0: player 1), as two lines, if it's to show.
+    pub fn prompt(&self, n: usize) -> Option<[String; 2]> {
+        let fight = self.prompts.get(n)?.show()?;
+        let key = if n == 0 { "g".to_string() } else { key_label(self.binds[7]) };
+        let pad = if self.pad_used[n.min(1)] { " or view" } else { "" };
+        let other = if n == 0 { 2 } else { 1 };
+        Some([format!("hold {key}{pad}"), if fight { format!("to join player {other}!") } else { format!("to warp to player {other}") }])
     }
 
     /// Partner `n`'s drawn camera, `alpha` of the way from the last tick to this one.
@@ -275,7 +304,15 @@ mod tests {
     use super::*;
 
     fn coop() -> Coop {
-        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets: Vec::new() }
+        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets: Vec::new(), prompts: Vec::new(), pad_used: [false; 2] }
+    }
+
+    /// Keys are named in letters the menu font has.
+    #[test]
+    fn keys_have_readable_names() {
+        for (k, name) in [(KeyCode::Numpad3, "numpad 3"), (KeyCode::KeyG, "g"), (KeyCode::Digit1, "1"), (KeyCode::ShiftRight, "shift right"), (KeyCode::F10, "f10")] {
+            assert_eq!(key_label(k), name);
+        }
     }
 
     #[test]
