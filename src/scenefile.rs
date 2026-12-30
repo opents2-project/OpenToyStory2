@@ -41,6 +41,11 @@
 //! pos = [0.0, 0.0, 0.0]   # he's put on the floor below this
 //! facing = 90.0
 //! [course]                # a timed course (`course`)
+//! [[trigger]]             # a place that runs commands when Buzz comes to it (`command`)
+//! pos = [0.0, 0.0, 0.0]
+//! radius = 200.0          # optional
+//! once = true             # optional: only the first time
+//! run = ["play door", "say The door is open!"]
 //! ```
 //!
 //! An added (or retyped) creature needs the rest of its record: behaviour script, health, what
@@ -88,6 +93,36 @@ pub struct Scene {
     pub start: Option<Start>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub course: Option<Course>,
+    #[serde(default, rename = "trigger", skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
+}
+
+/// A place that runs commands (`command`) when Buzz comes to it. Level units, +Y down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trigger {
+    pub pos: [f32; 3],
+    #[serde(default = "trigger_radius")]
+    pub radius: f32,
+    /// Only the first time.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub once: bool,
+    #[serde(default)]
+    pub run: Vec<String>,
+}
+
+fn trigger_radius() -> f32 {
+    200.0
+}
+
+impl Trigger {
+    pub fn at(pos: [f32; 3]) -> Trigger {
+        Trigger { pos, radius: trigger_radius(), once: false, run: Vec::new() }
+    }
+
+    /// Its commands: `run` without the empty lines.
+    pub fn lines(&self) -> impl Iterator<Item = &String> {
+        self.run.iter().filter(|l| !l.trim().is_empty())
+    }
 }
 
 /// Where Buzz starts (level units, +Y down; degrees).
@@ -300,7 +335,7 @@ impl Scene {
 
     pub fn is_empty(&self) -> bool {
         self.spawns.iter().all(SpawnEdit::is_empty) && self.pickups.iter().all(PickupEdit::is_empty) && self.creatures.is_empty() && self.new_pickups.is_empty()
-            && self.pieces.iter().all(PieceEdit::is_empty) && self.new_pieces.is_empty() && self.start.is_none() && self.course.is_none()
+            && self.pieces.iter().all(PieceEdit::is_empty) && self.new_pieces.is_empty() && self.start.is_none() && self.course.is_none() && self.triggers.is_empty()
     }
 
     /// Drops empty edits and merges duplicates (later fields win), sorted by index.
@@ -661,6 +696,7 @@ mod tests {
             new_pieces: vec![NewPiece { copy: 4, pos: [0.5, 0.0, 0.0], turn: 0.0, size: [1.0; 3], solid: false }],
             start: Some(Start { pos: [1.0, 2.0, 3.0], facing: 90.0 }),
             course: Some(Course { fall: Some(500.0), finish: Some([4.0, 5.0, 6.0]), auto_hop: true }),
+            triggers: vec![Trigger { once: true, run: vec!["say hello".into()], ..Trigger::at([1.5, 2.0, 3.0]) }],
         }
     }
 

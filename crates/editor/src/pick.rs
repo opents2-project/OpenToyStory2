@@ -90,6 +90,8 @@ pub enum Target {
     Pickup(usize),
     /// Where Buzz starts.
     Start,
+    /// A trigger: index in the scene file's list.
+    Trigger(usize),
 }
 
 /// The geometry a ray is tested against.

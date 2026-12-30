@@ -62,6 +62,7 @@ The script words:
 | `+Pad:A` / `-Pad:A` | Presses or lets go of a simulated controller's button: `A B X Y LB RB LT RT Start Up Down Left Right`. |
 | `stick:x,y` / `rstick:x,y` | Holds its left or right stick there (−1 to 1; right and up are positive). |
 | `tp:x,y,z[,facing]` | Puts Buzz at a point (level units). |
+| `cmd:get+health` | Types a command in the console, `+` for a space. |
 | `?` | Prints Buzz's position (and, in co-op, the other players'). |
 | `digest:file.txt` | From here on, writes a hash of the game state for every game tick, so two builds can be compared tick for tick (see "Co-op progress" in developing.md). |
 | `+p2:Key` / `-p2:Key` | Co-op (`--players 2`): presses or lets go of one of player 2's keys (`ArrowUp`, `Numpad0`, `Numpad3` held for warp, …). Player 1's warp is `+KeyG` held. |
