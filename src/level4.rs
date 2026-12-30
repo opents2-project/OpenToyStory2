@@ -564,6 +564,7 @@ impl Level4 {
     fn drill(&mut self, player: &Player, cr: &mut Creatures) {
         let Some(d) = cr.slots.get(DRILL.0).map(|c| (c.id, c.pos)) else { return };
         let buzz = player.pos_obj();
+        let near_by = cr.boss_in_reach(DRILL.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
@@ -583,7 +584,9 @@ impl Level4 {
                     b.state = 3;
                     self.boss_bar = Some(0);
                 } else if buzz[1] < -0x7DE25 {
-                    self.boss_hud = true;
+                    // Deviation: the original asks the height alone (0x41D862), so his bar stayed
+                    // up anywhere as high; here, as in the other levels, it goes when Buzz does.
+                    self.boss_hud = near_by;
                 }
             }
             3..0x78 => b.state += 1,

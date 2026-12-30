@@ -12,11 +12,10 @@
 //!   F                    play as Buzz (drops him below the camera) / back to free camera
 //!     in play mode: WASD run, Space jump, right-drag orbit camera,
 //!     animations follow the original move table; [ ] preview any animation, 0 back to the
-//!     move table, R turn model 90°; coins, batteries, tokens and lives are collected as in
+//!     move table; coins, batteries, tokens and lives are collected as in
 //!     the original and counted in the window title
 //!   Tab                  next creature in this level
 //!   [ / ]                previous / next animation        , / .  slower / faster
-//!   C                    cycle vertex colour mode (white, bytes 1-3, bytes 3-1)
 //!   T                    toggle transparency (green key colour)
 //!   Esc                  quit
 
@@ -556,7 +555,7 @@ const ANIM_FPS: f32 = 30.0;
 const SHADER: &str = r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
-    // x: colour mode, y: alpha test on, z: world scale
+    // x: unused, y: alpha test on, z: world scale
     params: vec4<f32>,
     // x, y: view-depth window this draw keeps (the original's two-pass level draw)
     range: vec4<f32>,
@@ -593,11 +592,8 @@ fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     if (i.depth < u.range.x || i.depth > u.range.y) { discard; }
     let t = textureSample(tex, samp, i.uv);
     if (u.params.y > 0.5 && t.a < 0.5) { discard; }
-    var shade = vec3<f32>(1.0);
-    let mode = u32(u.params.x);
     // PS1 convention: 0x80 = 1.0, so double the 0..1 value.
-    if (mode == 1u) { shade = i.color.yzw * 2.0; }
-    if (mode == 2u) { shade = i.color.wzy * 2.0; }
+    var shade = i.color.yzw * 2.0;
     // w: the level's colours (0x54DD6C, 1.0 = normal); 0 leaves them alone (the HUD).
     if (u.params.w > 0.0) { shade = shade * u.params.w; }
     // The gamma option (0x4B3740): a straight gain on the colours, 1.0 at the default.
@@ -615,6 +611,9 @@ struct Uniforms {
     params: [f32; 4],
     range: [f32; 4],
 }
+
+/// Creature models look along -Z: turned about to face where Buzz faces.
+const MODEL_YAW: f32 = std::f32::consts::PI;
 
 /// The original draws a level in two passes (0x4CDDD0): first the low-detail second mesh set,
 /// then, after clearing depth, the detailed first set within reach (`DETAIL`), so the detailed set
@@ -1204,7 +1203,6 @@ struct Viewer {
     /// Deviation (mod): `[skate]`.
     skate: Option<SkateState>,
     audio: Option<AudioOut>,
-    player_yaw_offset: f32,
     jump_pressed: bool,
     collision_batch: Option<scene::Batch>,
     random_table: Option<Vec<u8>>,
@@ -1217,7 +1215,6 @@ struct Viewer {
     anim_idx: usize,
     anim_time: f32,
     speed: f32,
-    color_mode: u32,
     alpha_test: bool,
     /// Coins, tokens, batteries and power-ups (level.dat list 63 + special objects).
     pickups: Option<ts2::pickups::Pickups>,
@@ -2076,7 +2073,7 @@ impl Gfx {
         let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
         let hud = Uniforms {
             view_proj: Mat4::from_cols(glam::Vec4::new(2.0, 0.0, 0.0, 0.0), glam::Vec4::new(0.0, 2.0, 0.0, 0.0), glam::Vec4::ZERO, glam::Vec4::new(-1.0, 1.0, 0.5, 1.0)).to_cols_array_2d(),
-            params: [1.0, 0.0, 1.0, 0.0],
+            params: [0.0, 0.0, 1.0, 0.0],
             range: [0.0, f32::MAX, 0.0, 1.0],
         };
         self.queue.write_buffer(&self.uniform_bufs[3], 0, bytemuck::bytes_of(&hud));
@@ -2144,7 +2141,7 @@ impl Gfx {
         // The HUD: screen (x, y) in 0..1, y down, straight to clip space (the shader negates y).
         let hud = Uniforms {
             view_proj: Mat4::from_cols(glam::Vec4::new(2.0, 0.0, 0.0, 0.0), glam::Vec4::new(0.0, 2.0, 0.0, 0.0), glam::Vec4::ZERO, glam::Vec4::new(-1.0, 1.0, 0.5, 1.0)).to_cols_array_2d(),
-            params: [1.0, 0.0, 1.0, 0.0],
+            params: [0.0, 0.0, 1.0, 0.0],
             range: [0.0, f32::MAX, 0.0, uniforms.range[3]],
         };
         self.queue.write_buffer(&self.uniform_bufs[3], 0, bytemuck::bytes_of(&hud));
@@ -2212,13 +2209,12 @@ impl Viewer {
         let Some(c) = self.creature() else { return };
         let anim = self.anims[self.creature_idx].get(self.anim_idx);
         println!(
-            "creature {} (id {})  anim {}/{}  frames {}  colour mode {}  alpha test {}",
+            "creature {} (id {})  anim {}/{}  frames {}  alpha test {}",
             c.name,
             c.id,
             self.anim_idx,
             self.anims[self.creature_idx].len(),
             anim.map_or(0, |a| a.frame_count),
-            self.color_mode,
             self.alpha_test
         );
     }
@@ -3407,10 +3403,11 @@ impl Viewer {
             if finished && let Some(a) = self.audio.as_ref() {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
             }
-            // Death (0x52B7DC = 2): after the countdown, back at the start with a life fewer.
+            // Death (0x52B7DC = 2): after the countdown, back where he last stood safely with a
+            // life fewer (0x414110). The level goes on as it was.
             // Co-op (stage 4): player 1 comes back beside player 2 while the shared pool has a
             // life, and waits while player 2 is up but can't take him (in the air, or no lives
-            // left). With both down, it's as in single-player: the start, or game over.
+            // left). With both down, it's as in single-player: his last safe ground, or game over.
             let partner = self.coop.as_ref().and_then(|c| c.partners.first()).map(|q| (ts2::coop::revive(&q.player, player.lives), q.player.health < 0));
             let coop_handled = match partner {
                 Some((Some((at, facing)), _)) if ts2::coop::down(player) => {
@@ -3426,14 +3423,19 @@ impl Viewer {
                 // No lives left: game over (the front end takes it from here).
                 self.out_of_lives = true;
             } else if player.health < 0 && player.dying == 0 {
-                let (at, facing) = match self.start {
+                // In level 12, Zurg's, always at the start (0x42B2D0). (Deviation (mod): and a
+                // scene file's course starts over from its start.)
+                let safe = player.respawn_point(&self.world).filter(|_| self.course.is_none() && self.particles.level != 12);
+                let (at, facing) = safe.unwrap_or_else(|| match self.start {
                     Some(s) => {
                         let g = Vec3::from(s.pos);
                         (self.placed.map_or_else(|| self.world.start_floor(g), |p| p.feet(&self.world)), s.angle as i32)
                     }
                     None => (player.spawn, 0),
-                };
+                });
                 player.respawn(at, facing);
+                // 0x40FAC0: nothing thrown at him is left in the air.
+                self.particles.clear();
                 if let Some(c) = self.course.as_mut() {
                     c.restart(player);
                 }
@@ -3963,7 +3965,7 @@ impl Viewer {
                         let anim = self.anims[ci].get(c.anim as usize);
                         let t = anim.map_or(0.0, |a| (c.time as f32 / 65536.0).min((a.frame_count.max(1) - 1) as f32));
                         let r = |a: i32| a as f32 / 4096.0 * std::f32::consts::TAU;
-                        let angles = [r(c.angles[0]), r(c.angles[1]) + self.player_yaw_offset, r(c.angles[2])];
+                        let angles = [r(c.angles[0]), r(c.angles[1]) + MODEL_YAW, r(c.angles[2])];
                         let s = c.scale as f32 / 4096.0 * c.size;
                         let mut cb = match c.scale_y {
                             Some(y) => scene::creature_batches_scaled_xyz(&self.ngn, &self.ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
@@ -3987,7 +3989,7 @@ impl Viewer {
             }
         }
         if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| p.first_person < 3 || p.first_person == 5), self.player_creature) {
-            let yaw = self.interp.facing(p.facing) + self.player_yaw_offset;
+            let yaw = self.interp.facing(p.facing) + MODEL_YAW;
             match (self.anim_preview, p.anim.as_ref().and_then(|a| a.pose())) {
                 // Real move table: base layer + overlay at the frame its frame list gives.
                 // Blinking while invulnerable after a hit.
@@ -4077,7 +4079,7 @@ impl Viewer {
                 let matrices = || scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay));
                 let at = if q.before.distance(p.pos) < 256.0 { q.before.lerp(p.pos, alpha) } else { p.pos };
                 let d = ((p.facing - q.facing_before + 0x800) & 0xFFF) - 0x800;
-                let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + self.player_yaw_offset;
+                let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + MODEL_YAW;
                 match self.partner_looks.get(n).and_then(Option::as_ref) {
                     Some(pa) => play_as_batches(&self.ngn, pa, p, at.to_array(), yaw, matrices, &mut batches),
                     None => scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, at.to_array(), yaw, 1.0, &matrices())),
@@ -4090,7 +4092,7 @@ impl Viewer {
         {
             let eye = self.interp.fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
             let rad = |a: i32| (((a & 0xFFF) + 0x800) & 0xFFF) as f32 / 4096.0 * std::f32::consts::TAU - std::f32::consts::PI;
-            let yaw = rad(self.look.cam_yaw) + self.player_yaw_offset;
+            let yaw = rad(self.look.cam_yaw) + MODEL_YAW;
             let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(self.look.cam_pitch));
             if let Some(c) = &w.view_arm {
                 let ms = vec![Some(arm); c.nodes.len()];
@@ -4521,10 +4523,6 @@ impl Viewer {
                 self.anim_preview = None;
                 println!("Buzz animations from the original move table");
             }
-            KeyCode::KeyR if self.player.is_some() => {
-                self.player_yaw_offset = (self.player_yaw_offset + std::f32::consts::FRAC_PI_2) % std::f32::consts::TAU;
-                println!("player model turned to {:.0} degrees", self.player_yaw_offset.to_degrees());
-            }
             KeyCode::KeyM => {
                 if let Some(music) = self.audio.as_ref().and_then(|a| a.music.as_ref()) {
                     let muted = music.volume() > 0.0;
@@ -4560,10 +4558,6 @@ impl Viewer {
             }
             KeyCode::Period => self.speed = (self.speed * 2.0).min(8.0),
             KeyCode::Comma => self.speed = (self.speed / 2.0).max(0.125),
-            KeyCode::KeyC => {
-                self.color_mode = (self.color_mode + 1) % 3;
-                self.status();
-            }
             KeyCode::KeyT => {
                 self.alpha_test = !self.alpha_test;
                 self.status();
@@ -5137,7 +5131,7 @@ impl Viewer {
         g.sky = self.backdrop.map_or_else(Vec::new, |b| upload(&g.device, &sky_batch(&b, proj * self.cam.view(), self.cam.forward(), self.backdrop_image.as_ref().map(|_| self.ngn.textures.len()), aspect), g.texture_bgs.len() - 1));
         let u = Uniforms {
             view_proj: (proj * self.cam.view()).to_cols_array_2d(),
-            params: [self.color_mode as f32, if self.alpha_test { 1.0 } else { 0.0 }, WORLD_SCALE, self.script.as_ref().and_then(|l| l.ambient).map_or(1.0, |a| a as f32 / 128.0)],
+            params: [0.0, if self.alpha_test { 1.0 } else { 0.0 }, WORLD_SCALE, self.script.as_ref().and_then(|l| l.ambient).map_or(1.0, |a| a as f32 / 128.0)],
             range: [0.0, DETAIL[self.detail.clamp(0, 2) as usize].0, 0.0, 1.0 + self.gamma as f32 * 0.25],
         };
         Some(u)
@@ -6446,7 +6440,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
             Vec::new()
         }
     };
-    println!("right-drag look, WASD move, N spawns, P place creature, Tab next creature, [ ] animation, C colour mode, T transparency");
+    println!("right-drag look, WASD move, N spawns, P place creature, Tab next creature, [ ] animation, T transparency");
 
     let n_creatures = ngn.creatures.len();
     let level_path = std::path::Path::new(path);
@@ -6667,7 +6661,6 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         buzz,
         audio,
         // Buzz's model faces -Z in game space; confirmed in play testing (two R presses).
-        player_yaw_offset: std::f32::consts::PI,
         anim_preview: None,
         jump_pressed: false,
         collision_batch,
@@ -6708,7 +6701,6 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         anim_idx: 0,
         anim_time: 0.0,
         speed: 1.0,
-        color_mode: 1,
         alpha_test: true,
         pickups,
         specials,
@@ -7012,6 +7004,65 @@ mod front_tests {
         assert_eq!((rel, right), (Vec3::new(10.0, 0.0, 0.0), Vec3::X));
         let (rel, _, _) = Ears(vec![one]).near(Vec3::new(990.0, 0.0, 0.0));
         assert_eq!(rel, Vec3::new(990.0, 0.0, 0.0), "single-player: from player 1, as before");
+    }
+
+    /// Dying, Buzz comes back where he last stood safely with full health and a life fewer, in
+    /// the first level and in the middle of a boss fight (level 10's spider), which goes on: the
+    /// boss keeps his damage. What was thrown at him is gone.
+    #[test]
+    fn a_death_puts_him_back_where_he_last_stood() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        for (level, at) in [(1, None), (12, None), (10, Some(Vec3::new(-2630.0, -56050.0, 633.0)))] {
+            let id = ts2::campaign::level(level).unwrap().internal_id;
+            let mut v = load(&ts2::campaign::scene_path(&game, id).to_string_lossy(), None).unwrap();
+            v.toggle_play();
+            let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+            run(&mut v, 10);
+            let start = v.player.as_ref().unwrap().pos;
+            match at {
+                Some(at) => {
+                    v.player.as_mut().unwrap().pos = at;
+                    for _ in 0..60 {
+                        run(&mut v, 5);
+                        v.key(KeyCode::Space);
+                        v.script.as_mut().unwrap().cutscene = None;
+                        if v.script.as_ref().unwrap().boss_hud {
+                            break;
+                        }
+                    }
+                    assert!(v.script.as_ref().unwrap().boss_hud, "the fight is on");
+                    v.creatures.as_mut().unwrap().slots[8].health -= 5;
+                }
+                None => {
+                    v.keys.insert(KeyCode::KeyS);
+                    run(&mut v, 60);
+                    v.keys.clear();
+                }
+            }
+            for _ in 0..200 {
+                run(&mut v, 1);
+                if v.player.as_ref().unwrap().on_floor {
+                    break;
+                }
+            }
+            let p = v.player.as_mut().unwrap();
+            let (stood, lives) = (p.pos, p.lives);
+            assert!(stood.distance(start) > 300.0, "level {level}: away from the start: {stood}");
+            p.health = 0;
+            p.hurt(0, 4);
+            run(&mut v, 125);
+            let p = v.player.as_ref().unwrap();
+            assert_eq!((p.lives, p.health), (lives - 1, 14), "level {level}");
+            // (Level 12 always starts him over.)
+            let back = if level == 12 { start } else { stood };
+            assert!(p.pos.distance(back) < 60.0, "level {level}: back at {} from {stood}", p.pos);
+            if at.is_some() {
+                run(&mut v, 60);
+                assert!(v.script.as_ref().unwrap().boss_hud, "the fight goes on");
+                assert_eq!(v.creatures.as_ref().unwrap().slots[8].health, 25, "and he keeps his damage");
+            }
+        }
     }
 
     /// Deviation (mod): a level of a mod's own, from the list to its goal and back, played with
