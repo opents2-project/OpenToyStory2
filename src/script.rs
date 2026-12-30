@@ -3,8 +3,10 @@
 //! sounds and particles they ask for, and the game's random stream. Each level's own script
 //! (`level1`, …) implements [`Script`] and derefs to its [`Common`].
 //!
-//! Co-op: scripts see player 1 only. A level's co-op behaviour goes in its own hook, after the
-//! level is signed off (rules in "Co-op progress", docs/developing.md).
+//! Co-op (deviation): a script is given player 1; the others are in [`Common::mates`] while it
+//! runs (none in single-player). What acts on whoever touches it goes through [`each`], what only
+//! looks through [`everyone`], [`who`] or [`nearest`]; with no mates those are player 1 alone,
+//! down or not (rules in "Co-op progress", docs/developing.md).
 
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
@@ -121,12 +123,20 @@ pub struct Common {
     /// The game's random bytes (`rand.dat`) and read position.
     pub(crate) random: Vec<u8>,
     pub(crate) rpos: usize,
-    /// Co-op (deviation): the other players (position, level units, and whether they stand on
-    /// the floor), set by the caller each frame; empty in single-player.
-    pub partners: Vec<(glam::Vec3, bool)>,
-    /// Co-op: a boss fight has just started with this player in its arena (0: player 1, 1:
-    /// the first partner); the caller brings the others in.
-    pub arena: Option<usize>,
+    /// Co-op (deviation): the other players, lent by the caller while the script runs; empty in
+    /// single-player.
+    pub mates: Vec<Player>,
+    /// Co-op: the hurts for them (which, angle, mode), as `Creatures::hurts` are player 1's.
+    pub mate_hurts: Vec<(usize, i32, u32)>,
+    /// Co-op: who last touched each creature (0: player 1, 1: the first partner), set by the
+    /// caller.
+    pub touchers: Vec<usize>,
+    /// Co-op: who set off what the script does now, if it knows (the caller clears it each tick):
+    /// a look-at or a talk nobody touched for is shown to them.
+    pub actor: Option<usize>,
+    /// Co-op: who is in the conversation, and who the look-at is shown to.
+    pub speaker: usize,
+    pub looker: usize,
 }
 
 impl Common {
@@ -242,6 +252,7 @@ impl Common {
         let points = self.story.lists.get(&list).cloned().unwrap_or_default();
         let text = self.story.texts.get(&text).cloned().unwrap_or_default();
         let (c, at, f) = Cutscene::new(&points, &text, token);
+        self.speaker = self.actor.or(self.touchers.get(slot).copied()).unwrap_or(0);
         self.staging = Some((at, facings.unwrap_or(f), slot));
         self.cutscene = Some(c);
     }
@@ -256,6 +267,162 @@ impl Common {
         }
         self.talk(usize::MAX, list, text, None, Some([facing & 0xFFF, 0]));
         true
+    }
+}
+
+/// Co-op: the players who are up, numbered (0: player 1); player 1 alone, up or down, in
+/// single-player.
+pub fn everyone<'a>(player: &'a Player, mates: &'a [Player]) -> impl Iterator<Item = (usize, &'a Player)> + Clone {
+    std::iter::once((0, player)).chain(mates.iter().enumerate().map(|(n, p)| (n + 1, p))).filter(move |(_, p)| mates.is_empty() || p.health >= 0)
+}
+
+/// Co-op: the first player `f` holds for.
+pub fn who(player: &Player, mates: &[Player], mut f: impl FnMut(&Player) -> bool) -> Option<usize> {
+    everyone(player, mates).find(|(_, p)| f(p)).map(|(n, _)| n)
+}
+
+/// Co-op: player `n`.
+pub fn nth<'a>(player: &'a Player, mates: &'a [Player], n: usize) -> &'a Player {
+    n.checked_sub(1).and_then(|k| mates.get(k)).unwrap_or(player)
+}
+
+/// Co-op: the player nearest `at` (object units) who is up; player 1 in single-player.
+pub fn nearest<'a>(player: &'a Player, mates: &'a [Player], at: [i32; 3]) -> (usize, &'a Player) {
+    let d = |p: &Player| {
+        let q = p.pos_obj();
+        [0, 1, 2].map(|k| ((q[k] - at[k]) as i64).pow(2)).iter().sum::<i64>()
+    };
+    everyone(player, mates).min_by_key(|(_, p)| d(p)).unwrap_or((0, player))
+}
+
+/// Co-op: everyone in the level, for the parts of a script that act on one player: which one a
+/// part is about is picked with [`Team::who`] or [`Team::near`], and is player 1 in single-player.
+/// (A script takes `Common::mates` out for it, and puts them back.)
+pub struct Team<'a> {
+    pub player: &'a mut Player,
+    pub mates: &'a mut [Player],
+}
+
+impl Team<'_> {
+    pub fn crew(&self) -> Crew<'_> {
+        Crew { player: self.player, mates: self.mates }
+    }
+
+    pub fn nth(&mut self, n: usize) -> &mut Player {
+        match n.checked_sub(1) {
+            Some(k) if k < self.mates.len() => &mut self.mates[k],
+            _ => self.player,
+        }
+    }
+
+    /// The first who is up and for whom `f` holds, else player 1.
+    pub fn who(&mut self, f: impl FnMut(&Player) -> bool) -> &mut Player {
+        let n = self.crew().index(f).unwrap_or(0);
+        self.nth(n)
+    }
+
+    /// The nearest to `at` (object units).
+    pub fn near(&mut self, at: [i32; 3]) -> &mut Player {
+        let n = nearest(self.player, self.mates, at).0;
+        self.nth(n)
+    }
+
+    /// Everyone, up or down (what a level keeps on each player: poles, water).
+    pub fn all(&mut self) -> impl Iterator<Item = &mut Player> {
+        std::iter::once(&mut *self.player).chain(self.mates.iter_mut())
+    }
+
+    /// Everyone who is up, numbered.
+    pub fn up(&mut self) -> impl Iterator<Item = (usize, &mut Player)> {
+        let alone = self.mates.is_empty();
+        self.all().enumerate().filter(move |(_, p)| alone || p.health >= 0)
+    }
+}
+
+/// [`Team`], only to look at.
+#[derive(Clone, Copy)]
+pub struct Crew<'a> {
+    pub player: &'a Player,
+    pub mates: &'a [Player],
+}
+
+impl<'a> Crew<'a> {
+    pub fn index(self, f: impl FnMut(&Player) -> bool) -> Option<usize> {
+        who(self.player, self.mates, f)
+    }
+
+    pub fn any(self, f: impl FnMut(&Player) -> bool) -> bool {
+        self.index(f).is_some()
+    }
+
+    pub fn nth(self, n: usize) -> &'a Player {
+        nth(self.player, self.mates, n)
+    }
+
+    pub fn who(self, f: impl FnMut(&Player) -> bool) -> &'a Player {
+        self.nth(self.index(f).unwrap_or(0))
+    }
+
+    pub fn near(self, at: [i32; 3]) -> &'a Player {
+        nearest(self.player, self.mates, at).1
+    }
+
+    /// The nearest to `at` of those for whom `f` holds, else the nearest of all.
+    pub fn pick(self, at: [i32; 3], mut f: impl FnMut(&Player) -> bool) -> &'a Player {
+        let away = |p: &Player| {
+            let b = p.pos_obj();
+            (0..3).map(|k| (b[k] - at[k]) as i64).map(|d| d * d).sum::<i64>()
+        };
+        self.up().map(|(_, p)| p).filter(|p| f(p)).min_by_key(|p| away(p)).unwrap_or_else(|| self.near(at))
+    }
+
+    /// Someone else each tick, for effects that show near a player.
+    pub fn turn(self, clock: u32) -> &'a Player {
+        let all = everyone(self.player, self.mates);
+        let n = all.clone().count().max(1);
+        all.map(|(_, p)| p).nth(clock as usize % n).unwrap_or(self.player)
+    }
+
+    pub fn up(self) -> impl Iterator<Item = (usize, &'a Player)> + Clone {
+        everyone(self.player, self.mates)
+    }
+
+    /// Which player `p` is.
+    pub fn number(self, p: &Player) -> usize {
+        self.mates.iter().position(|q| std::ptr::eq(p, q)).map_or(0, |k| k + 1)
+    }
+}
+
+/// Co-op: does `f` for each player who is up ([`everyone`]); `s.mates` is empty meanwhile.
+pub fn each<S: std::ops::DerefMut<Target = Common>>(s: &mut S, player: &mut Player, mut f: impl FnMut(&mut S, usize, &mut Player)) {
+    let mut mates = std::mem::take(&mut s.mates);
+    if mates.is_empty() || player.health >= 0 {
+        f(s, 0, player);
+    }
+    for (n, p) in mates.iter_mut().enumerate().filter(|(_, p)| p.health >= 0) {
+        f(s, n + 1, p);
+    }
+    s.mates = mates;
+}
+
+impl Common {
+    /// Co-op: whether player `n` is in a conversation or a scene (their buttons go to it).
+    pub fn busy(&self, n: usize) -> bool {
+        self.cutscene.is_some() && self.speaker == n || self.look.is_some() && self.looker == n
+    }
+
+    /// Co-op: whether anyone is in room `k`.
+    pub fn inside(&self, world: &World, player: &Player, k: u8) -> bool {
+        who(player, &self.mates, |p| world.room_at(p.pos) == Some(k)).is_some()
+    }
+
+    /// Co-op: hurts player `n` from the creatures' part of a script (player 1 through
+    /// `Creatures::hurts`, as ever).
+    pub fn hurt(&mut self, cr: &mut Creatures, n: usize, angle: i32, mode: u32) {
+        match n.checked_sub(1) {
+            None => cr.hurts.push((angle, mode)),
+            Some(k) => self.mate_hurts.push((k, angle, mode)),
+        }
     }
 }
 
@@ -274,6 +441,7 @@ impl Common {
         let a = crate::boxes::angle12((target[0] - buzz[0]) as f32, (target[2] - buzz[2]) as f32);
         let from = [target[0] + (sin_table(a - 0x800) >> 4) * distance, target[1], target[2] + (sin_table(a - 0x400) >> 4) * distance];
         self.look = Some(Look { from, at: target, ticks });
+        self.looker = self.actor.unwrap_or(0);
     }
 
     /// The scene's remaining ticks (0x50A1F4), 0 without one.
@@ -441,9 +609,11 @@ pub const HAMM_THANKS: u32 = 0x502834;
 pub const HAMM_ASK: u32 = 0x5027E0;
 pub const ALL_TOKENS: u32 = 0x502868;
 
-/// A slot's touch flag (0x200), taken.
+/// A slot's touch flag (0x200), taken. (Co-op: a character says nothing to a second player while
+/// the first is in a conversation: the touch is dropped, and counts again once it's over.)
 pub fn touched(cr: &mut Creatures, slot: usize) -> bool {
-    cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.flags & 0x200 != 0).map(|c| c.flags &= !0x200).is_some()
+    let engaged = cr.engaged;
+    cr.slots.get_mut(slot).filter(|c| c.id != 0 && c.flags & 0x200 != 0).map(|c| c.flags &= !0x200).is_some() && !engaged
 }
 
 impl Common {
@@ -596,16 +766,19 @@ impl Tilt {
     /// tick, the tilt changes by speed / `div`, and it bounces back from `lo` / `hi` (× 4)
     /// with three quarters of its speed. The special follows; Buzz on it turns with it.
     #[allow(clippy::too_many_arguments)]
-    pub fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, mover: i32, special: i32, yaw: i32, mode: u8, lo: i32, hi: i32, div: i32) {
+    pub fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, mates: &[Player], mover: i32, special: i32, yaw: i32, mode: u8, lo: i32, hi: i32, div: i32) {
         // 0x49EC00 leaves the mover Buzz is climbing onto alone, its swing stopped.
-        if player.mantle_mover == Some(mover) {
+        if player.mantle_mover == Some(mover) || mates.iter().any(|p| p.mantle_mover == Some(mover)) {
             self.v = 0;
             return;
         }
         let mut v = self.v;
-        let riding = player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == mover);
+        let on = |player: &Player| player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == mover);
+        let riding = on(player);
         let before = [0, yaw, self.z >> 2];
-        if riding {
+        // (Co-op: everyone on it pushes. Its turning carries the others in their own ticks.)
+        let riders: Vec<&Player> = std::iter::once(&*player).chain(mates).filter(|p| on(p)).collect();
+        for player in &riders {
             let Some(p) = specials.pos_obj(special) else { return };
             let b = player.pos_obj();
             // Along the plank (the mover's yaw), and the distance from its pivot.
@@ -615,6 +788,8 @@ impl Tilt {
             let d = (((dy * dy + along * along) as f64).sqrt() as i32) >> 5;
             let push = ((player.fall_speed * d >> 9) + d) / 2;
             v += if along > 0 { push } else { -push };
+        }
+        if !riders.is_empty() {
         } else if mode == 1 {
             v += 4;
         } else if mode == 2 && self.z.abs() > 8 {
@@ -641,6 +816,7 @@ impl Tilt {
         };
         let a = [0, yaw, self.z >> 2];
         world.turn_mover(mover, a);
+        world.carries(mover);
         specials.set_angles(special, a);
         if riding && a != before {
             player.pos = world.ride_turn(mover, before, a, player.pos);
@@ -665,9 +841,8 @@ pub trait Script: std::ops::DerefMut<Target = Common> {
     fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes);
     /// The part that runs after the creatures' update. `coins` is Buzz's count.
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32);
-    /// Co-op (deviation): the parts of the frame script that act on whoever touches them
-    /// (springs, trampolines), for another player after each of their ticks. A level gets
-    /// this once it is signed off; until then other players get nothing from its script.
+    /// Co-op (deviation): what of the frame script acts on another player after each of their
+    /// ticks (what `step` does to them it does through [`each`]).
     fn step_partner(&mut self, _world: &World, _specials: &mut Specials, _partner: &mut Player) {}
 }
 

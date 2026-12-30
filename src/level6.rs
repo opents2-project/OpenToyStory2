@@ -17,7 +17,7 @@
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
 use crate::game::{Player, World};
-use crate::script::{near, sin_table, Common, Script};
+use crate::script::{near, sin_table, Common, Crew, Script};
 use crate::specials::Specials;
 
 const BOSS: usize = 0;
@@ -79,6 +79,12 @@ impl Script for Level6 {
             c0.angles[1] = 0xC00;
             self.health = c0.health;
         }
+        // (Co-op: it deals with whoever is nearest; the other plays on.)
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        let player = crew.near(cr.slots[BOSS].pos);
+        let who = crew.number(player);
+        self.actor = Some(who);
         let buzz = player.pos_obj();
         let c = &mut cr.slots[BOSS];
         // A hit.
@@ -116,8 +122,10 @@ impl Script for Level6 {
         // Its lift: rising while it's outside the arena.
         let inside = c.pos[0] > -0x390AF && c.pos[0] < 0x390AF && c.pos[2] > -0x21F9E && c.pos[2] < 0x21F9E;
         self.lift = if inside { (self.lift - 0x80).max(0) } else { (self.lift + 0x80).min(0x800) };
-        if buzz[0] < 0x31F9E && self.phase == 0 {
+        let lead = crew.index(|p| p.pos_obj()[0] < 0x31F9E);
+        if lead.is_some() && self.phase == 0 {
             self.phase = 1;
+            self.actor = lead;
             let at = c.pos;
             self.look_at(at, buzz, 300, 0x10);
             if let Some(l) = self.look.as_mut() {
@@ -160,8 +168,8 @@ impl Script for Level6 {
                 self.cycle = 600;
                 self.side = -self.side;
             }
+            cr.focus_all(cr.slots[BOSS].pos);
             let c = &cr.slots[BOSS];
-            cr.boss.focus = Some(c.pos);
             self.boss_hud = true;
             if self.every(64) && self.hurt == 0 && near(buzz, c.pos, 400) {
                 let (v, p) = (c.vel, c.pos);
@@ -244,5 +252,6 @@ impl Script for Level6 {
         }
         self.boss_bar = Some(((cr.slots[BOSS].health - 10) * 0x36 / 10).max(0));
         self.tick_look();
+        self.mates = mates;
     }
 }

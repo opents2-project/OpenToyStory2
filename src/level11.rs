@@ -34,7 +34,7 @@ use crate::creatures::{Creatures, ParticleRequest};
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{JumpPhase, Player, Sound, World};
-use crate::script::{near, sin_table, touched, Common, Script};
+use crate::script::{near, sin_table, touched, Common, Crew, Script, Team};
 use crate::specials::Specials;
 
 const BOSS: usize = 11;
@@ -374,18 +374,19 @@ impl Level11 {
     }
 
     /// The water moving to its target, and what rides on it.
-    fn water(&mut self, specials: &mut Specials, player: &mut Player) {
-        let buzz = player.pos_obj();
+    fn water(&mut self, specials: &mut Specials, team: &mut Team) {
+        // (Co-op: heard by player 1; the surface shows while anyone's head is above it.)
+        let buzz = team.player.pos_obj();
         if self.water != self.target {
             self.sounds.push((0x95, buzz));
             self.water = if self.water < self.target { (self.water + 0x200).min(self.target) } else { (self.water - 0x40).max(self.target) };
         }
-        let head = buzz[1] - 0x3000;
+        let head = team.crew().up().map(|(_, p)| p.pos_obj()[1]).min().unwrap_or(buzz[1]) - 0x3000;
         if self.water == 0 {
-            player.water = (0, 0);
+            team.all().for_each(|p| p.water = (0, 0));
             self.surfaces(specials, 0, head);
         } else {
-            player.water = (1, self.water + 0x2EA18);
+            team.all().for_each(|p| p.water = (1, self.water + 0x2EA18));
             if let Some(&(_, id, mask)) = SURFACES.iter().find(|s| s.0 <= self.water) {
                 if let Some(h) = specials.home_obj(id) {
                     specials.set_pos(id, [h[0] >> 5, (h[1] + self.water) >> 5, h[2] >> 5]);
@@ -417,9 +418,9 @@ impl Level11 {
     }
 
     /// The valve and pipe switches.
-    fn switches(&mut self, world: &World, specials: &mut Specials, player: &Player) {
+    fn switches(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
         for (mover, reward, special, toggle) in SWITCHES {
-            if !Self::stomped(player, mover) {
+            if !crew.any(|p| Self::stomped(p, mover)) {
                 continue;
             }
             self.put_out.push((reward, 1));
@@ -433,7 +434,7 @@ impl Level11 {
             self.set_pipes(specials, bits);
         }
         for (mover, bit, level, reward) in VALVES {
-            if Self::stomped(player, mover) {
+            if crew.any(|p| Self::stomped(p, mover)) {
                 self.set_valves(world, specials, bit);
                 self.target = level * -0x640;
                 self.put_out.push((reward, 1));
@@ -442,14 +443,20 @@ impl Level11 {
     }
 
     /// 0x428E70: the toy boat.
-    fn boat(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+    fn boat(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
         if self.boat.list == 0 {
             return;
         }
-        let buzz = player.pos_obj();
         let b = &mut self.boat;
-        if near(buzz, b.pos, 0x30) {
-            player.hurt(angle12((buzz[0] - b.pos[0]) as f32, (buzz[2] - b.pos[2]) as f32), 1);
+        let mut hit = false;
+        for (_, player) in team.up() {
+            let buzz = player.pos_obj();
+            if near(buzz, b.pos, 0x30) {
+                player.hurt(angle12((buzz[0] - b.pos[0]) as f32, (buzz[2] - b.pos[2]) as f32), 1);
+                hit = true;
+            }
+        }
+        if hit {
             b.speed = 0x10;
             b.smoke = b.smoke.min(0x28);
         } else if b.speed < 0x100 {
@@ -492,7 +499,7 @@ impl Level11 {
         // here the far set is in level units.
         specials.set_pos(0x50, b.pos.map(|v| v >> 5));
         let (pos, yaw) = (b.pos, b.yaw);
-        if self.common.every(4) && near(buzz, pos, 0x300) {
+        if self.common.every(4) && team.crew().any(|p| near(p.pos_obj(), pos, 0x300)) {
             let spin = self.common.rand() - 0x80;
             let at = [pos[0] - (sin_table(yaw + 0x400) >> 2), pos[1] - 0x4000, pos[2] - (sin_table(yaw) >> 2)];
             self.common.spawns.push((at, 0x11, 0x1B, spin, None));
@@ -521,13 +528,13 @@ impl Level11 {
     }
 
     /// 0x429FB0: float `k` bobbing on the water.
-    fn float(&mut self, world: &World, specials: &mut Specials, player: &Player, k: usize) {
+    fn float(&mut self, world: &World, specials: &mut Specials, crew: Crew, k: usize) {
         let (mover, special, reach) = FLOATS[k];
         let Some(m) = world.mover_pos(mover) else { return };
         let m = [m.x, m.y, m.z].map(|v| (v * 32.0) as i32);
         let depth = if reach < self.water { 0 } else { self.water - reach };
         let (mut v, mut y) = self.floats[k];
-        if Self::stomped(player, mover) {
+        if crew.any(|p| Self::stomped(p, mover)) {
             v = 0x500;
         }
         v += if y < 0 { 0x30 } else { -0x30 };
@@ -573,16 +580,22 @@ impl Level11 {
 
     /// 0x4295B0: a turret in `room` turning to Buzz and firing, knocking him back when he's on
     /// it; wrecked, it smokes.
-    fn turret(&mut self, specials: &mut Specials, player: &mut Player, room: Option<u8>, t: (u8, i32, i32, u32)) {
+    fn turret(&mut self, world: &World, specials: &mut Specials, team: &mut Team, t: (u8, i32, i32, u32)) {
         let (in_room, special, base, bit) = t;
         let Some(at) = specials.pos_obj(special) else { return };
-        let buzz = player.pos_obj();
-        if room != Some(in_room) || !near(at, buzz, 0x480) {
+        // (Co-op: it's after the nearest of those in its room.)
+        let here = |p: &Player| world.room_at(p.pos) == Some(in_room);
+        let aim = team.crew().pick(at, here);
+        let buzz = aim.pos_obj();
+        if !here(aim) || !near(at, buzz, 0x480) {
             return;
         }
         let wrecked = self.wrecked & bit != 0;
-        if near(buzz, at, 0x32) {
-            player.hurt(angle12((buzz[0] - at[0]) as f32, (buzz[2] - at[2]) as f32), if wrecked { 1 } else { 3 });
+        for (_, player) in team.up().filter(|(_, p)| here(p)) {
+            let b = player.pos_obj();
+            if near(b, at, 0x32) {
+                player.hurt(angle12((b[0] - at[0]) as f32, (b[2] - at[2]) as f32), if wrecked { 1 } else { 3 });
+            }
         }
         if !wrecked {
             let want = angle12(-(buzz[2] - at[2]) as f32, (buzz[0] - at[0]) as f32);
@@ -600,14 +613,14 @@ impl Level11 {
 
     /// 0x429910: the turret buttons. Each blinks while Buzz is near; stomped, it looks at its
     /// turret for 180 ticks, then the turret is wrecked (0x429800).
-    fn turret_buttons(&mut self, world: &World, specials: &mut Specials, player: &Player) {
-        let buzz = player.pos_obj();
+    fn turret_buttons(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
         for k in 0..6 {
             if self.wreck_timers[k] != 0 {
                 continue;
             }
             let (mover, button, lit, reward) = TURRET_BUTTONS[k];
             let Some(at) = specials.pos_obj(button) else { continue };
+            let buzz = crew.near(at).pos_obj();
             if near(at, buzz, 0x460) {
                 if !near(at, buzz, 0x3E0) {
                     if self.button_blink {
@@ -626,13 +639,15 @@ impl Level11 {
                     specials.set_scale(lit, [0; 3]);
                 }
             }
-            if Self::stomped(player, mover) {
+            let who = crew.index(|p| Self::stomped(p, mover));
+            if who.is_some() {
                 specials.set_scale(button, [0x1000, 0x800, 0x1000]);
                 if let Some(p) = world.mover_pos(mover) {
                     world.place_mover(mover, p + glam::Vec3::new(0.0, 0xE10 as f32 / 32.0, 0.0));
                 }
                 self.wreck_timers[k] = 0x3C;
                 if let Some(turret) = specials.pos_obj(WRECKS[k][0]) {
+                    self.actor = who;
                     self.look_at(turret, buzz, 0xB4, 0x20);
                     if let Some(l) = self.look.as_mut() {
                         l.at[1] -= 0x2000;
@@ -710,7 +725,7 @@ impl Level11 {
 
     /// The horse challenge (slot 2): five collectables before the clock runs out, in rooms
     /// 1, 4 and 8.
-    fn horses(&mut self, specials: &mut Specials, cr: &mut Creatures, room: Option<u8>) {
+    fn horses(&mut self, specials: &mut Specials, cr: &mut Creatures, world: &World, crew: Crew) {
         if touched(cr, 2) {
             let at = cr.slots[2].pos;
             if self.race == 0 {
@@ -737,7 +752,7 @@ impl Level11 {
             self.laps = 0x7F;
         }
         if self.race == 2 {
-            if !matches!(room, Some(1 | 4 | 8)) {
+            if !crew.any(|p| matches!(world.room_at(p.pos), Some(1 | 4 | 8))) {
                 self.laps = 99;
             }
             if self.every(64) {
@@ -755,15 +770,20 @@ impl Level11 {
     }
 
     /// 0x4282D0 and the frame script's part: the gunslinger.
-    fn boss(&mut self, player: &Player, cr: &mut Creatures, room: Option<u8>) {
+    fn boss(&mut self, world: &World, crew: Crew, cr: &mut Creatures) {
         if cr.slots.len() <= BOSS {
             return;
         }
-        let buzz = player.pos_obj();
+        // (Co-op: he deals with the nearest of those on his level.)
+        let buzz = crew.pick(cr.slots[BOSS].pos, |p| (0x1BCA1..=0x22405).contains(&p.pos_obj()[1])).pos_obj();
         let near_by = cr.boss_in_reach(BOSS);
         if self.phase == 0 {
-            let inside = buzz[0] > -0xB17CE && buzz[0] < -0xA02CE && buzz[2] > -0x3AF7C && buzz[2] < -0x2B52C;
-            if inside && buzz[1] < 0x1F448 {
+            let lead = crew.index(|p| {
+                let buzz = p.pos_obj();
+                buzz[0] > -0xB17CE && buzz[0] < -0xA02CE && buzz[2] > -0x3AF7C && buzz[2] < -0x2B52C && buzz[1] < 0x1F448
+            });
+            if lead.is_some() && self.cutscene.is_none() {
+                self.actor = lead;
                 self.phase = 1;
                 self.talk(BOSS, 0x10, BOSS_TEXT, None, None);
             }
@@ -842,7 +862,7 @@ impl Level11 {
         let c = &mut cr.slots[BOSS];
         if self.phase == 2 {
             self.common.boss_bar = Some((c.health - 9) * 0x36 / 0x14);
-            self.common.boss_hud = near_by && room == Some(2) && buzz[1] < 0x22405;
+            self.common.boss_hud = near_by && crew.any(|p| world.room_at(p.pos) == Some(2) && p.pos_obj()[1] < 0x22405);
         }
         if c.health < 10 && self.phase == 2 {
             c.set_script(0x68 / 2);
@@ -880,9 +900,10 @@ impl Script for Level11 {
             self.common.tex_blits.push(crate::texanim::Blit::new(7, 0x80, 0xA0, 0x20, 0x20, 0, oy, 0x20, 0));
             self.tex_wave = (self.tex_wave + 8) & 0xFFF;
         }
-        let room = world.room_at(player.pos);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
         // The shield swaps movers 0x19 and 0x1A.
-        if player.shield == 0 {
+        if !team.crew().any(|p| p.shield != 0) {
             if self.shielded {
                 world.set_mover(0x1A, false);
                 world.set_mover(0x19, true);
@@ -893,19 +914,19 @@ impl Script for Level11 {
             world.set_mover(0x1A, true);
             self.shielded = true;
         }
-        self.water(specials, player);
-        self.switches(world, specials, player);
+        self.water(specials, &mut team);
+        self.switches(world, specials, team.crew());
         self.flicker_pipes(specials);
-        self.turret_buttons(world, specials, player);
+        self.turret_buttons(world, specials, team.crew());
         self.blink_valve(specials);
-        if near(PLUG, player.pos_obj(), 0x80) {
+        if team.crew().any(|p| near(PLUG, p.pos_obj(), 0x80)) {
             self.set_valves(world, specials, 0x10);
             self.target = 0;
         }
         for k in 0..4 {
-            self.float(world, specials, player, k);
+            self.float(world, specials, team.crew(), k);
         }
-        self.boat(world, specials, player);
+        self.boat(world, specials, &mut team);
         self.pressed_switch(specials);
         self.fire_clock += 1;
         if self.fire_clock > 300 {
@@ -913,14 +934,14 @@ impl Script for Level11 {
         }
         self.button_phase = (self.button_phase + 0x20) & 0x3FF;
         for t in TURRETS {
-            self.turret(specials, player, room, t);
+            self.turret(world, specials, &mut team, t);
         }
         if self.fire_clock > 1000 {
             self.fire_clock -= 0x514;
         }
         // Mover 0xC is a spring: standing on its top (contact normal y below −0x3000 of
         // 0x4000), Buzz is thrown up, higher from a stomp.
-        if player.on_floor && player.floor_mover.is_some_and(|(m, n)| m == 0xC && n.y < -0.75) {
+        for (_, player) in team.up().filter(|(_, p)| p.on_floor && p.floor_mover.is_some_and(|(m, n)| m == 0xC && n.y < -0.75)) {
             self.put_out.push((0xD, 1));
             let vy = if player.stomp != 0 {
                 player.stomp = 0;
@@ -952,7 +973,9 @@ impl Script for Level11 {
             self.fire_clock = 0;
         }
         // Room 2's spouts, alternately every 100 ticks.
-        if room == Some(2) {
+        let crew = team.crew();
+        let here = |k: u8| crew.any(|p| world.room_at(p.pos) == Some(k));
+        if here(2) {
             self.spout.0 -= 1;
             if self.spout.0 < 0 {
                 self.spout.1 = if self.spout.1 == 0 { 1 } else { 0 };
@@ -963,11 +986,11 @@ impl Script for Level11 {
             }
         }
         // Room 1's steam and room 4's drips.
-        if room == Some(1) && self.every(2) && near(player.pos_obj(), [0x1187C, 0x2BD92, -0x13B72], 0x300) {
+        if self.every(2) && crew.any(|p| world.room_at(p.pos) == Some(1) && near(p.pos_obj(), [0x1187C, 0x2BD92, -0x13B72], 0x300)) {
             let (r1, r2) = (self.rand(), self.rand());
             self.spawns.push(([0x1187C + (r1 - 0x80) * 0x20, 0x2BD92, -0x13B72 + (r2 - 0x80) * 0x40], 0x65, 10, 0, None));
         }
-        if room == Some(4) {
+        if here(4) {
             self.drip.0 -= 1;
             if self.drip.0 < 1 {
                 self.drip.0 = 0x3C;
@@ -979,6 +1002,7 @@ impl Script for Level11 {
         if boxes.pushed() == 2 {
             self.put_out.push((1, 0));
         }
+        self.mates = mates;
     }
 
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
@@ -989,14 +1013,16 @@ impl Script for Level11 {
             cr.slots[BOSS].pos[2] += 0x10000;
             self.health = cr.slots[BOSS].health;
         }
-        let room = world.room_at(player.pos);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
         self.hamm(cr, 0, 0xF, None, 0, coins);
         self.hint_character(cr, 12, 0x14);
         let open = cr.sheep >= 0;
         self.call(cr, 1, 0xB2, open);
         self.finder(cr, 1, 0x11, CRITTER_ASK, CRITTER_THANKS, None, 1);
-        self.horses(specials, cr, room);
+        self.horses(specials, cr, world, crew);
         self.doors(world, specials, cr);
-        self.boss(player, cr, room);
+        self.boss(world, crew, cr);
+        self.mates = mates;
     }
 }

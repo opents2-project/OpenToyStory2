@@ -131,6 +131,9 @@ pub struct Particles {
     pub others: Vec<[i32; 3]>,
     /// Co-op: player 1 is down, so nothing homes on him.
     pub first_down: bool,
+    /// Co-op: each other player's position, facing and velocity, for what rides on them (a
+    /// rocket boot's flame with `target` set to their number).
+    pub mates: Vec<([i32; 3], i32, [i32; 3])>,
     /// Buzz's velocity (0x52F368 / 0x52F370), for the rocket flames' exhaust.
     pub buzz_vel: [i32; 3],
     /// The creatures homing particles can steer at, by slot (set by the caller each tick).
@@ -238,6 +241,7 @@ impl Particles {
             other_cameras: Vec::new(),
             others: Vec::new(),
             first_down: false,
+            mates: Vec::new(),
             buzz_vel: [0; 3],
             aims: Vec::new(),
             ticks: 0,
@@ -806,7 +810,7 @@ impl Particles {
                 // his facing ± 0x680 (the one marked 0x65 on the left), 32 up, spraying
                 // exhaust (0x2E) at half his speed while it has more than 4 ticks to live.
                 // Not ported: 0x2D under water.
-                let (b, f) = buzz;
+                let (b, f, v) = p.target.and_then(|n| self.mates.get(n).copied()).unwrap_or((buzz.0, buzz.1, self.buzz_vel));
                 let a = if p.period & 0xFF == 0x65 {
                     f + 0x680
                 } else {
@@ -819,7 +823,6 @@ impl Particles {
                 ];
                 if p.life > 4 {
                     let spin = (self.rand() as i32) * 8 - 0x400;
-                    let v = self.buzz_vel;
                     self.create(p.pos, [v[0] / 2, 0, v[2] / 2], -16, 0, spin, 0x2E);
                 }
                 1
@@ -848,22 +851,32 @@ impl Particles {
     /// 0x4A4D60: the rocket boots' two flames (type 0x2F), living as long as the boots
     /// (`life` ticks), turning opposite ways; the second (+0x2A = 0x65) on the left.
     pub fn rocket_flames(&mut self, at: [i32; 3], life: i32) {
+        self.rocket_flames_on(None, at, life);
+    }
+
+    /// [`Particles::rocket_flames`]; co-op: on another player's boots (`mates[on]`).
+    pub fn rocket_flames_on(&mut self, on: Option<usize>, at: [i32; 3], life: i32) {
         if let Some(k) = self.spawn(at, 0x2F, 2) {
             let p = &mut self.slots[k];
-            (p.spin, p.angle, p.life) = (-0x20, 0x80, life);
+            (p.spin, p.angle, p.life, p.target) = (-0x20, 0x80, life, on);
         }
         if let Some(k) = self.spawn(at, 0x2F, 2) {
             let p = &mut self.slots[k];
-            (p.period, p.spin, p.life) = (0x65, 0x20, life);
+            (p.period, p.spin, p.life, p.target) = (0x65, 0x20, life, on);
         }
     }
 
     /// 0x4A4EC0 / 0x4A4E60: the boots are off; their flames (type 0x2F) go.
     pub fn end_rocket_flames(&mut self) {
+        self.end_rocket_flames_on(None);
+    }
+
+    /// Co-op: as `rocket_flames_on`.
+    pub fn end_rocket_flames_on(&mut self, on: Option<usize>) {
         for p in self
             .slots
             .iter_mut()
-            .filter(|p| p.life > 0 && p.typ == 0x2F)
+            .filter(|p| p.life > 0 && p.typ == 0x2F && p.target == on)
         {
             p.life = 1;
         }

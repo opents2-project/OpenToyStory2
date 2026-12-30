@@ -4,7 +4,8 @@
 //!
 //! Player 2 plays on their own keys (by default the arrows to move, Numpad0 to jump, Numpad1 to
 //! spin or stomp, Numpad2 to fire, Numpad3 held to warp to player 1; `coop-keys.txt` beside the
-//! saves rebinds them) or the controller they claimed. Level scripts see player 1 only.
+//! saves rebinds them) or the controller they claimed. Level scripts are lent them
+//! while they run (`with_mates`).
 
 use std::collections::HashSet;
 use ts2::coop::{Buttons, Partner};
@@ -51,6 +52,23 @@ pub struct Coop {
     /// Player 2's controller (in the order they are read), as claimed at the character select;
     /// player 1 has the rest. None: player 2 is on keys only.
     pub p2_pad: Option<usize>,
+    /// Their buttons after the last read, and what they have pressed since the last game tick,
+    /// for a conversation or a menu of theirs.
+    pub last: Buttons,
+    pub pressed: Pressed,
+    fresh: bool,
+    /// Who the shield's ball rides with (0: player 1), and whose rocket boots burn.
+    pub shield: usize,
+    pub rockets: Vec<bool>,
+}
+
+/// See [`Coop::pressed`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pressed {
+    pub jump: bool,
+    pub fire: bool,
+    pub up: bool,
+    pub down: bool,
 }
 
 impl Coop {
@@ -64,7 +82,8 @@ impl Coop {
                 (h, [p.player.lives, p.player.health, 0])
             })
             .collect();
-        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1) }
+        let rockets = vec![false; partners.len()];
+        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets }
     }
 
     /// Partner `n`'s drawn camera, `alpha` of the way from the last tick to this one.
@@ -98,12 +117,29 @@ impl Coop {
     }
 
     /// After player 1's update ran `ticks` ticks: the others run as many. Returns the partners
-    /// (by number) who held warp for a second.
-    pub fn step(&mut self, world: &ts2::game::World, ticks: u32, after: &mut dyn FnMut(&mut ts2::game::Player)) -> Vec<usize> {
+    /// (by number) who held warp for a second. `busy`: who is in a scene of their own; `before`
+    /// runs in each tick just before partner n moves.
+    pub fn step(
+        &mut self,
+        world: &ts2::game::World,
+        ticks: u32,
+        busy: &dyn Fn(usize) -> bool,
+        before: &mut dyn FnMut(usize, &mut ts2::game::Player, &ts2::game::World),
+        after: &mut dyn FnMut(&mut ts2::game::Player),
+    ) -> Vec<usize> {
         let b = self.buttons();
+        if std::mem::take(&mut self.fresh) {
+            self.pressed = Pressed::default();
+        }
+        let (was, up) = (std::mem::replace(&mut self.last, b), |b: &Buttons| (b.up || b.stick[1] > 0x4000, b.down || b.stick[1] < -0x4000));
+        self.pressed.jump |= b.jump && !was.jump;
+        self.pressed.fire |= b.fire && !was.fire;
+        self.pressed.up |= up(&b).0 && !up(&was).0;
+        self.pressed.down |= up(&b).1 && !up(&was).1;
+        self.fresh = ticks > 0;
         let mut warps = Vec::new();
         for (n, (p, v)) in self.partners.iter_mut().zip(&mut self.views).enumerate() {
-            if p.step_with(world, b, ticks, after) {
+            if p.step_scene(world, b, ticks, busy(n), &mut |p, w| before(n, p, w), after) {
                 warps.push(n);
             }
             if ticks > 0 {
@@ -207,6 +243,26 @@ pub fn lobby_key(binds: &[KeyCode; 8], raw: KeyCode) -> Option<(ts2::coop::Devic
     Some((KEYS_1, b))
 }
 
+/// Runs `f` with the other players lent to the level script (`script::Common::mates`).
+pub fn with_mates<R>(coop: &mut Option<Coop>, l: &mut dyn ts2::script::Script, f: impl FnOnce(&mut dyn ts2::script::Script) -> R) -> R {
+    let Some(c) = coop.as_mut() else { return f(l) };
+    let away = || ts2::game::Player::new(glam::Vec3::ZERO);
+    l.mates = c.partners.iter_mut().map(|q| std::mem::replace(&mut q.player, away())).collect();
+    let r = f(l);
+    for (q, p) in c.partners.iter_mut().zip(std::mem::take(&mut l.mates)) {
+        q.player = p;
+    }
+    r
+}
+
+/// Player `n` of those in the level (0: player 1).
+pub fn nth<'a>(player: &'a mut ts2::game::Player, coop: &'a mut Option<Coop>, n: usize) -> &'a mut ts2::game::Player {
+    match n.checked_sub(1).and_then(|k| coop.as_mut()?.partners.get_mut(k)) {
+        Some(q) => &mut q.player,
+        None => player,
+    }
+}
+
 impl Coop {
     /// Where the other players who are up are, object units (creatures leave a down one alone).
     pub fn positions(&self) -> Vec<[i32; 3]> {
@@ -219,7 +275,7 @@ mod tests {
     use super::*;
 
     fn coop() -> Coop {
-        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1) }
+        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets: Vec::new() }
     }
 
     #[test]
