@@ -1957,8 +1957,14 @@ impl Creatures {
                 let (dx, dz) = ((c.pos[0] - buzz[0]) >> 5, (c.pos[2] - buzz[2]) >> 5);
                 if dx * dx + dz * dz < keep * keep {
                     let a = atan(dx, dz);
-                    c.pos[0] -= (c.pos[0] - (sin(a) * keep >> 9) - buzz[0]) >> 4;
-                    c.pos[2] -= (c.pos[2] - (cos(a) * keep >> 9) - buzz[2]) >> 4;
+                    // Deviation: a sixteenth of the way each *frame*, the one part of this move
+                    // the original doesn't scale by its frame's ticks (0x52F2D4). At our 60 a
+                    // second that is twice what it is at the 30 its own demos run at (2 ticks a
+                    // frame), and Buzz could never get near enough to Zurg to spin into him. So
+                    // Zurg gets the 30's push, halved a tick; the others are shot from afar.
+                    let ease = if c.id == 0x39 { 5 } else { 4 };
+                    c.pos[0] -= (c.pos[0] - (sin(a) * keep >> 9) - buzz[0]) >> ease;
+                    c.pos[2] -= (c.pos[2] - (cos(a) * keep >> 9) - buzz[2]) >> ease;
                 }
             }
         }
