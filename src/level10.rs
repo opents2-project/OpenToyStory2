@@ -28,7 +28,7 @@ use crate::creatures::{Creatures, ParticleRequest};
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{Player, World};
-use crate::script::{near, sin_table, touched, Common, PathRunner, Script};
+use crate::script::{near, sin_table, touched, Common, Crew, PathRunner, Script, Team};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -237,20 +237,21 @@ impl Level10 {
     }
 
     /// The air shafts of list `k`: Buzz in one rises; steam at both ends when he's near.
-    fn shafts(&mut self, player: &mut Player, k: i16) {
+    fn shafts(&mut self, team: &mut Team, k: i16) {
         let pts = self.list(k);
-        let buzz = player.pos_obj();
         for pair in pts.chunks_exact(2) {
             let (bottom, top) = (pair[0], pair[1]);
             let lo = bottom.map(|v| v * 32);
-            if near(lo, buzz, 0x580) {
+            if team.crew().any(|p| near(lo, p.pos_obj(), 0x580)) {
                 self.puff(lo, 4, 5);
             }
-            if Self::in_shaft(buzz, bottom, top, 0x2400, 0x1000) {
-                player.updraft(0x80, -0x1000);
+            for (_, player) in team.up() {
+                if Self::in_shaft(player.pos_obj(), bottom, top, 0x2400, 0x1000) {
+                    player.updraft(0x80, -0x1000);
+                }
             }
             let hi = [top[0] * 32, (top[1] + 0x5DC) * 32, top[2] * 32];
-            if near(hi, buzz, 0x580) {
+            if team.crew().any(|p| near(hi, p.pos_obj(), 0x580)) {
                 self.puff(hi, 4, 5);
             }
         }
@@ -287,7 +288,7 @@ impl Level10 {
 
     /// Sparks crackling on lists 4–6: every 120 ticks the next third bursts (0x45, sound
     /// 0x8B); the others fizz (0x44).
-    fn sparks(&mut self, buzz: [i32; 3]) {
+    fn sparks(&mut self, crew: Crew) {
         self.beat += 1;
         let burst = self.beat > 0x78;
         if burst {
@@ -298,7 +299,7 @@ impl Level10 {
             let pts = self.list(list);
             for p in pts.iter().skip(self.third).step_by(3) {
                 let at = p.map(|v| v * 32);
-                if !near(at, buzz, 0x480) {
+                if !crew.any(|p| near(at, p.pos_obj(), 0x480)) {
                     continue;
                 }
                 if burst {
@@ -331,8 +332,8 @@ impl Level10 {
     ///   the second in 0x40 ticks (velocity (b − a) × 32 >> 5, random spin).
     /// - List 11, the next point every 0x32 ticks: a spark rising (velocity −0xA00) for 0x40
     ///   ticks.
-    fn electricity(&mut self, room: Option<u8>) {
-        if !matches!(room, Some(7) | Some(12)) {
+    fn electricity(&mut self, world: &World, crew: Crew) {
+        if !crew.any(|p| matches!(world.room_at(p.pos), Some(7) | Some(12))) {
             return;
         }
         self.zap_in -= 1;
@@ -340,8 +341,12 @@ impl Level10 {
             self.zap = (self.zap + 1) % 8;
             if let Some(&at) = self.list(60).get(self.zap) {
                 let (vy, spin, next) = if self.zap & 1 == 0 { (-0x600, -0x20, 0x1C) } else { (0x600, 0x20, 100) };
-                self.common.kicked.push((at, 0x4C, 2, [0, vy, 0], spin));
-                self.common.sounds.push((0x8D, at));
+                // Deviation (co-op): not with two players. They're where the level starts, and
+                // would shock whoever is still there while the other is in these rooms.
+                if crew.mates.is_empty() {
+                    self.common.kicked.push((at, 0x4C, 2, [0, vy, 0], spin));
+                    self.common.sounds.push((0x8D, at));
+                }
                 self.zap_in = next;
             }
         }
@@ -380,27 +385,32 @@ impl Level10 {
 
     /// The wind (list 2): near a fan running fast enough, its noise and puffs; Buzz in front
     /// of it (within 0x9000 across, along its length) is blown along +x, harder nearer.
-    fn winds(&mut self, player: &mut Player) {
+    fn winds(&mut self, team: &mut Team) {
         if self.wind <= 0x20 {
             return;
         }
         let pts = self.list(2);
-        let buzz = player.pos_obj();
         for (n, pair) in pts.chunks_exact(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             let at = a.map(|v| v * 32);
-            if !near(at, buzz, 0x580) {
+            if !team.crew().any(|p| near(at, p.pos_obj(), 0x580)) {
                 continue;
             }
             self.common.sounds.push((0x8C, at));
             if self.wind > 0x40 || self.wind_phase < 0xA00 {
                 self.puff(at, 1, if n < 2 { 5 } else { 0xC });
             }
-            let d = [0, 1, 2].map(|k| (a[k] >> 3) - (buzz[k] >> 8));
-            let len = ((a[0] >> 3) - (b[0] >> 3)) - 0x20;
-            if d[1] * d[1] + d[2] * d[2] < 0x9000 && d[0] < 0 && len < d[0] {
-                let s = self.wind;
-                player.push_by([s * 0x20 - s * d[0] * 0x20 / len, 0, 0]);
+            for (_, player) in team.up() {
+                let buzz = player.pos_obj();
+                if !near(at, buzz, 0x580) {
+                    continue;
+                }
+                let d = [0, 1, 2].map(|k| (a[k] >> 3) - (buzz[k] >> 8));
+                let len = ((a[0] >> 3) - (b[0] >> 3)) - 0x20;
+                if d[1] * d[1] + d[2] * d[2] < 0x9000 && d[0] < 0 && len < d[0] {
+                    let s = self.wind;
+                    player.push_by([s * 0x20 - s * d[0] * 0x20 / len, 0, 0]);
+                }
             }
         }
     }
@@ -456,17 +466,15 @@ impl Level10 {
     }
 
     /// Vents 4 and 5: stomped, each swings open (its special too) and its shaft runs.
-    fn vents(&mut self, world: &World, specials: &mut Specials, player: &Player) {
-        if player.stomp == 0 {
-            return;
-        }
-        if self.opened & 1 == 0 && player.touching_mover(4) {
+    fn vents(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
+        let hit = |m: i32| crew.any(|p| p.stomp != 0 && p.touching_mover(m));
+        if self.opened & 1 == 0 && hit(4) {
             world.turn_mover(4, [0x180, 0, 0]);
             specials.turn_from_own(0x11, [0x180, 0, 0]);
             self.opened |= 1;
             self.put_out.push((0, 1));
         }
-        if self.opened & 2 == 0 && player.touching_mover(5) {
+        if self.opened & 2 == 0 && hit(5) {
             world.turn_mover(5, [0, 0, 0x180]);
             specials.turn_from_own(0x10, [0, 0, 0x180]);
             self.opened |= 2;
@@ -475,7 +483,8 @@ impl Level10 {
     }
 
     /// The three switches (surfaces 0x20–0x22), then the barrier and the blinking lights.
-    fn switches(&mut self, world: &World, specials: &mut Specials, player: &Player) {
+    fn switches(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
+        let player = crew.who(|p| p.on_floor && p.stomp != 0 && matches!(p.surface, Some(0x20..=0x22)));
         let stomped = player.on_floor && player.stomp != 0;
         if self.opened & 4 == 0 {
             if stomped && self.latch != 0 {
@@ -501,7 +510,7 @@ impl Level10 {
                 }
             }
             if self.opened & 4 == 0 {
-                if player.stomp == 0 {
+                if !crew.any(|p| p.stomp != 0) {
                     self.latch = 1;
                 }
                 self.place_marks(specials);
@@ -535,13 +544,14 @@ impl Level10 {
     /// The spider (0x52FC4C = `cr.boss.state`): Buzz standing on its floor starts it; after
     /// the talk its fight script runs; the fans' power runs on a random cycle; once it's
     /// gone, 120 ticks on, token 4.
-    fn spider(&mut self, player: &Player, cr: &mut Creatures) {
-        let y = player.pos_obj()[1];
+    fn spider(&mut self, crew: Crew, cr: &mut Creatures) {
         let near_by = cr.boss_in_reach(SPIDER.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
-                if player.on_floor && y > -0x1C2509 && y < -0x1AC1C9 && cr.slots.get(SPIDER.0).is_some_and(|c| c.id == 0x1F) {
+                let lead = crew.index(|p| p.on_floor && (-0x1C2508..-0x1AC1C9).contains(&p.pos_obj()[1]));
+                if lead.is_some() && self.cutscene.is_none() && cr.slots.get(SPIDER.0).is_some_and(|c| c.id == 0x1F) {
+                    self.actor = lead;
                     b.state = 1;
                     b.last = cr.slots[SPIDER.0].health;
                     self.talk(SPIDER.0, SPIDER.1, BOSS_TEXT, None, None);
@@ -578,7 +588,7 @@ impl Level10 {
                 } else {
                     self.boss_bar = Some(cr.boss.bar);
                     // (All of the level is below that height: 0x425700 asks it only with him in reach.)
-                    self.boss_hud = near_by && y > -0x1C2509;
+                    self.boss_hud = near_by && crew.any(|p| p.pos_obj()[1] > -0x1C2509);
                 }
             }
             3..0x78 => {
@@ -607,7 +617,7 @@ impl Level10 {
     }
 
     /// The runaway token (0x52F2F8 = `race`, its clock `laps`).
-    fn runaway(&mut self, specials: &mut Specials, player: &Player, cr: &mut Creatures) {
+    fn runaway(&mut self, specials: &mut Specials, crew: Crew, cr: &mut Creatures) {
         let pts = self.list(TRACK);
         if self.tokens & 4 != 0 {
             self.laps = 100;
@@ -631,8 +641,9 @@ impl Level10 {
             self.race = 2;
         }
         if self.race >= 2 {
-            let b = player.pos_obj();
-            if b[0] > -0x23560 && b[0] < 0x24820 && b[2] > -0x13A40 && b[2] < 0x13EC0 {
+            // (Co-op: over once everyone is there.)
+            let there = |b: [i32; 3]| b[0] > -0x23560 && b[0] < 0x24820 && b[2] > -0x13A40 && b[2] < 0x13EC0;
+            if !crew.any(|p| !there(p.pos_obj())) {
                 self.laps = 99;
             }
             if self.every(64) {
@@ -687,24 +698,29 @@ impl Script for Level10 {
             self.start(specials);
         }
         self.clock = self.clock.wrapping_add(1);
-        self.sparks(player.pos_obj());
-        self.electricity(world.room_at(player.pos));
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        self.sparks(team.crew());
+        self.electricity(world, team.crew());
         self.spinners(specials);
-        self.fans(player);
+        for (_, p) in team.up() {
+            self.fans(p);
+        }
         if self.opened & 1 != 0 {
-            self.shafts(player, 10);
+            self.shafts(&mut team, 10);
         }
         if self.opened & 2 != 0 {
-            self.shafts(player, 1);
+            self.shafts(&mut team, 1);
         }
-        self.shafts(player, 0);
-        self.winds(player);
-        self.switches(world, specials, player);
+        self.shafts(&mut team, 0);
+        self.winds(&mut team);
+        self.switches(world, specials, team.crew());
         // 0x425F60 runs the lifts once the switches are solved (0x52FC14 & 4).
         if self.opened & 4 != 0 {
             self.lifts(world, specials);
         }
-        self.vents(world, specials, player);
+        self.vents(world, specials, team.crew());
+        self.mates = mates;
     }
 
     fn step_creatures(&mut self, _world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
@@ -717,7 +733,9 @@ impl Script for Level10 {
             cr.boss.jingles.push((-5, at));
         }
         self.boss_hud = false;
-        self.spider(player, cr);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        self.spider(crew, cr);
         let list = if self.item < 1 { 0x25 } else { 0x20 };
         // Level 10's gift (0x503A37): the grappling hook.
         self.potato(cr, POTATO, list, POTATO_TEXTS, [0, 0xE00], 0x10);
@@ -731,6 +749,7 @@ impl Script for Level10 {
                 self.talk(FINDER.0, FINDER.1, FINDER_ASK, None, Some([0x4BE, 0xE00]));
             }
         }
-        self.runaway(specials, player, cr);
+        self.runaway(specials, crew, cr);
+        self.mates = mates;
     }
 }

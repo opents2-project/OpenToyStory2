@@ -197,6 +197,27 @@ impl ObjectInfo {
     }
 }
 
+/// A mover's movement in a tick: its object, how far it went, and where it was (offset, turn).
+type Moved = (usize, Vec3, Option<(Vec3, [i32; 3])>);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LogMode {
+    #[default]
+    Off,
+    Record,
+    Replay,
+}
+
+/// Co-op: see [`World::log_motion`].
+#[derive(Debug, Clone, Default)]
+struct MotionLog {
+    mode: LogMode,
+    ticks: Vec<Vec<Moved>>,
+    /// What the tick being replayed began with, and what has moved since.
+    played: Vec<Moved>,
+    left: Vec<Moved>,
+}
+
 /// A mover that moved or turned this tick: its object and where it was before.
 #[derive(Debug, Clone, Copy)]
 pub struct Motion {
@@ -283,6 +304,12 @@ pub struct World {
     /// (0x488E10 zeroes its velocity); with `hold_all` (level 10) every mover does.
     hold: std::cell::Cell<Option<i32>>,
     pub hold_all: std::cell::Cell<bool>,
+    /// Co-op (deviation): the mover another player is climbing onto, which stands still too.
+    hold_other: std::cell::Cell<Option<i32>>,
+    /// Co-op (deviation): how the movers moved in each of this frame's ticks (see `log_motion`).
+    motion: std::cell::RefCell<MotionLog>,
+    /// Co-op (deviation): the movers whose turning carries who stands on them (`carries`).
+    carriers: std::cell::RefCell<std::collections::BTreeSet<i32>>,
     /// 0x50A510: the camera shake, in ticks left (0x28 at most). Stomps, presses, the drill,
     /// the dino and the slime set it; the camera (0x4045E0) wobbles its aim and counts it down.
     pub shake: std::cell::Cell<i32>,
@@ -401,7 +428,7 @@ impl World {
 
     /// Whether mover `id` is held still while Buzz climbs onto a mover (see `hold`).
     pub fn held(&self, id: i32) -> bool {
-        self.hold.get().is_some_and(|h| h == id || self.hold_all.get())
+        [&self.hold, &self.hold_other].iter().any(|c| c.get().is_some_and(|h| h == id || self.hold_all.get()))
     }
 
     /// Sets the mover Buzz is climbing onto (None when he isn't).
@@ -426,10 +453,85 @@ impl World {
 
     /// A new tick: no mover has moved yet.
     pub fn clear_motion(&self) {
+        let mut log = self.motion.borrow_mut();
+        match log.mode {
+            LogMode::Off => {}
+            LogMode::Record => {
+                let moves = self.moves();
+                log.ticks.push(moves);
+            }
+            LogMode::Replay => self.keep_new(&mut log),
+        }
+        drop(log);
+        self.still();
+    }
+
+    fn still(&self) {
         for o in &self.objects {
             o.moved.set(Vec3::ZERO);
             o.before.set(None);
         }
+    }
+
+    /// The movers that moved or turned since `clear_motion`: object, how far, where it was.
+    fn moves(&self) -> Vec<Moved> {
+        self.objects.iter().enumerate().filter(|(_, o)| o.before.get().is_some()).map(|(i, o)| (i, o.moved.get(), o.before.get())).collect()
+    }
+
+    /// Co-op (deviation): from here on, each tick's movements are kept as the tick clears them, so
+    /// the other players, whose ticks run after player 1's, are carried by them too.
+    pub fn log_motion(&self) {
+        *self.motion.borrow_mut() = MotionLog { mode: LogMode::Record, ..Default::default() };
+    }
+
+    /// Co-op: another player's tick `t` of this frame: the movers move as they did in it.
+    pub fn replay_motion(&self, t: usize) {
+        let mut log = self.motion.borrow_mut();
+        if log.mode == LogMode::Off {
+            return;
+        }
+        if log.mode == LogMode::Replay {
+            self.keep_new(&mut log);
+        }
+        log.mode = LogMode::Replay;
+        self.still();
+        log.played = log.ticks.get(t).cloned().unwrap_or_default();
+        for &(i, moved, before) in &log.played {
+            self.objects[i].moved.set(moved);
+            self.objects[i].before.set(before);
+        }
+    }
+
+    /// Co-op: what moved in another player's tick beyond what it replayed (a box they push)
+    /// waits for player 1's next tick.
+    fn keep_new(&self, log: &mut MotionLog) {
+        for (i, moved, before) in self.moves() {
+            let had = log.played.iter().find(|p| p.0 == i).map_or(Vec3::ZERO, |p| p.1);
+            if moved != had || log.played.iter().all(|p| p.0 != i) {
+                log.left.push((i, moved - had, before));
+            }
+        }
+        log.played.clear();
+    }
+
+    /// Co-op: the other players' ticks are done.
+    pub fn end_replay(&self) {
+        let mut log = self.motion.borrow_mut();
+        if log.mode == LogMode::Replay {
+            self.keep_new(&mut log);
+            self.still();
+        }
+        for (i, moved, before) in std::mem::take(&mut log.left) {
+            let o = &self.objects[i];
+            o.before.set(Some((o.offset.get() - moved, before.map_or(o.turn.get(), |b| b.1))));
+            o.moved.set(o.moved.get() + moved);
+        }
+        *log = MotionLog::default();
+    }
+
+    /// Co-op: the mover another player is climbing onto (None when none is).
+    pub fn set_hold_other(&self, id: Option<i32>) {
+        self.hold_other.set(id);
     }
 
     /// Whether a mover turned since `clear_motion`.
@@ -491,6 +593,27 @@ impl World {
     /// Where a mover turns about (its loaded position plus any move), level units.
     pub fn mover_pivot(&self, id: i32) -> Option<Vec3> {
         self.mover(id).map(|i| self.mover_home[i] + self.objects[i].offset.get())
+    }
+
+    /// Co-op: mover `id` turns whoever stands on it (a script that turns player 1 with a mover
+    /// says so; most, like level 7's wheels, slip under him).
+    pub fn carries(&self, id: i32) {
+        self.carriers.borrow_mut().insert(id);
+    }
+
+    /// Co-op: another player standing on a mover that turned in the tick being replayed turns with
+    /// it, as the scripts turn player 1 (0x4896A0).
+    pub fn ride(&self, p: &mut Player) {
+        if p.on_floor
+            && let Some((m, _)) = p.floor_mover
+            && let Some(i) = self.mover(m)
+            && let Some((_, from)) = self.objects[i].before.get()
+            && from != self.mover_turn(m)
+            && self.carriers.borrow().contains(&m)
+        {
+            let by = self.mover_motion(m);
+            p.pos = self.ride_turn(m, from, self.mover_turn(m), p.pos + by) - by;
+        }
     }
 
     /// `p` carried by a mover turning from `from` to `to` (as 0x4896A0 moves Buzz standing on
@@ -712,7 +835,7 @@ impl World {
                 }
             }
         }
-        World { tris, grid, lo, hi, objects: Vec::new(), always: Vec::new(), rooms: Vec::new(), mover_home: Vec::new(), lowest: hi.y, bounds: Vec::new(), hold: Default::default(), hold_all: Default::default(), shake: Default::default() }
+        World { tris, grid, lo, hi, objects: Vec::new(), always: Vec::new(), rooms: Vec::new(), mover_home: Vec::new(), lowest: hi.y, bounds: Vec::new(), hold: Default::default(), hold_all: Default::default(), hold_other: Default::default(), motion: Default::default(), carriers: Default::default(), shake: Default::default() }
     }
 
     /// Triangles whose grid cells overlap the box around `lo..hi` (x/z).
@@ -769,6 +892,28 @@ impl World {
     pub fn floor_below_obj(&self, x: f32, z: f32, from_y: f32) -> Option<(f32, Option<i32>)> {
         self.floor_below_full(x, z, from_y)
             .map(|(y, m, _, _)| (y, m))
+    }
+
+    /// For the tests: a point on each floor triangle that belongs to a mover or has a surface of
+    /// its own, with which.
+    #[doc(hidden)]
+    pub fn marked_floors(&self) -> Vec<(Option<i32>, Option<u8>, Vec3)> {
+        let mut out = Vec::new();
+        for t in self.tris.iter().chain(&self.always).filter(|t| t.n.y <= FLOOR_NY) {
+            let Some(o) = self.objects.get(t.obj as usize) else { continue };
+            let mover = (o.link != 0).then(|| o.link as i32 - 1);
+            let home = self.mover_home.get(t.obj as usize).copied().unwrap_or_default();
+            let moved = mover.and_then(|m| self.mover_pos(m)).map_or(Vec3::ZERO, |p| p - home);
+            let at = (t.a + t.b + t.c) / 3.0 + moved;
+            let surface = Some(o.flags as u8).filter(|&f| f != 0xFF);
+            if (mover.is_some() || surface.is_some())
+                && let Some((y, m, s, _)) = self.floor_below_full(at.x, at.z, at.y - 40.0)
+                && (m, s) == (mover, surface)
+            {
+                out.push((mover, surface, Vec3::new(at.x, y, at.z)));
+            }
+        }
+        out
     }
 
     /// As `floor_below_obj`, with the floor's surface type (as `Hit::surface`) and normal.

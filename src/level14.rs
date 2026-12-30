@@ -7,7 +7,7 @@ use crate::{
     creatures::{Creatures, ParticleRequest},
     formats::{exe::Exe, leveldat::PointList},
     game::{Player, World},
-    script::{Common, Script, near, sin_table, touched},
+    script::{Common, Script, near, sin_table, touched, Crew, Team},
     specials::Specials,
 };
 use glam::Vec3;
@@ -145,8 +145,13 @@ impl Level14 {
         self.lamps(specials);
         self.presses_left(specials);
     }
-    fn puzzle(&mut self, specials: &mut Specials, player: &Player) {
-        if near(player.pos_obj(), [-0xD2AC0, -0xF9F7, -0x98D72], 500) {
+    fn puzzle(&mut self, specials: &mut Specials, crew: Crew) {
+        let there = |p: &Player| near(p.pos_obj(), [-0xD2AC0, -0xF9F7, -0x98D72], 500);
+        let pressing = |p: &Player| p.stomp == -40 && p.surface.is_some_and(|s| (0x20..0x24).contains(&s));
+        // (Co-op: whoever is at a button, else whoever is there.)
+        let who = crew.index(|p| there(p) && pressing(p)).or(crew.index(there));
+        if let Some(who) = who {
+            let player = crew.nth(who);
             if !self.entered {
                 self.reset_puzzle(specials);
                 self.entered = true;
@@ -154,6 +159,7 @@ impl Level14 {
             if !self.solved && self.bits >> 4 == self.bits & 15 && self.presses >= 0 {
                 self.solved = true;
                 let at = specials.pos_obj(0x74).unwrap_or_default();
+                self.actor = Some(who);
                 self.look_at(at, player.pos_obj(), 300, 32);
                 if let Some(l) = self.look.as_mut() {
                     l.from[1] += 0x8000;
@@ -238,8 +244,8 @@ impl Level14 {
         }
         self.float_phase = (self.float_phase + 33) & 0xFFF;
     }
-    fn plane(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
-        player.keep_on(world, 0);
+    fn plane(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
+        team.all().for_each(|p| p.keep_on(world, 0));
         let before = world.mover_turn(0);
         self.plane_angle = (self.plane_angle + 1) & 0xFFF;
         let a = self.plane_angle;
@@ -260,30 +266,37 @@ impl Level14 {
                 specials.turn_from_own(id, [0, yaw, roll]);
                 if [10, 11, 13].contains(&id) {
                     let pos = [x as i32, p[1] + 0xC00, z as i32];
-                    if near(player.pos_obj(), pos, 80) {
+                    for (_, player) in team.up() {
                         let b = player.pos_obj();
-                        player.hurt(angle12((b[0] - pos[0]) as f32, (b[2] - pos[2]) as f32), 3);
+                        if near(b, pos, 80) {
+                            player.hurt(angle12((b[0] - pos[0]) as f32, (b[2] - pos[2]) as f32), 3);
+                        }
                     }
                 }
             }
         }
         world.turn_mover(0, [0, a, 0]);
+        world.carries(0);
         if let (Some(pos), Some(old)) = (specials.get(0), world.mover_pos(0)) {
             let mut d = (Vec3::from(pos.pos) - old) * 0.75;
             d.y = 0.0;
             world.move_mover(0, d);
         }
+        // (Co-op: `World::ride` turns the others with it.)
+        let player = &mut *team.player;
         if player.floor_mover.is_some_and(|(m, _)| m == 0) {
             player.pos = world.ride_turn(0, before, [0, a, 0], player.pos);
         }
     }
-    fn boss(&mut self, player: &Player, cr: &mut Creatures) {
+    fn boss(&mut self, crew: Crew, cr: &mut Creatures) {
         const K: usize = 46;
         if cr.slots.len() <= K {
             return;
         }
         let near_by = cr.boss_in_reach(K);
-        if self.boss_phase == 0 && near(player.pos_obj(), cr.slots[K].pos, 300) {
+        let lead = crew.index(|p| near(p.pos_obj(), cr.slots[K].pos, 300));
+        if self.boss_phase == 0 && lead.is_some() && self.cutscene.is_none() {
+            self.actor = lead;
             self.boss_phase = 1;
             self.talk(K, 1, 0x4F46D0, None, None);
         }
@@ -320,7 +333,7 @@ impl Level14 {
             } else {
                 // 0x42D3E0: only with Buzz in its zone this tick (bit 1 of byte +6 of
                 // 0x4076F0's struct); 0x405CF0 alone, its animation rates untouched.
-                if c.step.chase & 1 != 0 && c.anim == 1 && near(c.pos, player.pos_obj(), 200) {
+                if c.step.chase & 1 != 0 && c.anim == 1 && crew.any(|p| near(c.pos, p.pos_obj(), 200)) {
                     c.rec.speed = 0;
                     cr.set_slot_anim(K, 3, 0x18);
                     self.shot = 63;
@@ -377,8 +390,10 @@ impl Script for Level14 {
         self.clock = self.clock.wrapping_add(1);
         self.common.lightning();
         self.common.rain_splash(w, false, None);
-        self.plane(w, s, p);
-        self.puzzle(s, p);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player: p, mates: &mut mates };
+        self.plane(w, s, &mut team);
+        self.puzzle(s, team.crew());
         let t = self.clock as i32;
         let a = sin_table(t * 11);
         let turn = [
@@ -389,9 +404,11 @@ impl Script for Level14 {
         for id in [0x45, 0x46] {
             s.turn_from_own(id, turn);
         }
-        if self.race == 2 && (p.dying > 0 || p.surface == Some(0)) {
+        // (Co-op: lost once nobody is still up.)
+        if self.race == 2 && !team.crew().any(|p| p.dying <= 0 && p.surface != Some(0)) {
             self.laps = 99;
         }
+        self.mates = mates;
     }
     fn step_creatures(
         &mut self,
@@ -456,6 +473,8 @@ impl Script for Level14 {
             c.home = pos;
             cr.rides = Some((pos, c.id));
         }
-        self.boss(p, cr);
+        let mates = std::mem::take(&mut self.mates);
+        self.boss(Crew { player: p, mates: &mates }, cr);
+        self.mates = mates;
     }
 }

@@ -7,7 +7,7 @@ use crate::{
     boxes::Boxes,
     creatures::{Creatures, ParticleRequest},
     game::{Player, World},
-    script::{Common, Script, sin_table},
+    script::{Common, Crew, Script, sin_table},
     specials::Specials,
 };
 
@@ -54,6 +54,11 @@ impl std::ops::DerefMut for Level12 {
 impl Script for Level12 {
     fn step(&mut self, _: &World, _: &mut Specials, player: &mut Player, _: &Boxes) {
         // During the two scenes the original keeps Buzz on the arena's safe ledge.
+        // (Co-op: only the one watching; the other plays on.)
+        let player = match self.looker {
+            n if n > 0 && n <= self.mates.len() => &mut self.common.mates[n - 1],
+            _ => player,
+        };
         if matches!(self.phase, 1 | 3) && player.pos_obj()[1] > -70000 {
             player.pos = glam::Vec3::from([
                 -0x1da7c as f32 / 32.0,
@@ -102,8 +107,14 @@ impl Script for Level12 {
                 c.lit = self.clock & 1 != 0;
             }
         }
-        let buzz = player.pos_obj();
-        if self.phase == 0 && buzz[0] >= -0x18b2a {
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        let near = crew.near(cr.slots[0].pos);
+        self.actor = Some(crew.number(near));
+        let buzz = near.pos_obj();
+        if let (0, Some(lead)) = (self.phase, crew.index(|p| p.pos_obj()[0] >= -0x18b2a)) {
+            self.actor = Some(lead);
+            let buzz = crew.nth(lead).pos_obj();
             self.phase = 1;
             let at = cr.slots[0].pos;
             self.look_at(at, buzz, 300, 0x10);
@@ -141,7 +152,7 @@ impl Script for Level12 {
         }
         if self.phase == 2 {
             self.boss_hud = true;
-            cr.boss.focus = Some(cr.slots[0].pos);
+            cr.focus_all(cr.slots[0].pos);
             self.taunt -= 1;
             if self.taunt < 0 {
                 self.taunt = self.rand() * 2 + 400;
@@ -298,5 +309,6 @@ impl Script for Level12 {
             c.pos[2] = 0x99 - (sin_table(angle + 0x400) * 0x500 >> 9);
         }
         self.tick_look();
+        self.mates = mates;
     }
 }

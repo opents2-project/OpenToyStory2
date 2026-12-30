@@ -680,6 +680,7 @@ impl Moving {
         for &id in &self.movers {
             let (turn, pivot) = (world.mover_turn(id), world.mover_pivot(id));
             world.pose_mover(id, m);
+            world.carries(id);
             let rides = p.on_floor && p.floor_mover.is_some_and(|(f, _)| f == id);
             if let Some(from) = pivot.filter(|_| rides && world.mover_turned(id)) {
                 let by = world.mover_pivot(id).unwrap_or(from) - from;

@@ -23,7 +23,7 @@
 use crate::boxes::Boxes;
 use crate::creatures::Creatures;
 use crate::game::{Player, World};
-use crate::script::{near, sin_table, Common, Script};
+use crate::script::{near, sin_table, Common, Crew, Script};
 use crate::specials::Specials;
 
 const BOSS: usize = 0;
@@ -148,7 +148,12 @@ impl Script for Level9 {
             self.start(cr);
         }
         self.clock = self.clock.wrapping_add(1);
-        let buzz = player.pos_obj();
+        // (Co-op: it's after whoever is nearest; its flails and beam hurt anyone they reach.)
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        let nearest = crew.near(cr.slots[BOSS].pos);
+        self.actor = Some(crew.number(nearest));
+        let buzz = nearest.pos_obj();
         // Kept within reach of the middle.
         let reach = if self.phase < 3 { 0x1068 } else { 0x1388 };
         let c = &mut cr.slots[BOSS];
@@ -224,8 +229,13 @@ impl Script for Level9 {
                 let n = n.to_array().map(|v| (v * 16384.0) as i32);
                 crate::shadows::on_floor(&mut self.common.shadows, [tip[0], (y * 32.0) as i32, tip[2]], 0x96, tip[1], n);
             }
-            if f.health == 1 && f.id != 0 && near(buzz, tip, 0x4B) {
-                cr.hurts.push((crate::boxes::angle12((buzz[0] - tip[0]) as f32, (buzz[2] - tip[2]) as f32), 1));
+            if f.health == 1 && f.id != 0 {
+                for (n, p) in crew.up() {
+                    let b = p.pos_obj();
+                    if near(b, tip, 0x4B) {
+                        self.common.hurt(cr, n, crate::boxes::angle12((b[0] - tip[0]) as f32, (b[2] - tip[2]) as f32), 1);
+                    }
+                }
             }
         }
         // Everything bobs on the base height.
@@ -284,7 +294,9 @@ impl Script for Level9 {
             c.lit = self.blink;
         }
         // The arrival.
-        if buzz[2] > -0x1BB58 && self.phase == 0 {
+        if let (0, Some(lead)) = (self.phase, crew.index(|p| p.pos_obj()[2] > -0x1BB58)) {
+            self.actor = Some(lead);
+            let buzz = crew.nth(lead).pos_obj();
             self.phase = 1;
             self.base = -0x38000;
             self.look_at(at, buzz, 0x168, 0x10);
@@ -470,7 +482,11 @@ impl Script for Level9 {
                 }
                 cr.flares.push(crate::flares::Flare { pos: hit, rgb: [0, 0x80, 0], size: 0x40 });
             }
-            if near(buzz, hit, 0x1E) {
+            for (n, player) in crew.up() {
+                let buzz = player.pos_obj();
+                if !near(buzz, hit, 0x1E) {
+                    continue;
+                }
                 if player.hurt_timer == 0 {
                     self.common.sounds.push((0x84, at));
                     if self.ouch == 0 {
@@ -478,7 +494,7 @@ impl Script for Level9 {
                     }
                     self.voices.push(0xD7);
                 }
-                cr.hurts.push((crate::boxes::angle12((buzz[0] - hit[0]) as f32, (buzz[2] - hit[2]) as f32), 3));
+                self.common.hurt(cr, n, crate::boxes::angle12((buzz[0] - hit[0]) as f32, (buzz[2] - hit[2]) as f32), 3);
             }
         }
         // The camera: the nearer live minion, else the boss.
@@ -489,7 +505,7 @@ impl Script for Level9 {
                 d[0] * d[0] + d[1] * d[1]
             };
             let pick = [p0, p1].into_iter().filter(|&i| alive(i)).min_by_key(|&i| dist(i));
-            cr.boss.focus = Some(match pick {
+            cr.focus_all(match pick {
                 Some(i) => [cr.slots[i].pos[0], cr.slots[i].pos[1] - 0x2000, cr.slots[i].pos[2]],
                 None => [at[0], at[1] - 0x4000, at[2]],
             });
@@ -499,5 +515,6 @@ impl Script for Level9 {
         }
         self.boss_bar = Some(((cr.slots[BOSS].health - 10) * 0x36 / 16).max(0));
         self.tick_look();
+        self.mates = mates;
     }
 }
