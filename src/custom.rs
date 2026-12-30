@@ -460,7 +460,7 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
             Some(Marker::Creature { name, from }) => {
                 // It stands on the marker: a mesh's foot, or the empty's point.
                 let foot = shown.map_or(o.origin, |(lo, hi)| Vec3::new((lo.x + hi.x) / 2.0, hi.y, (lo.z + hi.z) / 2.0));
-                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None });
+                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None, still: false });
             }
             Some(Marker::Hook) => out.hooks.push(level_units(at)),
             Some(Marker::Pole) => match line("pole") {

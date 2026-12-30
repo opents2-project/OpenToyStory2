@@ -15,7 +15,7 @@ You need OpenToyStory2, your own copy of Toy Story 2, and [Blender](https://www.
 
 Prefer not to use Blender? In step 2 pick **A copy of that level**. You get the whole level to change in the editor: move, copy, resize and delete its pieces, creatures and pickups.
 
-The **Training Yard** example (launcher, Custom Levels) has one of everything on this page. Its `level.glb` can be imported into Blender too.
+The **Training Yard** example (launcher, Custom Levels) has one of everything on this page. Its `level.glb` can be imported into Blender too. **Slide Race** is an example of moving things and triggers: a gate, a door and a pad back to the top.
 
 ## Building in Blender
 
@@ -123,7 +123,9 @@ A moving object that a trigger plays waits at its first frame, plays once and st
 | `set lives 5` | His lives, 0 to 99 |
 | `get health` | Shows it. Also `get lives`, `get position`, `get coins`, `get time`, or just `get` for all of them |
 
-**You can type these while playing.** Press `/` in any level, type a command and press Enter. Escape closes it and the up arrow brings the last one back. The game carries on meanwhile. `get position` is handy for finding where to put things. Lives set in one of the game's own levels carry on to the next, as they do when you earn them.
+**You can type these while trying a level out**: press `/`, type a command and press Enter. That works in the launcher's Level Tester and when you press Play in the editor, not in the normal game or from the Custom Levels page (triggers work everywhere). Escape closes it and the up arrow brings the last one back. The game carries on meanwhile. `get position` is handy for finding where to put things.
+
+**A creature only for show:** tick **Only for show** on a creature you added in the editor (`still = true` in `level.toml`). It stands still, does nothing and is walked through. Slide Race's hoops are Level 7's hula hoop this way.
 
 In `level.toml`, or the scene file of a mod that changes one of the game's levels, a trigger looks like this:
 

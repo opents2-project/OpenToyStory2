@@ -1,0 +1,137 @@
+# An example of moving things and triggers. How to make a level:
+# https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
+name = "Slide Race"
+author = "OpenToyStory2"
+description = "Step on the button and slide through the hoops. The gold block wants all 8 coins."
+
+# Al's Toy Barn lends its night sky and its hula hoops; the music is Elevator Hop's.
+base = 7
+blank = true
+music = 10
+# Made by examples/slide_race.py, in Blender. The gate, the door and the red block are animated
+# there; the triggers below play the first two.
+geometry = "level.glb"
+lives = 5
+
+[goal]
+coins = 8
+
+[[trigger]]
+pos = [0.0, -21734.0, -1280.0]
+radius = 120.0
+run = ["play Gate", "say Go! Take the coin in every hoop"]
+
+[[trigger]]
+pos = [-16137.0, -12595.0, 15804.0]
+radius = 700.0
+run = ["play Door"]
+
+[[trigger]]
+pos = [0.0, -1019.0, 39529.0]
+radius = 500.0
+run = ["say Gold block to finish, blue pad for another go"]
+
+[[trigger]]
+pos = [1536.0, -1019.0, 40809.0]
+radius = 200.0
+run = ["tp 0 -21530 -2816", "say Back to the top for the ones you missed"]
+
+[[creature]]
+type = "HOOLA"
+pos = [0, -20805, 3072]
+facing = 90.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-718, -18752, 9178]
+facing = 59.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-4980, -16940, 11829]
+facing = 15.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-12612, -14400, 12467]
+facing = 20.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-17105, -12246, 17117]
+facing = 75.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-14473, -9526, 24515]
+facing = 143.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-2476, -5348, 26843]
+facing = 143.0
+size = 0.42
+still = true
+
+[[creature]]
+type = "HOOLA"
+pos = [-358, -2179, 35433]
+facing = 90.0
+size = 0.42
+still = true
+
+[[new_pickup]]
+id = 16
+pos = [0, -20690, 3072]
+
+[[new_pickup]]
+id = 16
+pos = [-718, -18637, 9178]
+
+[[new_pickup]]
+id = 16
+pos = [-4980, -16824, 11829]
+
+[[new_pickup]]
+id = 16
+pos = [-12612, -14285, 12467]
+
+[[new_pickup]]
+id = 16
+pos = [-17105, -12130, 17117]
+
+[[new_pickup]]
+id = 16
+pos = [-14473, -9411, 24515]
+
+[[new_pickup]]
+id = 16
+pos = [-2476, -5233, 26843]
+
+[[new_pickup]]
+id = 16
+pos = [-358, -2063, 35433]
+
+[[creature]]
+type = "REX"
+pos = [-1536, -788, 43625]
+facing = 160.0
+still = true
+
+[[creature]]
+type = "HAMM"
+pos = [-896, -788, 43625]
+facing = 170.0
+still = true
