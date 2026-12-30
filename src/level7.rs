@@ -27,7 +27,7 @@ use crate::creatures::Creatures;
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{JumpPhase, Player, Sound, World};
-use crate::script::{sin_table, touched, Common, PathRunner, Script};
+use crate::script::{sin_table, touched, Common, Crew, PathRunner, Script, Team};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -104,6 +104,8 @@ pub struct Level7 {
     crate_box: Option<[i32; 3]>,
     /// The spring (0x52F9C0) and the trampoline's squash (0x52F9EC).
     spring: i32,
+    /// Co-op: who set off the spring (0: player 1).
+    spring_who: usize,
     squash: i32,
     /// The skateboards' speeds: 0x52FA4C (mover 10; 0 at rest, −1 once it has stopped for
     /// good), its vertical speed 0x52F9BC, and 0x52F9E8 (mover 0xE; negative rolling back).
@@ -142,6 +144,7 @@ impl Level7 {
             paths: PATHS.map(|p| load(p.2)),
             path_flags: 0,
             spring: 0,
+            spring_who: 0,
             squash: 0,
             board: [0; 2],
             board_fall: 0,
@@ -166,12 +169,16 @@ impl Level7 {
     /// 0x421340: every 0x40 ticks, in one area a ball rolls out at list 6's points in turn (0x56,
     /// sound 0x74), in another a basketball drops at a random point of list 7 (0x50); how they
     /// bounce is `Particles` kinds 0x26 and 0x23.
-    fn balls(&mut self, player: &Player) {
+    fn balls(&mut self, crew: Crew) {
         if !self.common.every(0x40) {
             return;
         }
-        let b = player.pos_obj();
-        let inside = |x0: i32, x1: i32, z0: i32, z1: i32| x0 < b[0] && b[0] < x1 && z0 < b[2] && b[2] < z1;
+        let inside = |x0: i32, x1: i32, z0: i32, z1: i32| {
+            crew.any(|p| {
+                let b = p.pos_obj();
+                x0 < b[0] && b[0] < x1 && z0 < b[2] && b[2] < z1
+            })
+        };
         if inside(-0x5CF57, -0x36A57, 0x6D7D, 0x5247D)
             && let Some(l) = self.common.story.lists.get(&6).cloned().filter(|l| !l.is_empty())
         {
@@ -207,10 +214,15 @@ impl Level7 {
     }
 
     /// The spring (surface 8) and the trampoline (surface 9), as level 1's.
-    fn springs(&mut self, specials: &mut Specials, player: &mut Player) {
+    fn springs(&mut self, specials: &mut Specials, team: &mut Team) {
         let n = self.spring.abs();
         specials.set_scale(0x1E, [0x1000, n * 0x80, 0x1000]);
         specials.turn_from_own(2, [0, 0, n * 0x20]);
+        // (Co-op: whoever stomps it is who it throws.)
+        if self.spring == 0 {
+            self.spring_who = team.crew().index(|p| p.on_floor && p.surface == Some(8) && p.stomp != 0).unwrap_or(0);
+        }
+        let player = team.nth(self.spring_who);
         let on = player.on_floor && player.surface == Some(8);
         let mut count = false;
         if on && self.spring == 0 {
@@ -235,7 +247,10 @@ impl Level7 {
                 self.spring = -0x20;
             }
         }
-        if player.on_floor && player.surface == Some(9) {
+        for (_, player) in team.up() {
+            if !(player.on_floor && player.surface == Some(9)) {
+                continue;
+            }
             player.launched = false;
             self.squash = 1;
             let vy = if player.stomp != 0 {
@@ -275,17 +290,17 @@ impl Level7 {
     /// - Mover 0xE rolls the same way (to 0x708), and below z = 0x2300 (level units) turns
     ///   round at −7/8 of its speed, throwing Buzz (sines >> 4); rolling back at that speed
     ///   it slows 0x20 a tick from z = 0x3A27 and rests again, ready for another ride.
-    fn skateboards(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+    fn skateboards(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
         // Buzz on mover `m`: standing on it, and whether its top is flat.
-        let floor_mover = if player.on_floor { player.floor_mover } else { None };
-        let on = |m: i32| floor_mover.filter(|&(id, _)| id == m);
-        let flat = |m: i32| on(m).is_some_and(|(_, n)| n.y < -0.75);
+        let on = |p: &Player, m: i32| if p.on_floor { p.floor_mover.filter(|&(id, _)| id == m) } else { None };
+        let flat = |m: i32| team.crew().any(|p| on(p, m).is_some_and(|(_, n)| n.y < -0.75));
+        let started = [self.board[0] == 0 && flat(10), self.board[1] == 0 && flat(0xE)];
         let obj = |m: i32| world.mover_pos(m).map(|p| [p.x, p.y, p.z].map(|v| (v * 32.0).round() as i32));
         let level = |o: [i32; 3]| o.map(|v| v >> 5);
         let per_tick = |dy: i32, dz: i32| Vec3::new(0.0, dy as f32 / 32.0, dz as f32 / 32.0);
 
         // Mover 10 (special 0xB).
-        if self.board[0] == 0 && flat(10) {
+        if started[0] {
             self.board[0] = 0x20;
             self.put_out.push((3, 1));
         }
@@ -309,7 +324,7 @@ impl Level7 {
             if at[2] < 0x104C0 {
                 // Arrived: no more rolling, and a throw for a rider.
                 self.board[0] = -1;
-                if on(10).is_some() {
+                for (_, player) in team.up().filter(|(_, p)| on(p, 10).is_some()) {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
                     player.launch_at(-0xA00, 0x81E, 32);
                 }
@@ -320,7 +335,7 @@ impl Level7 {
         }
 
         // Mover 0xE (special 0x18).
-        if self.board[1] == 0 && flat(0xE) {
+        if started[1] {
             self.board[1] = 0x20;
             self.put_out.push((2, 1));
         }
@@ -335,7 +350,7 @@ impl Level7 {
             self.board[1] = if v < 0x708 { v + 0x20 } else { 0x708 };
             if at[2] >> 5 < 0x2300 {
                 self.board[1] = self.board[1] * -7 / 8;
-                if on(0xE).is_some() {
+                for (_, player) in team.up().filter(|(_, p)| on(p, 0xE).is_some()) {
                     player.sounds.push(Sound { id: 0x1C, voice: false });
                     player.launch_at(-0xA00, 0x81E, 16);
                 }
@@ -378,8 +393,8 @@ impl Level7 {
     /// - Special 0 follows the mover (position and angles), special 1 (its far copy) too.
     ///   The bob holds the bale at its special's height, which is 251 units above the
     ///   collision object's stored one: from the first tick, as in the original.
-    fn hay_bale(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
-        if self.ride >= 2 && player.pos_obj()[2] >= -0x11202 {
+    fn hay_bale(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
+        if self.ride >= 2 && !team.crew().any(|p| p.pos_obj()[2] < -0x11202) {
             self.ride = 1;
         }
         if self.ride > 0 {
@@ -398,7 +413,7 @@ impl Level7 {
             if self.bob_speed > 0 {
                 self.bob_speed -= 1;
             }
-            if player.stomp != 0 && player.touching_mover(0xF) && self.race == 0 {
+            if team.crew().any(|p| p.stomp != 0 && p.touching_mover(0xF)) && self.race == 0 {
                 world.turn_mover(0xF, [0, 0, -0x180]);
                 specials.turn_from_own(0x21, [0, 0, -0x180]);
                 self.ride = 0xA8C;
@@ -412,7 +427,8 @@ impl Level7 {
         }
         self.bob_phase += self.bob_speed >> 4;
 
-        if self.ride > 0 && player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == 0) {
+        let riding = self.ride > 0;
+        for (_, player) in team.up().filter(|(_, p)| riding && p.on_floor && p.floor_mover.is_some_and(|(m, _)| m == 0)) {
             self.tip_state = 1;
             player.launch_at(-0xC00, 0xB90, 7);
             player.sounds.push(Sound {
@@ -459,7 +475,7 @@ impl Level7 {
     }
 
     /// The hatching egg (0x52F2F8 = `race`, its clock `laps`).
-    fn egg_challenge(&mut self, world: &World, player: &Player, cr: &mut Creatures) {
+    fn egg_challenge(&mut self, world: &World, crew: Crew, cr: &mut Creatures) {
         let pos = cr.slots.get(EGG_HEN.0).map_or([0; 3], |c| c.pos);
         if touched(cr, EGG_HEN.0) {
             if self.race != 0 {
@@ -492,7 +508,7 @@ impl Level7 {
                 self.egg = 2;
                 self.race = 0;
             } else {
-                if world.room_at(player.pos) == Some(4) {
+                if !crew.any(|p| world.room_at(p.pos) != Some(4)) {
                     self.laps = 99;
                 }
                 if self.every(64) {
@@ -560,12 +576,15 @@ impl Level7 {
     /// The dino (0x52FA14 = `cr.boss.state`): in room 4, Buzz standing low enough starts it
     /// (list 5); after it the fight script runs (behaviour + 0x1C, facing freed); its routine
     /// ends the fight; 120 ticks later, token 4.
-    fn dino(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+    fn dino(&mut self, world: &World, crew: Crew, cr: &mut Creatures) {
+        let here = |p: &Player| world.room_at(p.pos) == Some(4);
         let near_by = cr.boss_in_reach(DINO.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
-                if player.on_floor && player.pos_obj()[1] >= -0x63B && room == Some(4) && cr.slots.get(DINO.0).is_some_and(|c| c.id == 0x1A) {
+                let lead = crew.index(|p| p.on_floor && p.pos_obj()[1] >= -0x63B && here(p));
+                if lead.is_some() && self.cutscene.is_none() && cr.slots.get(DINO.0).is_some_and(|c| c.id == 0x1A) {
+                    self.actor = lead;
                     b.state = 1;
                     b.last = cr.slots[DINO.0].health;
                     self.talk(DINO.0, DINO.1, DINO_TEXT, None, None);
@@ -581,7 +600,7 @@ impl Level7 {
             }
             2 => {
                 self.boss_bar = Some(((cr.slots[DINO.0].health - 9) * 0x36 / 0x14).max(0));
-                self.boss_hud = near_by && room == Some(4);
+                self.boss_hud = near_by && crew.any(here);
             }
             3..0x78 => {
                 b.state += 1;
@@ -617,16 +636,21 @@ impl Script for Level7 {
         self.hoop_box = boxes.boxes.first().map(|b| b.pos);
         self.crate_box = boxes.boxes.get(1).map(|b| b.pos);
         self.clock = self.clock.wrapping_add(1);
-        self.balls(player);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        self.balls(team.crew());
         self.wheels(world, specials);
-        self.springs(specials, player);
-        self.hay_bale(world, specials, player);
-        self.skateboards(world, specials, player);
+        self.springs(specials, &mut team);
+        self.hay_bale(world, specials, &mut team);
+        self.skateboards(world, specials, &mut team);
         // 0x42261D: on the rocket boots he hops off whatever is at this height (the tops of the
         // ramps).
-        if player.rocket > 0 && player.on_floor && (-0xCFFF..-0xC400).contains(&player.pos_obj()[1]) {
-            player.start_jump(-0x780, JumpPhase::None);
+        for (_, player) in team.up() {
+            if player.rocket > 0 && player.on_floor && (-0xCFFF..-0xC400).contains(&player.pos_obj()[1]) {
+                player.start_jump(-0x780, JumpPhase::None);
+            }
         }
+        self.mates = mates;
         self.gate(world, specials);
     }
 
@@ -657,10 +681,11 @@ impl Script for Level7 {
                 c.rec.state = state;
             }
         }
-        let room = world.room_at(player.pos);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
         // The dino's routine (0x420AF0) acts on 0x54DEA0 == 4: Buzz in its room.
-        cr.boss.hud = room == Some(4);
-        self.dino(room, player, cr);
+        cr.boss.hud = crew.any(|p| world.room_at(p.pos) == Some(4));
+        self.dino(world, crew, cr);
         if touched(cr, FINDER.0) && cr.sheep >= 0 {
             let at = cr.slots[FINDER.0].pos;
             self.sounds.push((0x76, at));
@@ -671,7 +696,8 @@ impl Script for Level7 {
                 self.talk(FINDER.0, FINDER.1, FINDER_ASK, None, None);
             }
         }
-        self.egg_challenge(world, player, cr);
+        self.egg_challenge(world, crew, cr);
+        self.mates = mates;
         self.hoops(cr);
         // 0x422604: this flying enemy stays no higher than where it started.
         if let Some(c) = cr.slots.get_mut(27).filter(|c| c.id != 0) {

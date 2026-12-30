@@ -8,8 +8,8 @@
 //!
 //! What the other players share is kept where it already was: pickups count in
 //! `pickups::Pickups` whoever collects them (`Pickups::collect_at`), and creatures target the
-//! nearest player who is up (`creatures::nearest_up`). Level scripts see player 1, except for what
-//! a level does in `Script::step_partner`.
+//! nearest player who is up (`creatures::nearest_up`). Level scripts are lent the other players
+//! while they run (`script::Common::mates`).
 
 use crate::camera::Camera;
 use crate::game::{self, Input, Player, World};
@@ -33,6 +33,10 @@ pub struct Buttons {
     pub stick: [i32; 2],
     /// Held for [`WARP_TICKS`]: warp to the partner.
     pub warp: bool,
+    /// L1: into first person and out of it.
+    pub look: bool,
+    /// R1: in first person, the next target, and held, locked on it.
+    pub lock: bool,
 }
 
 impl Buttons {
@@ -71,7 +75,7 @@ impl Seat {
             stomp_held: b.attack,
             fire: b.fire && !was.fire,
             fire_held: b.fire,
-            look: false,
+            look: b.look && !was.look,
             dpad: b.dpad(),
         }
     }
@@ -91,6 +95,8 @@ pub struct Partner {
     pub no_fire: bool,
     /// How long they have held warp.
     pub warp: WarpHold,
+    /// Their speed after their last tick, to tell when something threw them since.
+    vel: [i32; 3],
 }
 
 impl Partner {
@@ -100,7 +106,7 @@ impl Partner {
         player.set_facing(facing & 0xFFF);
         let camera = Camera::new(&player);
         let facing_before = player.facing;
-        Partner { player, seat: Seat::default(), camera, before: pos, facing_before, no_fire: false, warp: WarpHold::default() }
+        Partner { player, seat: Seat::default(), camera, before: pos, facing_before, no_fire: false, warp: WarpHold::default(), vel: [0; 3] }
     }
 
     /// Runs `ticks` ticks (as many as player 1's update just ran) with `buttons`, the camera
@@ -113,20 +119,50 @@ impl Partner {
     /// [`Partner::step`], with `after` run on them after each tick (the level script's
     /// partner hook).
     pub fn step_with(&mut self, world: &World, buttons: Buttons, ticks: u32, after: &mut dyn FnMut(&mut Player)) -> bool {
+        self.step_scene(world, buttons, ticks, false, &mut |_, _| {}, after)
+    }
+
+    /// [`Partner::step_with`], with `before` run in each tick just before they move (pushing
+    /// boxes), and `busy` in a conversation or a scene of their own: their buttons do nothing.
+    pub fn step_scene(&mut self, world: &World, buttons: Buttons, ticks: u32, busy: bool, before: &mut dyn FnMut(&mut Player, &World), after: &mut dyn FnMut(&mut Player)) -> bool {
+        // (A press waits for a frame that runs a tick, so a fast frame can't swallow it.)
+        if ticks == 0 {
+            return false;
+        }
         let to = self.camera.yaw & 0xFFF;
         let mut first = self.seat.input(buttons, to);
-        if self.no_fire {
-            (first.fire, first.fire_held) = (false, false);
+        if busy {
+            first = Input::default();
         }
+        if self.no_fire {
+            (first.fire, first.fire_held, first.look) = (false, false, false);
+        }
+        first.look &= self.player.first_person == 0;
         // Presses count once: the ticks after the first see only what is held.
         let rest = Input { jump: false, stomp: false, fire: false, look: false, ..first };
         let mut warp = false;
         for t in 0..ticks {
-            warp |= self.warp.tick(buttons.warp);
+            warp |= self.warp.tick(buttons.warp && !busy);
+            // The movers move as they did in player 1's tick, and carry them.
+            world.replay_motion(t as usize);
             self.before = self.player.pos;
             self.facing_before = self.player.facing;
-            self.player.run_ticks(world, if t == 0 { first } else { rest }, 1, &mut |_, _| {});
+            // Thrown (a spring, a trampoline) since their last tick: it moves them at that speed in
+            // this one, as it does player 1, whose tick the script runs inside of.
+            let mut thrown = (self.player.vel[1] < self.vel[1] - 0x200).then_some(self.player.vel);
+            self.player.run_ticks(world, if t == 0 { first } else { rest }, 1, &mut |p, w| {
+                before(p, w);
+                w.ride(p);
+                if let Some(v) = thrown.take() {
+                    p.vel = v;
+                }
+            });
+            self.vel = self.player.vel;
             after(&mut self.player);
+            // In first person the view is their eyes' (`look`), as for player 1.
+            if self.player.first_person != 0 {
+                continue;
+            }
             self.camera.tick(&self.player, world);
             let turn = std::mem::take(&mut self.camera.turn_buzz);
             if turn != 0 {
@@ -166,6 +202,45 @@ pub fn down(p: &Player) -> bool {
     p.health < 0 && p.dying == 0
 }
 
+/// The players this far apart (level units) are told they can warp; near again, they can be
+/// told anew.
+pub const APART: f32 = 6000.0;
+pub const TOGETHER: f32 = 3000.0;
+/// How long they are told (5 s).
+pub const PROMPT_TICKS: u32 = 300;
+
+/// The on-screen reminder that a player can warp to their partner: the whole time the partner
+/// is in a boss fight they could join, and for a while each time the two get far apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WarpPrompt {
+    left: u32,
+    told: bool,
+    fight: bool,
+}
+
+impl WarpPrompt {
+    /// One tick: how far the partner is, whether warping to them would work now, and whether a
+    /// boss fight is on.
+    pub fn tick(&mut self, distance: f32, can: bool, fight: bool) {
+        self.fight = can && fight;
+        self.left = self.left.saturating_sub(1);
+        if distance < TOGETHER {
+            *self = WarpPrompt { fight: self.fight, ..WarpPrompt::default() };
+        } else if can && !self.told && distance > APART {
+            self.told = true;
+            self.left = PROMPT_TICKS;
+        }
+        if !can {
+            self.left = 0;
+        }
+    }
+
+    /// What to say: `Some(true)` to join a fight, `Some(false)` to warp over.
+    pub fn show(&self) -> Option<bool> {
+        if self.fight { Some(true) } else { (self.left > 0).then_some(false) }
+    }
+}
+
 /// Where a player can come back or warp to: beside `partner` (as [`beside`]), if the partner
 /// is alive and standing on solid ground.
 pub fn landing(partner: &Player) -> Option<(Vec3, i32)> {
@@ -179,7 +254,7 @@ pub fn revive(partner: &Player, lives: i32) -> Option<(Vec3, i32)> {
 }
 
 impl Partner {
-    /// After they were moved (a warp, coming back, a boss arena): no blend from where they
+    /// After they were moved (a warp, coming back): no blend from where they
     /// were, and their camera starts again behind them at the same distance.
     pub fn placed(&mut self) {
         self.before = self.player.pos;
@@ -455,6 +530,28 @@ mod tests {
             p3.player.laser != 0
         });
         assert!(fired, "with the laser, the same press fires");
+    }
+
+    /// The warp reminder: once each time they get far apart, for 5 s; all through a boss fight.
+    #[test]
+    fn the_warp_prompt_shows_when_apart_and_in_a_fight() {
+        let mut w = WarpPrompt::default();
+        w.tick(100.0, true, false);
+        assert_eq!(w.show(), None);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), Some(false));
+        (0..PROMPT_TICKS).for_each(|_| w.tick(APART + 1.0, true, false));
+        assert_eq!(w.show(), None, "not for ever");
+        w.tick(APART - 500.0, true, false);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), None, "nor again for going back and forth");
+        w.tick(100.0, true, false);
+        w.tick(APART + 1.0, true, false);
+        assert_eq!(w.show(), Some(false));
+        (0..1000).for_each(|_| w.tick(APART + 1.0, true, true));
+        assert_eq!(w.show(), Some(true), "all through a fight");
+        w.tick(APART + 1.0, false, true);
+        assert_eq!(w.show(), None, "not when it wouldn't work");
     }
 
     /// Warp works once a second of holding, and only to a partner standing on solid ground.

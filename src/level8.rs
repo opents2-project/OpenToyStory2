@@ -23,7 +23,7 @@ use crate::creatures::{Creatures, ParticleRequest};
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{Player, World};
-use crate::script::{near, near_sq, near_xz, sin_table, touched, Common, Script};
+use crate::script::{near, near_sq, near_xz, sin_table, touched, Common, Crew, Script, Team};
 use crate::specials::Specials;
 
 const HINTS: u32 = 0x4F2F30;
@@ -137,7 +137,7 @@ impl Level8 {
     /// Every 8–15 ticks it jumps on 0–7 points, or to Buzz if he's within 500 and above the
     /// floor limit. The bolt shrinks towards its far end as it dies; where it lands there are
     /// five sparks and sound 7, and Buzz within 25 is hurt.
-    fn arc(&mut self, k: usize, buzz: [i32; 3], cr: &mut Creatures) {
+    fn arc(&mut self, k: usize, crew: Crew, cr: &mut Creatures) {
         let lists = &self.common.story.lists;
         let (Some(from), Some(to)) = (lists.get(&(14 + k as i16)).cloned(), lists.get(&(15 - k as i16)).cloned()) else { return };
         if from.is_empty() || to.is_empty() {
@@ -151,6 +151,7 @@ impl Level8 {
             a.span = a.left;
             a.index = (a.index + (r.1 & 7) as usize) % from.len();
             a.at = from[a.index].map(|v| v << 5);
+            let buzz = crew.near(a.at).pos_obj();
             let d = [0, 1, 2].map(|i| (a.at[i] - buzz[i]) >> 8);
             if buzz[1] > -0x150F && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 250_000 {
                 a.at = [buzz[0], buzz[1] - 0x800, buzz[2]];
@@ -168,8 +169,11 @@ impl Level8 {
             }
             self.common.lights.push((a.at, if k == 0 { 0xF00000 } else { 0x78F0 }, 0x10, a.at[0] as i64));
             self.common.sounds.push((7, a.at));
-            if near(buzz, a.at, 0x19) {
-                cr.hurts.push((crate::boxes::angle12((buzz[0] - a.at[0]) as f32, (buzz[2] - a.at[2]) as f32), 2));
+            for (n, p) in crew.up() {
+                let buzz = p.pos_obj();
+                if near(buzz, a.at, 0x19) {
+                    self.common.hurt(cr, n, crate::boxes::angle12((buzz[0] - a.at[0]) as f32, (buzz[2] - a.at[2]) as f32), 2);
+                }
             }
         }
     }
@@ -204,7 +208,7 @@ impl Level8 {
 
     /// 0x423200, room 2: after 200 ticks each point of list 16 in turn, one a tick, lobs a
     /// shot (0x60) at Buzz if he's within 0x300, timed to reach him under gravity 0x80.
-    fn lobbers(&mut self, buzz: [i32; 3]) {
+    fn lobbers(&mut self, crew: Crew) {
         self.lob_wait += 1;
         if self.lob_wait <= 200 {
             return;
@@ -216,6 +220,7 @@ impl Level8 {
             self.lob_next = 0;
             self.lob_wait = 0;
         }
+        let buzz = crew.near(at).pos_obj();
         let Some(d2) = near_sq(at, buzz, 0x300) else { return };
         let d = (d2 as f64).sqrt() as i32;
         let speed = (d * 2 / 3).max(1);
@@ -235,7 +240,7 @@ impl Level8 {
     }
 
     /// See [`Claw`].
-    fn claw(&mut self, world: &World, specials: &mut Specials, player: &Player) {
+    fn claw(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
         if self.claw.is_none() {
             self.claw = Claw::new(specials);
             for id in [0xB, 0xE] {
@@ -244,23 +249,22 @@ impl Level8 {
             // The prize can't be taken inside the machine.
             self.common.token_touch.push((3, false));
         }
-        let buzz = player.pos_obj();
         let Some(c) = self.claw.as_mut() else { return };
         let common = &mut self.common;
         common.shadows.clear();
-        if world.room_at(player.pos) == Some(4) {
+        if crew.any(|p| world.room_at(p.pos) == Some(4)) {
             // 0x423200: the claw's shadow on the machine's floor, half size 0x100.
             let fold = |v: i32| if v > 0x7FFF { 0x10000 - v } else { v };
             crate::shadows::flat(&mut common.shadows, [fold(c.sweep[0]) + c.base[0], -0xFA00, fold(c.sweep[1]) + c.base[2]], 0x100);
             // First time near: the prize and the sweeps start somewhere random.
-            if !c.met && near_xz(c.prize, buzz, 1000) {
+            if !c.met && crew.any(|p| near_xz(c.prize, p.pos_obj(), 1000)) {
                 let r: [i32; 4] = std::array::from_fn(|_| common.rand());
                 c.prize[0] += (0x80 - r[0]) * 0x60;
                 c.prize[2] += (0x80 - r[1]) * 0x60;
                 c.sweep = [r[3] << 8, r[2] << 8];
                 c.met = true;
             }
-            let stomped = player.on_floor && player.stomp != 0 && player.surface == Some(8);
+            let stomped = crew.any(|p| p.on_floor && p.stomp != 0 && p.surface == Some(8));
             if stomped && c.button == 0 {
                 c.button = 0x3C;
                 if c.state < 3 {
@@ -396,7 +400,7 @@ impl Level8 {
         self.load_story(exe, lists, &texts, None);
     }
 
-    fn race(&mut self, player: &Player, cr: &mut Creatures) {
+    fn race(&mut self, crew: Crew, cr: &mut Creatures) {
         if cr.slots.get(RACER.0).is_none_or(|c| c.id == 0) {
             return;
         }
@@ -412,20 +416,20 @@ impl Level8 {
             self.race = 2;
             self.t = 1;
         }
-        let b = player.pos_obj();
-        if self.race == 2 && player.on_floor {
-            if b[1] < -0x1419A {
-                if in_box(b, (-0x7265C, -0x600DC), (0x129C8, 0x19148)) {
-                    self.race = 3;
-                    self.laps = 3;
-                    if !self.given[2] {
-                        self.given[2] = true;
-                        self.reveals.push(2);
-                    }
-                } else if !in_box(b, (-0x924C, -0x204C), (-0x5FD94, -0x3DB94)) {
-                    self.race = 4;
+        if self.race == 2 {
+            // Landing at the finish wins it; landing anywhere but there or the start loses it
+            // (co-op: once nobody is still racing).
+            let up = |b: [i32; 3]| b[1] < -0x1419A;
+            let won = crew.index(|p| p.on_floor && up(p.pos_obj()) && in_box(p.pos_obj(), (-0x7265C, -0x600DC), (0x129C8, 0x19148)));
+            if won.is_some() {
+                self.race = 3;
+                self.laps = 3;
+                if !self.given[2] {
+                    self.given[2] = true;
+                    self.actor = won;
+                    self.reveals.push(2);
                 }
-            } else {
+            } else if !crew.any(|p| !p.on_floor || (up(p.pos_obj()) && in_box(p.pos_obj(), (-0x924C, -0x204C), (-0x5FD94, -0x3DB94)))) {
                 self.race = 4;
             }
         }
@@ -469,12 +473,15 @@ impl Level8 {
     /// The boss (0x52FAE0 = `cr.boss.state`): in room 5, Buzz standing up on the stage
     /// starts it (list 0x11); after it the fight script runs (behaviour + 0x1C, facing freed,
     /// its timer 400) and its routine fights; 120 ticks after it's beaten, token 4.
-    fn boss(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+    fn boss(&mut self, world: &World, crew: Crew, cr: &mut Creatures) {
+        let here = |p: &Player| world.room_at(p.pos) == Some(5);
         let near_by = cr.boss_in_reach(BOSS.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
-                if player.on_floor && room == Some(5) && player.pos_obj()[1] >= -0x27A7F && cr.slots.get(BOSS.0).is_some_and(|c| c.id == 0x2F) {
+                let lead = crew.index(|p| p.on_floor && here(p) && p.pos_obj()[1] >= -0x27A7F);
+                if lead.is_some() && self.cutscene.is_none() && cr.slots.get(BOSS.0).is_some_and(|c| c.id == 0x2F) {
+                    self.actor = lead;
                     b.state = 1;
                     b.last = cr.slots[BOSS.0].health;
                     self.talk(BOSS.0, BOSS.1, BOSS_TEXT, None, None);
@@ -492,10 +499,10 @@ impl Level8 {
             }
             2 => {
                 self.boss_bar = Some(((cr.slots[BOSS.0].health - 9) * 0x36 / 0x14).max(0));
-                self.boss_hud = near_by && room == Some(5);
+                self.boss_hud = near_by && crew.any(here);
                 // 0x422660 in its room: the camera turns to it; a taunt (0xD4) every r + 0x708.
                 if self.boss_hud {
-                    cr.boss.focus = Some(cr.slots[BOSS.0].pos);
+                    cr.focus_all(cr.slots[BOSS.0].pos);
                     self.taunt -= 1;
                     if self.taunt < 1 {
                         self.taunt = self.common.rand() + 0x708;
@@ -541,7 +548,9 @@ impl std::ops::DerefMut for Level8 {
 impl Script for Level8 {
     fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, _boxes: &Boxes) {
         self.clock = self.clock.wrapping_add(1);
-        self.claw(world, specials, player);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        self.claw(world, specials, team.crew());
         // 0x423200: the glow (texture 5).
         self.common.tex_blits.push(crate::texanim::Blit::new(5, 0, 0, 0x40, 0x40, 0, self.tex_roll / 2, 0, 0x40));
         self.tex_roll = (self.tex_roll + 1) & 0x7F;
@@ -552,15 +561,14 @@ impl Script for Level8 {
             *a = (*a + (sin_table(*ph) >> 10)) & 0xFFF;
             specials.turn_from_own(k as i32 + 2, [0, *a, 0]);
         }
-        let b = player.pos_obj();
-        let room = world.room_at(player.pos);
-        if room == Some(4) {
+        if team.crew().any(|p| world.room_at(p.pos) == Some(4)) {
             self.sway(specials);
         }
-        if room == Some(2) && b[0] < 0x1B467 {
-            self.lobbers(b);
+        if team.crew().any(|p| world.room_at(p.pos) == Some(2) && p.pos_obj()[0] < 0x1B467) {
+            self.lobbers(team.crew());
         }
-        player.water = if in_box(b, (0x3320E, 0x5960E), (0x269CA, 0x49D8A)) { (3, -0x8200) } else { (0, 0) };
+        team.all().for_each(|p| p.water = if in_box(p.pos_obj(), (0x3320E, 0x5960E), (0x269CA, 0x49D8A)) { (3, -0x8200) } else { (0, 0) });
+        self.mates = mates;
     }
 
     fn step_creatures(&mut self, world: &World, _specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
@@ -570,10 +578,11 @@ impl Script for Level8 {
             self.common.tex_blits.push(crate::texanim::Blit::new(0x12, 0x40, 0, 0x14, 0x40, 0, oy, 0x14, 0));
         }
         self.boss_hud = false;
-        let b = player.pos_obj();
-        if in_box(b, (0x29EA3, 0x9AB23), (-0x6F3F3, -0x6273)) {
-            self.arc(0, b, cr);
-            self.arc(1, b, cr);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        if crew.any(|p| in_box(p.pos_obj(), (0x29EA3, 0x9AB23), (-0x6F3F3, -0x6273))) {
+            self.arc(0, crew, cr);
+            self.arc(1, crew, cr);
         }
         self.hamm(cr, HAMM.0, HAMM.1, None, 0, coins);
         self.hint_character(cr, HINT.0, HINT.1);
@@ -585,9 +594,9 @@ impl Script for Level8 {
                 self.talk(FINDER.0, FINDER.1, FINDER_ASK, None, None);
             }
         }
-        self.race(player, cr);
-        let room = world.room_at(player.pos);
-        cr.boss.hud = room == Some(5);
-        self.boss(room, player, cr);
+        self.race(crew, cr);
+        cr.boss.hud = crew.any(|p| world.room_at(p.pos) == Some(5));
+        self.boss(world, crew, cr);
+        self.mates = mates;
     }
 }

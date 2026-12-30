@@ -31,7 +31,7 @@ use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{Player, World};
 use crate::creatures::ParticleRequest;
-use crate::script::{near, near_sq, near_xz, sin_table, touched, Common, PathRunner, Script, Tilt};
+use crate::script::{near, near_sq, near_xz, sin_table, touched, Common, Crew, PathRunner, Script, Team, Tilt};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -181,8 +181,8 @@ impl Level4 {
     /// edge (0x51B97, −0x104FD, 0x5E58E) it folds up, 0x200 a tick, to a y scale of 0 (open);
     /// otherwise it drops back to 0x1000. Specials 0x40 (outside face, room 1) and 0x3F
     /// (inside face, room 2) both take the scale (0x4CCB20), pivoting on their top edge.
-    fn hatch(&mut self, specials: &mut Specials, buzz: [i32; 3]) {
-        if near(buzz, HATCH_AT, 0xFA) {
+    fn hatch(&mut self, specials: &mut Specials, crew: Crew) {
+        if crew.any(|p| near(p.pos_obj(), HATCH_AT, 0xFA)) {
             if self.hatch > 0 {
                 self.hatch -= 0x200;
             }
@@ -195,12 +195,12 @@ impl Level4 {
     }
 
     /// The paint puzzle: see [`Paint`].
-    fn paint(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures) {
+    fn paint(&mut self, world: &World, specials: &mut Specials, crew: Crew, cr: &mut Creatures) {
         let Some(crane) = world.mover_pos(0).map(|p| [p.x, p.y, p.z].map(|v| (v * 32.0) as i32)) else { return };
         if cr.slots.len() <= PAINT {
             return;
         }
-        let buzz = player.pos_obj();
+        let buzz = crew.player.pos_obj();
         if !self.paint.started {
             // The start-up (0x41C190): lit (+0x34 = 1) with no colour yet, and empty: height
             // +0x2E = 0, width and depth 0x1000.
@@ -227,6 +227,7 @@ impl Level4 {
             cr.slots[PAINT].scale_y = Some(p.fill * p.drain / 32);
             p.drain -= 1;
         } else {
+            let player = crew.who(|p| p.on_floor && p.stomp != 0 && p.surface.is_some_and(|s| (0x20..0x24).contains(&s)));
             let surface = player.surface.unwrap_or(0) as i32;
             if player.on_floor && player.stomp != 0 && (0x20..0x24).contains(&surface) && p.timer < 1 {
                 p.colour = surface - 0x1F;
@@ -458,6 +459,7 @@ impl Level4 {
         }
         let a = [0, 0, z + dz];
         world.turn_mover(0x1A, a);
+        world.carries(0x1A);
         // Standing on it, he turns with it (0x4896A0).
         if dz != 0 && player.on_floor && player.floor_mover.is_some_and(|(m, _)| m == 0x1A) {
             player.pos = world.ride_turn(0x1A, [0, 0, z], a, player.pos);
@@ -561,14 +563,16 @@ impl Level4 {
     /// (y < −0x9BFC5, within 300 × 256) starts the challenge; after it the drill's fight script
     /// runs (behaviour + 0x18) and the camera's bar shows from y −0x7DE25 up; once it's gone,
     /// token 4. It keeps to the pit's lanes and never rises above −0x9C3E0.
-    fn drill(&mut self, player: &Player, cr: &mut Creatures) {
+    fn drill(&mut self, crew: Crew, cr: &mut Creatures) {
         let Some(d) = cr.slots.get(DRILL.0).map(|c| (c.id, c.pos)) else { return };
-        let buzz = player.pos_obj();
+        let buzz = crew.near(d.1).pos_obj();
         let near_by = cr.boss_in_reach(DRILL.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
-                if d.0 == 0x16 && player.on_floor && buzz[1] < -0x9BFC5 && near(d.1, buzz, 300) {
+                let lead = crew.index(|p| p.on_floor && p.pos_obj()[1] < -0x9BFC5 && near(d.1, p.pos_obj(), 300));
+                if d.0 == 0x16 && lead.is_some() && self.cutscene.is_none() {
+                    self.actor = lead;
                     b.state = 1;
                     self.talk(DRILL.0, DRILL.1, DRILL_TEXT, None, Some([0x580, 0xDC0]));
                 }
@@ -703,19 +707,20 @@ impl Level4 {
 impl Script for Level4 {
     fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, _boxes: &Boxes) {
         self.clock = self.clock.wrapping_add(1);
-        self.flows(player.pos_obj());
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        self.flows(team.crew().turn(self.clock).pos_obj());
         // Special 0xD, the far-set copy of 0xC, goes where it is.
         if let Some(p) = specials.pos_obj(0xC) {
             specials.set_pos(0xD, p.map(|v| v >> 5));
         }
-        self.hatch(specials, player.pos_obj());
+        self.hatch(specials, team.crew());
         let lists = std::mem::take(&mut self.common.story.lists);
         // Only climbing onto one holds it still (0x559E80); standing on it, it carries on.
-        let climbing = player.mantle_mover;
         for k in 0..4 {
             let (m, yaw, low, ..) = RIGS[k];
-            self.tilts[k].step(world, specials, player, m, m - 1, yaw, 2, -0xE0, 0xE0, 0x10);
-            if climbing != Some(m) && climbing != Some(low) {
+            self.tilts[k].step(world, specials, team.player, team.mates, m, m - 1, yaw, 2, -0xE0, 0xE0, 0x10);
+            if !team.crew().any(|p| p.mantle_mover.is_some_and(|c| c == m || c == low)) {
                 let mut rand = || self.common.rand();
                 let mut flags = self.path_flags;
                 self.rigs[k].step(world, specials, m, m - 1, &mut flags, &lists, &mut rand);
@@ -730,21 +735,27 @@ impl Script for Level4 {
             self.path_flags = flags;
         }
         self.common.story.lists = lists;
-        let buzz = player.pos_obj();
         for k in 0..3 {
+            let buzz = team.near(specials.home_obj(PRESSES[k].0).unwrap_or_default()).pos_obj();
             self.press(world, specials, buzz, k);
         }
-        self.drawbridge(world, specials, player);
-        self.lift(world, specials, player);
+        let up = self.bridge == 0;
+        self.drawbridge(world, specials, team.who(|p| up && p.on_floor && p.stomp != 0 && p.surface == Some(0x24)));
+        self.lift(world, specials, team.who(|p| p.stomp != 0 && (0x16..=0x18).any(|m| p.touching_mover(m))));
         // The gully's water.
-        let [x, y, z] = buzz;
-        let wet = x > -0x5C801 && x < 0x15F9F && z > -0x83718 && z < -0x10E28 && y >= -0x8D8A;
-        player.water = if wet { (2, -0x7A78) } else { (0, 0) };
-        self.in_water = wet;
+        let wet = |p: &Player| {
+            let [x, y, z] = p.pos_obj();
+            x > -0x5C801 && x < 0x15F9F && z > -0x83718 && z < -0x10E28 && y >= -0x8D8A
+        };
+        team.all().for_each(|p| p.water = if wet(p) { (2, -0x7A78) } else { (0, 0) });
+        self.in_water = wet(team.player);
+        self.mates = mates;
     }
 
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
-        self.paint(world, specials, player, cr);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        self.paint(world, specials, crew, cr);
         self.boss_hud = false;
         let open = self.race == 0;
         self.call(cr, CHALLENGE.0, 0xB5, open);
@@ -762,6 +773,7 @@ impl Script for Level4 {
                 self.talk(FINDER.0, FINDER.1, FINDER_ASK, None, None);
             }
         }
-        self.drill(player, cr);
+        self.drill(crew, cr);
+        self.mates = mates;
     }
 }

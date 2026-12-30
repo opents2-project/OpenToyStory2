@@ -6,7 +6,7 @@ use crate::{
     creatures::{Creatures, ParticleRequest},
     formats::{exe::Exe, leveldat::PointList},
     game::{JumpPhase, Player, Sound, World},
-    script::{Common, Script, Tilt, near, sin_table, touched},
+    script::{Common, Script, Tilt, near, sin_table, touched, Crew, Team},
     specials::Specials,
 };
 use glam::Vec3;
@@ -151,7 +151,7 @@ impl Level13 {
         });
         self.spring = (model, -0x200);
     }
-    fn carts(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+    fn carts(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
         for k in 0..self.luggage.len() {
             let cart = &mut self.luggage[k];
             if cart.path.len() < 2 {
@@ -185,13 +185,12 @@ impl Level13 {
             for id in cart.models {
                 specials.set_pos(id, old_obj.map(|v| v >> 5));
             }
-            if cart.yaw != 0x400
-                && player.stomp != 0
-                && player.floor_mover.is_some_and(|(m, _)| m == cart.mover)
-            {
-                cart.hint = false;
-                let id = cart.models[0];
-                self.bounce(player, id);
+            let (mover, id, springs) = (cart.mover, cart.models[0], cart.yaw != 0x400);
+            for (_, player) in team.up() {
+                if springs && player.stomp != 0 && player.floor_mover.is_some_and(|(m, _)| m == mover) {
+                    self.luggage[k].hint = false;
+                    self.bounce(player, id);
+                }
             }
         }
     }
@@ -231,7 +230,7 @@ impl Level13 {
             }
         }
     }
-    fn boss(&mut self, player: &Player, cr: &mut Creatures) {
+    fn boss(&mut self, crew: Crew, cr: &mut Creatures) {
         const SLOT: usize = 0x20;
         let near_by = cr.boss_in_reach(SLOT);
         let Some(c) = cr.slots.get_mut(SLOT) else {
@@ -241,11 +240,10 @@ impl Level13 {
             self.health = c.health;
             c.rec.zone[0] = 90;
         }
-        if self.boss_phase == 0
-            && player.on_floor
-            && player.pos_obj()[1] < -0x3660E
-            && near(player.pos_obj(), c.pos, 300)
-        {
+        let at = c.pos;
+        let lead = crew.index(|p| p.on_floor && p.pos_obj()[1] < -0x3660E && near(p.pos_obj(), at, 300));
+        if self.boss_phase == 0 && lead.is_some() && self.cutscene.is_none() {
+            self.actor = lead;
             self.boss_phase = 1;
             self.talk(SLOT, 0x20, 0x4F4068, None, None);
         }
@@ -290,7 +288,7 @@ impl Level13 {
             } else {
                 // 0x42BE60 only on a tick its shared update found Buzz in its zone (bit 1 of
                 // byte +6 of 0x4076F0's struct).
-                if c.step.chase & 1 != 0 && c.anim == 4 && near(c.pos, player.pos_obj(), 200) {
+                if c.step.chase & 1 != 0 && c.anim == 4 && crew.any(|p| near(c.pos, p.pos_obj(), 200)) {
                     c.rec.speed = 0;
                     cr.animate_slot(SLOT, 3, 9, [-48, -48]);
                     self.shot = 44;
@@ -348,9 +346,11 @@ impl Script for Level13 {
         let oy = (0xFF - (self.common.clock as i32 & 0xFF)) & 0x3F;
         self.common.tex_blits.push(crate::texanim::Blit::new(5, 0, 0, 0x40, 0x40, 0, oy, 0, 0x40));
         self.clock = self.clock.wrapping_add(1);
-        if matches!(world.room_at(player.pos), Some(2 | 4 | 5)) {
-            self.tilts[0].step(world, specials, player, 3, 4, 0, 2, -0xE0, 0xE0, 0x80);
-            self.tilts[1].step(world, specials, player, 4, 5, -0x400, 2, -0xE0, 0xE0, 0x80);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        if team.crew().any(|p| matches!(world.room_at(p.pos), Some(2 | 4 | 5))) {
+            self.tilts[0].step(world, specials, team.player, team.mates, 3, 4, 0, 2, -0xE0, 0xE0, 0x80);
+            self.tilts[1].step(world, specials, team.player, team.mates, 4, 5, -0x400, 2, -0xE0, 0xE0, 0x80);
             world.turn_mover(6, world.mover_turn(3));
             world.turn_mover(7, world.mover_turn(4));
         }
@@ -365,7 +365,7 @@ impl Script for Level13 {
         for k in 0..4 {
             specials.turn_from_own(k, [0, 0, self.fans[k as usize % 2]]);
         }
-        if world.room_at(player.pos) == Some(4) {
+        for (_, player) in team.up().filter(|(_, p)| world.room_at(p.pos) == Some(4)) {
             let buzz = player.pos_obj();
             if let Some(points) = self.story.lists.get(&1) {
                 for (k, pair) in points.chunks_exact(2).enumerate() {
@@ -387,9 +387,11 @@ impl Script for Level13 {
             }
         }
         for (m, id, reward) in [(0, 9, 0), (14, 0x1C, 1)] {
-            if player.stomp != 0 && player.floor_mover.is_some_and(|(i, _)| i == m) {
-                self.bounce(player, id);
-                self.put_out.push((reward, 1));
+            for (_, player) in team.up() {
+                if player.stomp != 0 && player.floor_mover.is_some_and(|(i, _)| i == m) {
+                    self.bounce(player, id);
+                    self.put_out.push((reward, 1));
+                }
             }
         }
         if self.spring.1 != 0 {
@@ -397,28 +399,31 @@ impl Script for Level13 {
             let yaw = specials.angles(self.spring.0).unwrap_or_default()[1];
             specials.set_angles(self.spring.0, [0, yaw, self.spring.1]);
         }
-        self.carts(world, specials, player);
+        self.carts(world, specials, &mut team);
         for id in 0x10..0x14 {
             specials.set_scale(
                 id,
-                if world.room_at(player.pos) == Some(3) {
+                if team.crew().any(|p| world.room_at(p.pos) == Some(3)) {
                     [4096; 3]
                 } else {
                     [0; 3]
                 },
             );
         }
-        let force = match player.surface {
-            Some(0x20) => [0, 0, 0x400],
-            Some(0x21) => [0x400, 0, 0],
-            Some(0x22) => [-0x200, 0, 0x376],
-            Some(0x23) => [-0x292, 0, -0x310],
-            Some(0x24) => [-0x400, 0, 0],
-            _ => [0; 3],
-        };
-        if force != [0; 3] {
-            player.push_by(force);
+        for (_, player) in team.up() {
+            let force = match player.surface {
+                Some(0x20) => [0, 0, 0x400],
+                Some(0x21) => [0x400, 0, 0],
+                Some(0x22) => [-0x200, 0, 0x376],
+                Some(0x23) => [-0x292, 0, -0x310],
+                Some(0x24) => [-0x400, 0, 0],
+                _ => [0; 3],
+            };
+            if force != [0; 3] {
+                player.push_by(force);
+            }
         }
+        self.mates = mates;
     }
     fn step_creatures(
         &mut self,
@@ -443,6 +448,8 @@ impl Script for Level13 {
         self.finder(cr, 7, 0x21, 0x4F419C, 0x4F4210, None, 1);
         self.call(cr, 5, 0xB5, true);
         self.challenge(specials, cr);
-        self.boss(player, cr);
+        let mates = std::mem::take(&mut self.mates);
+        self.boss(Crew { player, mates: &mates }, cr);
+        self.mates = mates;
     }
 }

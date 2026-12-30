@@ -43,6 +43,14 @@ use crate::script::{near, sin_table, Common, Script};
 use crate::specials::Specials;
 use glam::Vec3;
 
+/// A player's laps in the RC race (see `race`).
+#[derive(Clone, Copy)]
+struct Run {
+    quarter: u32,
+    armed: bool,
+    laps: i32,
+}
+
 pub struct Level1 {
     /// 0x52F5D0: the swelling texture's phase.
     tex_wave: i32,
@@ -67,8 +75,7 @@ pub struct Level1 {
     /// `laps` in [`Common`].
     waypoint: usize,
     rc_laps: i32,
-    quarter: u32,
-    armed: bool,
+    runs: Vec<Run>,
     /// Room 5's see-saw (mover / special 0xF): its swing speed (0x52F58C) and tilt about Z
     /// (mover table units, 0x4000 a turn).
     saw: crate::script::Tilt,
@@ -153,8 +160,7 @@ impl Level1 {
             crib_v: 0,
             waypoint: 0,
             rc_laps: 0,
-            quarter: 0,
-            armed: false,
+            runs: Vec::new(),
             saw: Default::default(),
             spring: 0,
             spring_partner: false,
@@ -194,24 +200,27 @@ impl Level1 {
     /// Head 0x4A2480 in room 6), after the creatures' update. `coins` is Buzz's count.
     pub fn tick_characters(&mut self, world: &World, player: &Player, cr: &mut Creatures, coins: i32) {
         let room = world.room_at(player.pos);
-        if room == Some(4) {
+        // (Co-op: a room is played while anyone is in it.)
+        let inside = |s: &Self, k| s.inside(world, player, k);
+        if inside(self, 4) {
             self.finder(cr, BO_PEEP.0, BO_PEEP.1, BO_PEEP_ASK, BO_PEEP_THANKS, None, 1);
         }
-        if room == Some(3) {
+        if inside(self, 3) {
             self.hamm(cr, HAMM.0, HAMM.1, Some([0xE10, 0x6E0]), 0, coins);
         }
-        self.race(room, player, cr);
-        // Co-op: the fight starts for whichever player reaches the arena (room 5), and the
-        // others are brought in (`arena`). Single-player: player 1, as before.
-        let lead = if room == Some(5) { Some(0) } else { self.partners.iter().position(|(p, _)| world.room_at(*p) == Some(5)).map(|n| n + 1) };
-        let on_floor = player.on_floor || self.partners.iter().any(|(_, f)| *f);
+        let here = inside(self, 2);
+        self.race(here, player, cr);
+        // Co-op: the fight starts for whichever player reaches the arena (room 5); the others play
+        // on. Single-player: player 1, as before.
+        let lead = if room == Some(5) { Some(0) } else { crate::script::who(player, &self.mates, |p| world.room_at(p.pos) == Some(5)) };
+        let on_floor = player.on_floor || self.mates.iter().any(|p| p.on_floor);
         let mut spots = vec![player.pos_obj()];
-        spots.extend(self.partners.iter().map(|(p, _)| p.to_array().map(|v| (v * 32.0) as i32)));
+        spots.extend(self.mates.iter().map(|p| p.pos.to_array().map(|v| (v * 32.0) as i32)));
         self.tin_man(if lead.is_some() { Some(5) } else { room }, on_floor, lead, &spots, cr);
         self.hint_character(cr, HINT_HAMM.0, HINT_HAMM.1);
         // 0x4A26F0(1, 0xB2): Bo Peep calls out while she still wants her sheep.
         self.call(cr, BO_PEEP.0, 0xB2, cr.sheep >= 0);
-        if room == Some(6) {
+        if inside(self, 6) {
             // Level 1's gift (0x503A23): the cosmic shield.
             self.potato(cr, POTATO.0, POTATO.1, [POTATO_ASK, POTATO_THANKS, POTATO_AFTER], [0x200, 0xA00], 1);
         }
@@ -222,9 +231,9 @@ impl Level1 {
     /// laps count when he crosses the finish line one way (his quarter of the room going from
     /// all four flags to three); three before the car finishes win token 2. Leaving the room
     /// calls it off.
-    fn race(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+    fn race(&mut self, here: bool, player: &Player, cr: &mut Creatures) {
         let Some(rc) = cr.slots.get(RC.0).filter(|c| c.id == 8).map(|c| c.pos) else { return };
-        if room != Some(2) {
+        if !here {
             if self.race != 0 && !self.given[2] {
                 self.race = 0;
                 cr.racing = false;
@@ -232,16 +241,14 @@ impl Level1 {
             }
             return;
         }
-        let touched = cr.slots[RC.0].flags & 0x200 != 0;
-        cr.slots[RC.0].flags &= !0x200;
+        let touched = crate::script::touched(cr, RC.0);
         if touched && !self.given[2] && self.race == 0 {
             self.talk(RC.0, RC.1, RC_ASK, None, Some([0, 0]));
             self.race = 1;
             self.waypoint = 0;
             self.rc_laps = 0;
             self.laps = 0;
-            self.quarter = 0;
-            self.armed = true;
+            self.runs = vec![Run { quarter: 0, armed: true, laps: 0 }; 1 + self.mates.len()];
             cr.slots[RC.0].health = 0xCA;
         }
         if self.race == 1 && self.cutscene.is_none() {
@@ -250,22 +257,30 @@ impl Level1 {
             self.race = 2;
         }
         if self.race == 2 {
-            let [x, _, z] = player.pos_obj();
-            let mut q = (z < -0x1A000) as u32;
-            q |= if x > 0x2900 { 2 } else { 0 };
-            q |= if x < 0x21000 { 4 } else { 0 };
-            q |= if z > -0x1E000 { 8 } else { 0 };
-            if q == 0xE {
-                if self.quarter == 0xF {
-                    if !self.armed {
-                        self.laps += 1;
+            // (Co-op: everyone runs their own laps; the most anyone has is what counts.)
+            for (n, p) in crate::script::everyone(player, &self.common.mates) {
+                let Some(run) = self.runs.get_mut(n) else { continue };
+                let [x, _, z] = p.pos_obj();
+                let mut q = (z < -0x1A000) as u32;
+                q |= if x > 0x2900 { 2 } else { 0 };
+                q |= if x < 0x21000 { 4 } else { 0 };
+                q |= if z > -0x1E000 { 8 } else { 0 };
+                if q == 0xE {
+                    if run.quarter == 0xF {
+                        if !run.armed {
+                            run.laps += 1;
+                            if run.laps > self.common.laps {
+                                self.common.laps = run.laps;
+                                self.common.actor = Some(n);
+                            }
+                        }
+                        run.armed = false;
                     }
-                    self.armed = false;
+                } else if q == 0xF && run.quarter == 0xE {
+                    run.armed = true;
                 }
-            } else if q == 0xF && self.quarter == 0xE {
-                self.armed = true;
+                run.quarter = q;
             }
-            self.quarter = q;
         }
         if self.race == 0 {
             return;
@@ -361,7 +376,7 @@ impl Level1 {
     /// pole sink together, speeding up by 0x20 a tick, down to 0xB800 below where it started.
     fn lift(&mut self, specials: &mut Specials, player: &mut Player) {
         const POLE: usize = 8;
-        if self.lift_v == 0 && player.pole_held() == Some(POLE) {
+        if self.lift_v == 0 && crate::script::who(player, &self.mates, |p| p.pole_held() == Some(POLE)).is_some() {
             self.lift_v = 2;
             player.sounds.push(Sound { id: 0x21, voice: false });
         }
@@ -376,6 +391,8 @@ impl Level1 {
             self.lift[1] = self.lift_max;
         }
         player.move_pole(POLE, offset + self.lift[1]);
+        let y = offset + self.lift[1];
+        self.mates.iter_mut().for_each(|p| p.move_pole(POLE, y));
         specials.set_pos(6, self.lift.map(|v| v >> 5));
         if self.lift_v > 0 {
             self.lift_v += 0x20;
@@ -427,7 +444,7 @@ impl Level1 {
     /// a tick, the tilt changes by an eighth of it, and it bounces back at the limits with
     /// three quarters of its speed. The special follows the mover.
     fn see_saw(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
-        self.saw.step(world, specials, player, 0xF, 0xF, 0, 1, -0x1C0, 0x1C0, 8);
+        self.saw.step(world, specials, player, &self.common.mates, 0xF, 0xF, 0, 1, -0x1C0, 0x1C0, 8);
     }
 
     /// Room 5's Tin Man (0x417680 with the boss's routine). Coming up to his level in his zone
@@ -448,6 +465,7 @@ impl Level1 {
             b.last = health;
         }
         if std::mem::take(&mut b.challenge) && b.state == 0 && on_floor && self.cutscene.is_none() {
+            self.actor = lead;
             self.talk(TIN_MAN.0, TIN_MAN.1, TIN_MAN_TEXT, None, Some([0xE23, 0x700]));
             cr.boss.state = 1;
         }
@@ -458,9 +476,6 @@ impl Level1 {
         if room == Some(5) {
             if cr.boss.state == 1 && self.cutscene.is_none() {
                 cr.boss.state = 2;
-                if !self.partners.is_empty() {
-                    self.arena = lead;
-                }
                 let c = &mut cr.slots[TIN_MAN.0];
                 c.set_script(crate::creatures::TIN_MAN_FIGHT);
                 c.flags |= 8;
@@ -493,8 +508,7 @@ impl Level1 {
 
     /// The creature parts of 0x417680, after the creatures' update.
     pub fn tick_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures) {
-        let room = world.room_at(player.pos);
-        if room != Some(1) || BARS.iter().any(|&s| cr.slots.get(s).is_none_or(|c| c.id != 11)) {
+        if !self.inside(world, player, 1) || BARS.iter().any(|&s| cr.slots.get(s).is_none_or(|c| c.id != 11)) {
             return;
         }
         // A bar that was hit swings down and settles.
@@ -535,13 +549,14 @@ impl Level1 {
             }
         } else {
             // Shootable (bit 1) only from the far side.
-            let state = if player.pos_obj()[0] < 0x4C274 { 4 } else { 5 };
+            let far = |p: &Player| p.pos_obj()[0] >= 0x4C274;
+            let state = if !far(player) && !self.mates.iter().any(|p| far(p) && world.room_at(p.pos) == Some(1)) { 4 } else { 5 };
             for (k, &s) in BARS.iter().enumerate() {
                 if !down[k] {
                     cr.slots[s].rec.state = state;
                 }
             }
-            world.set_mover(9, !(player.on_floor && player.surface == Some(0xE)));
+            world.set_mover(9, crate::script::who(player, &self.mates, |p| p.on_floor && p.surface == Some(0xE)).is_none());
         }
         if self.crib > 0 {
             self.crib -= 1;
@@ -571,21 +586,27 @@ impl Level1 {
     /// One tick of 0x417680.
     pub fn tick(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes) {
         let room = world.room_at(player.pos);
-        let buzz = player.pos_obj();
+        // (Co-op: a room is played while anyone is in it.)
+        let inside = |s: &Self, k| s.inside(world, player, k);
+        let (two, three, five) = (inside(self, 2), inside(self, 3), inside(self, 5));
 
         self.clock = self.clock.wrapping_add(1);
         self.drills(specials, player);
-        if room == Some(5) {
+        if five {
             self.see_saw(world, specials, player);
         }
         if room == Some(4) {
             self.room4_effects(player);
+        } else if let Some(n) = crate::script::who(player, &self.mates, |p| world.room_at(p.pos) == Some(4)) {
+            let mut mates = std::mem::take(&mut self.mates);
+            self.room4_effects(&mut mates[n - 1]);
+            self.mates = mates;
         }
-        if room == Some(2) {
+        if two {
             self.lift(specials, player);
         }
         // (Co-op: a spring a partner stomped runs on wherever player 1 is.)
-        if room == Some(3) || (self.spring_partner && self.spring != 0) {
+        if three || (self.spring_partner && self.spring != 0) {
             self.spring(specials, player);
         }
 
@@ -601,8 +622,11 @@ impl Level1 {
 
         // The basement shelf's plank.
         if self.plank == 0 {
-            let [x, y, z] = buzz;
-            if (-0x58481..-0x4E942).contains(&z) && (0x46377..0x4CBB6).contains(&x) && (1..0x4800).contains(&y) && player.coyote != 0 {
+            let on = |p: &Player| {
+                let [x, y, z] = p.pos_obj();
+                (-0x58481..-0x4E942).contains(&z) && (0x46377..0x4CBB6).contains(&x) && (1..0x4800).contains(&y) && p.coyote != 0
+            };
+            if crate::script::who(player, &self.mates, on).is_some() {
                 world.set_mover(8, true);
                 self.plank = 8;
             }
@@ -616,7 +640,7 @@ impl Level1 {
         self.trampoline(room, player);
 
         // Room 2: tops and pop-ups.
-        if room == Some(2) {
+        if two {
             self.tops.0 = (self.tops.0 + 0x100) & 0xFFF;
             self.tops.1 = (self.tops.1 + 0x40) & 0x1FFF;
             for (k, id) in [9, 0x11, 0x12].into_iter().enumerate() {
@@ -637,7 +661,7 @@ impl Level1 {
     /// 0x417510: a top that spins and squashes in a cycle, near Buzz.
     fn top(&self, specials: &mut Specials, player: &mut Player, id: i32, phase: i32, angle: i32) {
         let Some(p) = self.home(id) else { return };
-        if !near(p, player.pos_obj(), 0x280) {
+        if crate::script::who(player, &self.mates, |b| near(p, b.pos_obj(), 0x280)).is_none() {
             return;
         }
         let mut v = phase & 0x1FFF;
@@ -662,7 +686,7 @@ impl Level1 {
     #[allow(clippy::too_many_arguments)]
     fn pop(&self, world: &World, specials: &mut Specials, player: &mut Player, id: i32, mover: i32, phase: i32, angle: i32) {
         let Some(p) = self.home(id) else { return };
-        if !near(p, player.pos_obj(), 0x280) {
+        if crate::script::who(player, &self.mates, |b| near(p, b.pos_obj(), 0x280)).is_none() {
             return;
         }
         let v = phase & 0x1FFF;

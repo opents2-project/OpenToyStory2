@@ -24,7 +24,7 @@ use crate::creatures::Creatures;
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{Player, Sound, World};
-use crate::script::{sin_table, Common, Script, Tilt};
+use crate::script::{sin_table, Common, Crew, Script, Team, Tilt};
 use crate::specials::Specials;
 
 const INFO_TABLE: u32 = 0x4F153C;
@@ -88,7 +88,9 @@ pub struct Level2 {
     /// checkpoint (0x52F6B0). Its state and Buzz's laps are `race` / `laps` in [`Common`].
     waypoint: usize,
     rc_laps: i32,
-    checkpoint: usize,
+    runs: Vec<(usize, i32)>,
+    /// Co-op: who set off the spring (0: player 1).
+    spring_who: usize,
     checkpoints: Vec<i16>,
     common: Common,
 }
@@ -146,7 +148,8 @@ impl Level2 {
             leaf_due: false,
             waypoint: 0,
             rc_laps: 0,
-            checkpoint: 0,
+            runs: Vec::new(),
+            spring_who: 0,
             checkpoints: Vec::new(),
             common: Common {
                 given: [false, false, false, true, false],
@@ -179,14 +182,14 @@ impl Level2 {
     /// next unfilled hole; its dirt shows for 100 ticks and a stomp (recovery below -0x14)
     /// within 48 of that hole fills it in. Six filled frees the troop (flags |= 0x84,
     /// &= ~0x20). Mounds (0x3A) show at the filled holes near the camera (here: Buzz).
-    fn troop_holes(&mut self, player: &Player, cr: &mut Creatures) {
+    fn troop_holes(&mut self, crew: Crew, cr: &mut Creatures) {
         let Some(c) = cr.slots.get_mut(4) else { return };
         let h = &mut self.holes;
         let n = h.points.len();
         if n == 0 || c.id == 0 {
             return;
         }
-        let buzz = player.pos_obj();
+        let buzz = crew.near(c.pos).pos_obj();
         let near = |a: [i32; 3], b: [i32; 3]| (0..3).map(|k| { let d = ((a[k] - b[k]) >> 5) as i64; d * d }).sum::<i64>() < 0x90000;
         if c.active && c.flags & 0x20 != 0 && near(buzz, c.pos) && c.target[1] != 0x5000 {
             c.target[1] = 0x5000;
@@ -234,9 +237,9 @@ impl Level2 {
                 self.common.spawns.push(([p[0], -0x23B0, p[2]], 0x3B, 2, 0, None));
             }
         }
-        if player.on_floor && player.stomp < -0x14 && h.at != h.last && h.timer != 0 {
+        if h.at != h.last && h.timer != 0 {
             let p = h.points[h.last].map(|v| v << 5);
-            if from_hole(buzz, p) < 0x900 {
+            if crew.any(|q| q.on_floor && q.stomp < -0x14 && from_hole(q.pos_obj(), p) < 0x900) {
                 h.filled[h.last] = true;
                 h.count += 1;
                 h.timer = 0;
@@ -297,7 +300,9 @@ impl Level2 {
     }
 
     /// Pump and buoyant ball (0x4190C0). Velocities and positions are object units.
-    fn pool_ball(&mut self, world: &World, specials: &mut Specials, player: &Player) {
+    fn pool_ball(&mut self, world: &World, specials: &mut Specials, crew: Crew) {
+        // (Co-op: whoever is on the pump, and whoever stomps the ball.)
+        let player = crew.who(|p| p.surface == Some(11) && p.coyote != 0);
         self.pad_cooldown = (self.pad_cooldown - 1).max(0);
         if player.surface == Some(11) && player.coyote != 0 {
             if self.pad_cooldown == 0 && self.pad_target == 0 {
@@ -310,6 +315,8 @@ impl Level2 {
             self.pad_target = 0;
         }
         if self.ball_scale == 0x1000 {
+            let on = |p: &Player| p.stomp != 0 && p.floor_mover.is_some_and(|(m, _)| m == 7);
+            let player = crew.who(on);
             let on_ball = player.floor_mover.is_some_and(|(id, _)| id == 7)
                 && !player.wall_mover.is_some_and(|(id, _)| id == 7);
             if player.stomp == -40 && on_ball && player.pos_obj()[1] < 0x4400 {
@@ -392,8 +399,15 @@ impl Level2 {
     }
 
     /// The switches, planks, door and spring (see the module notes).
-    fn switches(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
-        let surface = if player.on_floor && player.stomp != 0 { player.surface.filter(|s| (8..=0xB).contains(s)) } else { None };
+    fn switches(&mut self, world: &World, specials: &mut Specials, team: &mut Team) {
+        let on = |p: &Player| if p.on_floor && p.stomp != 0 { p.surface.filter(|s| (8..=0xB).contains(s)) } else { None };
+        // (Co-op: whoever stomps. The spring throws whoever set it off.)
+        let who = team.crew().index(|p| on(p).is_some()).unwrap_or(0);
+        let surface = on(team.nth(who));
+        if self.spring == 0 {
+            self.spring_who = who;
+        }
+        let player = team.nth(self.spring_who);
         let mut sound = None;
         for (k, (surf, shown, hidden)) in [(8u8, 0x20, 0x22), (9, 0x21, 0x23)].into_iter().enumerate() {
             if self.buttons[k] == 0x1000 && surface == Some(surf) {
@@ -490,14 +504,14 @@ impl Level2 {
     /// The rope (pole 0): climbing it lowers special 0x19 (speeding up by 0x10 a tick to
     /// 0x800, sound 0x21) until −0x2500; the rope (special 0x1B) stretches with it, and the
     /// pole slides only while it moves.
-    fn rope(&mut self, specials: &mut Specials, player: &mut Player) {
+    fn rope(&mut self, specials: &mut Specials, team: &mut Team) {
         if self.rope_v == 0 {
-            if player.pole_held() != Some(0) {
+            if !team.crew().any(|p| p.pole_held() == Some(0)) {
                 return;
             }
             self.rope_v = 2;
-            player.sounds.push(Sound { id: 0x21, voice: false });
-            player.set_pole_kind(0, 2);
+            team.player.sounds.push(Sound { id: 0x21, voice: false });
+            team.all().for_each(|p| p.set_pole_kind(0, 2));
         }
         if self.rope_v <= 0 {
             return;
@@ -507,10 +521,10 @@ impl Level2 {
         self.rope_v = (self.rope_v + 0x10).min(0x800);
         if self.rope[1] > -0x2500 {
             self.rope[1] = -0x2500;
-            player.set_pole_kind(0, 0);
+            team.all().for_each(|p| p.set_pole_kind(0, 0));
             self.rope_v = -1;
         }
-        player.stretch_pole(0, self.rope[1] - before);
+        team.all().for_each(|p| p.stretch_pole(0, self.rope[1] - before));
         specials.set_pos(0x19, self.rope.map(|v| v >> 5));
         let s = (((self.rope[1] + 0x5826C) * 0x100) / 0x55D2).clamp(0, 0x1000);
         specials.set_scale(0x1B, [0x1000, s, 0x1000]);
@@ -521,18 +535,17 @@ impl Level2 {
     /// checkpoints round the far end of the street, then the near one, in order, and laps when
     /// he's back past the finish; three before the car is done win token 2. Going off to the
     /// gardens or up the tree calls it off, once the car is out of the camera's reach.
-    fn race(&mut self, player: &Player, cr: &mut Creatures) {
+    fn race(&mut self, crew: Crew, cr: &mut Creatures) {
         let Some(rc) = cr.slots.get(RC.0).filter(|c| c.id == 8).map(|c| c.pos) else { return };
-        let [x, y, z] = player.pos_obj();
-        let touched = cr.slots[RC.0].flags & 0x200 != 0;
-        cr.slots[RC.0].flags &= !0x200;
+        let touched = crate::script::touched(cr, RC.0);
         if touched && !self.given[2] && self.race == 0 {
             self.talk(RC.0, RC.1, RC_ASK, None, Some([0, 0]));
             self.race = 1;
             self.waypoint = 0;
             self.rc_laps = 0;
             self.laps = 0;
-            self.checkpoint = 0;
+            // (Co-op: everyone runs their own laps; the most anyone has is what counts.)
+            self.runs = vec![(0, 0); 1 + crew.mates.len()];
             cr.slots[RC.0].health = 0xCA;
         }
         if self.race == 1 && self.cutscene.is_none() {
@@ -541,13 +554,21 @@ impl Level2 {
             self.race = 2;
         }
         if self.race == 2 {
-            let (east, south) = if self.checkpoint < 4 { (0x25342, 0x3CC17) } else { (0xB9C2, -0x42069) };
-            if self.checkpoints.get(self.checkpoint) == Some(&((x > east) as i16 + 2 * (z > south) as i16)) {
-                self.checkpoint += 1;
-            }
-            if self.checkpoint == 8 && z > FINISH_Z {
-                self.checkpoint = 0;
-                self.laps += 1;
+            for (n, p) in crew.up() {
+                let Some((checkpoint, laps)) = self.runs.get_mut(n) else { continue };
+                let [x, _, z] = p.pos_obj();
+                let (east, south) = if *checkpoint < 4 { (0x25342, 0x3CC17) } else { (0xB9C2, -0x42069) };
+                if self.checkpoints.get(*checkpoint) == Some(&((x > east) as i16 + 2 * (z > south) as i16)) {
+                    *checkpoint += 1;
+                }
+                if *checkpoint == 8 && z > FINISH_Z {
+                    *checkpoint = 0;
+                    *laps += 1;
+                    if *laps > self.common.laps {
+                        self.common.laps = *laps;
+                        self.common.actor = Some(n);
+                    }
+                }
             }
         }
         if self.race >= 2 {
@@ -558,7 +579,10 @@ impl Level2 {
             self.given[2] = true;
             self.race = 3;
         }
-        let away = x < -0x27000 || (x > 0x279B1 && z < 0) || y < -0x182D5;
+        let away = !crew.any(|p| {
+            let [x, y, z] = p.pos_obj();
+            !(x < -0x27000 || (x > 0x279B1 && z < 0) || y < -0x182D5)
+        });
         if away && self.race != 0 && !self.given[2] && cr.slots[RC.0].flags & 1 == 0 {
             self.race = 0;
             cr.racing = false;
@@ -609,16 +633,20 @@ impl Level2 {
     /// The Zurg kite (0x52F664 is `cr.boss.state`): Buzz standing up on the roof's middle
     /// starts the challenge (list 9); after it the kite's fight script runs (behaviour entry
     /// + 0x1C); its bar is health × 54 / 10; once it's gone, 120 ticks later, token 4.
-    fn kite(&mut self, player: &Player, cr: &mut Creatures) {
-        let [x, y, z] = player.pos_obj();
+    fn kite(&mut self, crew: Crew, cr: &mut Creatures) {
         cr.boss_in_reach(KITE.0);
         let b = &mut cr.boss;
         self.boss_hud = std::mem::take(&mut b.hud);
         match b.state {
             0 => {
-                if player.on_floor && y < -0x72000 && x > 0x20CC6 && x < 0x35FC6 && z > 0x2D174 && z < 0x4C7F4 && cr.slots.get(KITE.0).is_some_and(|c| c.id == 0xF) {
+                let lead = crew.index(|p| {
+                    let [x, y, z] = p.pos_obj();
+                    p.on_floor && y < -0x72000 && x > 0x20CC6 && x < 0x35FC6 && z > 0x2D174 && z < 0x4C7F4
+                });
+                if lead.is_some() && self.cutscene.is_none() && cr.slots.get(KITE.0).is_some_and(|c| c.id == 0xF) {
                     cr.boss.state = 1;
                     cr.boss.last = cr.slots[KITE.0].health;
+                    self.actor = lead;
                     self.talk(KITE.0, KITE.1, KITE_TEXT, None, None);
                 }
             }
@@ -671,18 +699,22 @@ impl Script for Level2 {
             self.common.tex_blits.push(crate::texanim::Blit::new(5, 0x80, 0xC0, 0x40, 0x40, 0, oy, 0x40, 0));
             self.tex_wave = (self.tex_wave + 8) & 0xFFF;
         }
-        self.leaves(world, player);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        let turn = self.clock;
+        self.leaves(world, team.crew().turn(turn));
         self.clock = self.clock.wrapping_add(1);
         if !std::mem::replace(&mut self.pole_set, true) {
-            player.move_pole(0, self.rope[1]);
+            team.all().for_each(|p| p.move_pole(0, self.rope[1]));
         }
-        self.saws[0].step(world, specials, player, 0, 0, 0x961, 0, -0x1C0, 0x1C0, 8);
-        self.saws[1].step(world, specials, player, 1, 1, 0xB4A, 0, -0x1C0, 0xE0, 8);
-        player.water = if player.pos_obj()[0] < -0x246FF { (1, 0x4400) } else { (2, 0x1800) };
-        self.pool_ball(world, specials, player);
-        self.switches(world, specials, player);
-        self.rope(specials, player);
-        self.obstacles(world, specials, player, boxes);
+        self.saws[0].step(world, specials, team.player, team.mates, 0, 0, 0x961, 0, -0x1C0, 0x1C0, 8);
+        self.saws[1].step(world, specials, team.player, team.mates, 1, 1, 0xB4A, 0, -0x1C0, 0xE0, 8);
+        team.all().for_each(|p| p.water = if p.pos_obj()[0] < -0x246FF { (1, 0x4400) } else { (2, 0x1800) });
+        self.pool_ball(world, specials, team.crew());
+        self.switches(world, specials, &mut team);
+        self.rope(specials, &mut team);
+        self.obstacles(world, specials, team.nth(boxes.pusher()), boxes);
+        self.mates = mates;
     }
 
     fn step_creatures(&mut self, _world: &World, _specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
@@ -690,8 +722,11 @@ impl Script for Level2 {
         self.hint_character(cr, HINT.0, HINT.1);
         self.call(cr, SARGE.0, 0xB2, cr.sheep >= 0);
         self.finder(cr, SARGE.0, SARGE.1, SARGE_ASK, SARGE_THANKS, Some([0x700, 0x200]), 1);
-        self.race(player, cr);
-        self.kite(player, cr);
-        self.troop_holes(player, cr);
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        self.race(crew, cr);
+        self.kite(crew, cr);
+        self.troop_holes(crew, cr);
+        self.mates = mates;
     }
 }

@@ -18,7 +18,7 @@
 use crate::boxes::Boxes;
 use crate::creatures::{Creatures, ParticleRequest};
 use crate::game::{Player, World};
-use crate::script::{sin_table, Common, Script};
+use crate::script::{sin_table, Common, Crew, Script};
 use crate::specials::Specials;
 
 const SLIME: usize = 0;
@@ -115,6 +115,12 @@ impl Script for Level3 {
         if cr.slots.get(SLIME).is_none_or(|c| c.id != 0x10) && self.phase < 1000 {
             return;
         }
+        // (Co-op: it deals with whoever is nearest; the other plays on.)
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        let player = crew.near(cr.slots[SLIME].pos);
+        let who = crew.number(player);
+        self.actor = Some(who);
         let buzz = player.pos_obj();
         let s = cr.slots[SLIME].pos;
         let look = self.look_ticks();
@@ -148,7 +154,7 @@ impl Script for Level3 {
             }
             let d = [0, 1, 2].map(|k| (buzz[k] - s[k]) >> 8);
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0x32 * 0x32 {
-                cr.hurts.push((crate::boxes::angle12((buzz[0] - s[0]) as f32, (buzz[2] - s[2]) as f32), 3));
+                self.hurt(cr, who, crate::boxes::angle12((buzz[0] - s[0]) as f32, (buzz[2] - s[2]) as f32), 3);
             }
             let c = &mut cr.slots[SLIME];
             if c.health != self.health {
@@ -270,9 +276,10 @@ impl Script for Level3 {
         self.boss_bar = Some(((0x3800 - self.full) >> 11) * 0x36 / 5);
         self.boss_hud = self.phase > 0x3E6;
         if self.phase > 0x3E6 {
-            cr.boss.focus = Some([s[0], s[1] - 10000, s[2]]);
+            cr.focus_all([s[0], s[1] - 10000, s[2]]);
         }
         self.last_look = self.look_ticks();
         self.tick_look();
+        self.mates = mates;
     }
 }

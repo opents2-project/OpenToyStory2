@@ -39,6 +39,9 @@ use winit::window::{Window, WindowId};
 mod capture;
 #[path = "ts2-viewer/coop.rs"]
 mod coop;
+#[cfg(test)]
+#[path = "ts2-viewer/coop_tests.rs"]
+mod coop_tests;
 #[path = "ts2-viewer/gamepad.rs"]
 mod gamepad;
 
@@ -613,6 +616,13 @@ struct Uniforms {
     view_proj: [[f32; 4]; 4],
     params: [f32; 4],
     range: [f32; 4],
+}
+
+/// The first-person view from `eye` (level units).
+fn look_view(eye: [f32; 3], look: &ts2::look::FirstPerson) -> Camera {
+    let g = look.forward();
+    let w = Vec3::new(g.x, -g.y, -g.z).normalize_or_zero();
+    Camera { pos: game_to_world(eye), yaw: w.x.atan2(-w.z), pitch: w.y.clamp(-1.0, 1.0).asin() }
 }
 
 /// Creature models look along -Z: turned about to face where Buzz faces.
@@ -1351,9 +1361,8 @@ struct Viewer {
     view_fraction: Option<[f32; 2]>,
     /// Split screen: views one above the other instead of side by side.
     split_horizontal: bool,
-    /// Co-op: the scene staging next (`staging`) was started by this partner (a hint they
-    /// touched), so it places them and leaves player 1 where he is.
-    stage_partner: Option<usize>,
+    /// Co-op: whose the token sequence (`token_seq`) is (0: player 1).
+    token_who: usize,
     /// `only:token` / `token:appear` (capture tools): the one special object still drawn.
     isolate: Option<i32>,
 }
@@ -1562,9 +1571,10 @@ fn special_in_view(ngn: &ngn::Ngn, s: &ts2::specials::Special, rooms: u64, eye: 
 }
 
 /// The camera a script's look-at scene (0x4020F0) or conversation holds, if one is on.
-fn scene_camera(script: Option<&dyn ts2::script::Script>) -> Option<Camera> {
+/// (Co-op: for player `n`, 0 being player 1; a scene is shown to whoever it is for.)
+fn scene_camera(script: Option<&dyn ts2::script::Script>, n: usize) -> Option<Camera> {
     let l = script?;
-    let (from, at) = match (l.look, l.cutscene.as_ref()) {
+    let (from, at) = match (l.look.filter(|_| l.looker == n), l.cutscene.as_ref().filter(|_| l.speaker == n)) {
         (Some(lk), _) => (lk.from, lk.at),
         (None, Some(c)) => c.camera(),
         (None, None) => return None,
@@ -2358,6 +2368,16 @@ impl Viewer {
         }
     }
 
+    /// Co-op: which players this view leaves out, because it is another player's in first person
+    /// who stands inside them (as at a level's start): all they'd see is the inside of them.
+    fn inside(&self) -> Vec<bool> {
+        let all: Vec<&game::Player> = self.player.iter().chain(self.coop.iter().flat_map(|c| &c.partners).map(|q| &q.player)).collect();
+        let me = all.get(self.view_index).filter(|p| p.first_person == 4);
+        let mut out: Vec<bool> = all.iter().enumerate().map(|(k, p)| k != self.view_index && me.is_some_and(|me| me.pos.distance(p.pos) < 160.0)).collect();
+        out.resize(out.len().max(1), false);
+        out
+    }
+
     /// What the controller's buttons mean now.
     fn pad_context(&self) -> gamepad::Context {
         use gamepad::Context::*;
@@ -2375,6 +2395,10 @@ impl Viewer {
     fn read_pad(&mut self, state: gamepad::State) {
         // Co-op: View / Select held is player 1's warp, kept (and recorded) as the G key.
         let select = state.buttons & gamepad::bit::SELECT != 0;
+        if let Some(c) = self.coop.as_mut() {
+            c.pad_used[0] |= state.buttons != 0;
+            c.pad_used[1] |= c.pad.buttons != 0;
+        }
         if self.coop.is_some() && self.player.is_some() && select != self.warp_pad {
             self.warp_pad = select;
             let k = KeyCode::KeyG;
@@ -2548,7 +2572,7 @@ impl Viewer {
                 [r.sin() * m, r.cos() * m]
             });
             // In a conversation Buzz stands still; jump and Square go to the speech box.
-            let talking = self.script.as_ref().is_some_and(|l| l.cutscene.is_some() || l.look.is_some());
+            let talking = self.script.as_ref().is_some_and(|l| l.busy(0));
             if talking {
                 self.talk_jump |= std::mem::take(&mut self.jump_pressed);
                 self.talk_square |= std::mem::take(&mut self.fire_pressed);
@@ -2638,6 +2662,13 @@ impl Viewer {
             if let (Some(l), Some(c)) = (script.as_mut(), orig_cam.as_ref()) {
                 l.view = (c.pos, c.look_yaw);
             }
+            // Co-op: the movers' movements are kept for the others' ticks, and one that another
+            // player is climbing onto stands still.
+            if let Some(c) = self.coop.as_ref() {
+                self.world.log_motion();
+                self.world.set_hold_other(c.partners.iter().find_map(|q| q.player.mantle_mover));
+            }
+            let coop = &mut self.coop;
             let ticks = player.update_with(&self.world, input, dt, &mut |p, w| {
                 buzz_before = p.pos;
                 facing_before = p.facing;
@@ -2656,7 +2687,7 @@ impl Viewer {
                 if let Some(b) = boxes.as_mut() {
                     b.tick(p, w, specials);
                     if let Some(l) = script.as_mut() {
-                        l.step(w, specials, p, b);
+                        coop::with_mates(coop, l.as_mut(), |l| l.step(w, specials, p, b));
                     }
                 }
             });
@@ -2673,16 +2704,29 @@ impl Viewer {
                     };
                     (0..c.partners.len()).min_by_key(|&n| d(&c.partners[n]))
                 });
+                let shared = self.creatures.as_mut().and_then(|cr| cr.shared_focus.take());
                 for (n, q) in c.partners.iter_mut().enumerate() {
-                    q.camera.focus = if Some(n) == near && q.player.first_person == 0 { focus.map(|(f, _)| f) } else { None };
+                    q.camera.focus = if Some(n) == near && q.player.first_person == 0 { focus.map(|(f, _)| f) } else { shared };
                 }
                 // The level script acts on them too, where it has a co-op hook.
-                let (script, specials, world) = (&mut self.script, &mut self.specials, &self.world);
-                let warps = c.step(world, ticks, &mut |p| {
-                    if let Some(l) = script.as_mut() {
-                        l.step_partner(world, specials, p);
-                    }
-                });
+                let (script, specials, world, boxes) = (&mut self.script, std::cell::RefCell::new(&mut self.specials), &self.world, &mut self.boxes);
+                let busy: Vec<bool> = (1..=c.partners.len()).map(|n| script.as_ref().is_some_and(|l| l.busy(n))).collect();
+                let warps = c.step(
+                    world,
+                    ticks,
+                    &|n| busy[n],
+                    &mut |n, p, w| {
+                        if let Some(b) = boxes.as_mut() {
+                            b.tick_other(n + 1, p, w, &mut specials.borrow_mut());
+                        }
+                    },
+                    &mut |p| {
+                        if let Some(l) = script.as_mut() {
+                            l.step_partner(world, &mut specials.borrow_mut(), p);
+                        }
+                    },
+                );
+                world.end_replay();
                 for (q, pa) in c.partners.iter().zip(&mut self.partner_looks) {
                     if let Some(pa) = pa.as_mut() {
                         pa.clock += dt;
@@ -2690,8 +2734,11 @@ impl Viewer {
                     }
                 }
                 // Co-op (stage 4): warping, and a down player coming back, beside the partner.
-                // No warps in a boss fight or a scene file's course.
-                let fight = self.creatures.as_ref().is_some_and(|cr| cr.boss.state == 2) || self.course.is_some();
+                // No warps in a scene file's course; in a boss fight only towards the boss (the
+                // other player can come and help, and nobody slips away).
+                let course = self.course.is_some();
+                let boss = self.creatures.as_ref().filter(|cr| cr.boss.state == 2).map(|cr| cr.boss_slot.and_then(|s| cr.slots.get(s)).map(|b| Vec3::from(b.pos.map(|k| k as f32 / 32.0))));
+                let barred = |from: Vec3, to: Vec3| course || boss.is_some_and(|b| b.is_none_or(|b| b.distance(to) >= b.distance(from)));
                 let held = self.keys.contains(&KeyCode::KeyG);
                 let mut p1_warp = false;
                 for _ in 0..ticks {
@@ -2707,7 +2754,7 @@ impl Viewer {
                             println!("co-op: player {} is back beside player 1: {} lives left", n + 2, player.lives);
                         }
                         back.is_some()
-                    } else if warps.contains(&n) && !fight && q.player.health >= 0 && q.player.dying == 0 {
+                    } else if warps.contains(&n) && !barred(q.player.pos, player.pos) && q.player.first_person == 0 && q.player.health >= 0 && q.player.dying == 0 {
                         let to = ts2::coop::landing(player);
                         if let Some((at, facing)) = to {
                             ts2::coop::put(&mut q.player, at, facing);
@@ -2722,8 +2769,18 @@ impl Viewer {
                     }
                     q.player.lives = player.lives;
                 }
+                // The reminder that they can warp.
+                if let Some(q) = c.partners.first() {
+                    let far = q.player.pos.distance(player.pos);
+                    let up = |p: &game::Player| p.health >= 0 && p.dying == 0 && p.first_person == 0;
+                    let can = |p: &game::Player, to: &game::Player| up(p) && !barred(p.pos, to.pos) && to.health >= 0 && to.dying == 0;
+                    let can = [can(player, &q.player), can(&q.player, player)];
+                    for (w, can) in c.prompts.iter_mut().zip(can) {
+                        (0..ticks).for_each(|_| w.tick(far, can, boss.is_some()));
+                    }
+                }
                 if p1_warp
-                    && !fight
+                    && c.partners.first().is_some_and(|q| !barred(player.pos, q.player.pos))
                     && player.health >= 0
                     && player.dying == 0
                     && player.first_person == 0
@@ -2799,15 +2856,24 @@ impl Viewer {
                 }
             }
             // A script's look-at scene (0x4020F0) takes the camera and ends first person.
-            if player.first_person != 0 && self.script.as_ref().is_some_and(|l| l.look.is_some()) {
+            if player.first_person != 0 && self.script.as_ref().is_some_and(|l| l.look.is_some() && l.looker == 0) {
                 self.look.cancel(player, &mut self.particles, &mut self.specials);
             }
             if was_fp && player.first_person == 0 {
                 // Back behind him (state 5 resets the follow camera).
                 self.orig_cam = Some(ts2::camera::Camera::new(player));
             }
+            // Co-op: the others' first person, in their own views.
+            if let (Some(c), Some(cr)) = (self.coop.as_mut(), self.creatures.as_mut()) {
+                let l = self.script.as_deref();
+                let (looks, w) = (&self.partner_looks, coop::LookWorld { creatures: cr, particles: &mut self.particles, specials: &mut self.specials, world: &self.world });
+                let away = |n| l.is_some_and(|l| l.look.is_some() && l.looker == n + 1);
+                c.look(ticks, w, &away, &|n| l.is_some_and(|l| l.busy(n + 1)), &|n| looks.get(n).is_none_or(Option::is_none));
+            }
+            let partner_looks = self.coop.iter_mut().flat_map(|c| &mut c.looks).flat_map(|l| l.sounds.drain(..));
+            let sounds: Vec<u16> = self.look.sounds.drain(..).chain(partner_looks).collect();
             if let Some(a) = self.audio.as_mut() {
-                for id in self.look.sounds.drain(..) {
+                for id in sounds {
                     a.play_flat(id);
                 }
             }
@@ -2871,14 +2937,9 @@ impl Viewer {
                 .as_ref()
                 .filter(|_| self.use_orig_cam && player.first_person == 0)
             {
-                _ if let Some(c) = scene_camera(self.script.as_deref()) => self.cam = c,
+                _ if let Some(c) = scene_camera(self.script.as_deref(), 0) => self.cam = c,
                 _ if player.first_person != 0 => {
-                    let e = ts2::look::FirstPerson::eye(player);
-                    self.cam.pos = game_to_world(e.map(|v| v as f32 / 32.0));
-                    let g = self.look.forward();
-                    let w = Vec3::new(g.x, -g.y, -g.z).normalize_or_zero();
-                    self.cam.yaw = w.x.atan2(-w.z);
-                    self.cam.pitch = w.y.clamp(-1.0, 1.0).asin();
+                    self.cam = look_view(ts2::look::FirstPerson::eye(player).map(|v| v as f32 / 32.0), &self.look);
                 }
                 Some(c) => self.cam = follow_view(c),
                 None => self.cam.pos = target - fwd * 4.5,
@@ -2887,129 +2948,139 @@ impl Viewer {
             // Buzz's update, before 0x4086F0).
             let cam_game = world_to_game(self.cam.pos);
             let aspect = self.view_aspect.or(self.gfx.as_ref().map(|g| g.config.width as f32 / g.config.height as f32)).unwrap_or(4.0 / 3.0);
-            let shots: Vec<game::Shot> = player.shots.drain(..).collect();
-            if let Some(cr) = self.creatures.as_mut() {
-                let cg = Vec3::from(cam_game);
-                let f = self.cam.forward();
-                let cf = Vec3::new(f.x, -f.y, -f.z);
-                let mut sounds = Vec::new();
-                for shot in shots {
-                    // The arm's tip: ahead of his chest along the shot.
-                    let a = shot.yaw as f32 / 4096.0 * std::f32::consts::TAU;
-                    let mut muzzle = [shot.origin[0] + (a.sin() * 90.0 * 32.0) as i32, shot.origin[1], shot.origin[2] + (a.cos() * 90.0 * 32.0) as i32];
-                    // Deviation (mod): a weapon's shots leave its muzzle, as it was last drawn.
-                    let weapon = self.play_as.as_ref().and_then(|p| p.weapon.as_ref());
-                    if let Some(m) = weapon.and_then(|w| w.muzzle.get()) {
-                        muzzle = m.map(|v| (v * 32.0) as i32);
-                    }
-                    let slots: Vec<Vec3> = cr.slots.iter().map(|c| Vec3::from(c.pos.map(|v| v as f32 / 32.0))).collect();
-                    let visible = |i: usize| {
-                        let d = slots[i] - cg;
-                        d.dot(cf) > d.length() * 0.6
-                    };
-                    let events = self.lasers.fire(shot, muzzle, player, &self.world, cr, &visible);
-                    if weapon.is_some_and(|w| w.spec.shot == ts2::modding::ShotStyle::Bullet) {
-                        self.lasers.bulletize();
-                    }
-                    for ev in events {
-                        match ev {
-                            ts2::laser::Event::Sound(id, at) => sounds.push((id, at)),
-                            // 0x4A5D30's impact: a flash by kind, smoke off walls, five sparks.
-                            ts2::laser::Event::Impact { at, kind, wall, first_person } => {
-                                let (t, m) = match kind {
-                                    0 if first_person => (0xB, 5),
-                                    0 => (1, 2),
-                                    1 => (10, 5),
-                                    _ => (0x49, 2),
-                                };
-                                self.particles.spawn(at, t, m);
-                                if wall {
-                                    self.particles.spawn(at, 5, 2);
-                                }
-                                for _ in 0..5 {
-                                    if let Some(k) = self.particles.spawn(at, 4, 4) {
-                                        let r = self.particles.rand() as i32;
-                                        self.particles.slots[k].life = (r & 0xF) * 2 + 0x18;
+            // (Co-op: each player's, seen from their own camera.)
+            let players = 1 + self.coop.as_ref().map_or(0, |c| c.partners.len());
+            for who in 0..players {
+                let aimed = who.checked_sub(1).and_then(|n| self.coop.as_ref()?.looks.get(n)).unwrap_or(&self.look).target;
+                let (shooter, cam, look_as, burning) = match (who.checked_sub(1), self.coop.as_mut()) {
+                    (Some(n), Some(c)) => (&mut c.partners[n].player, c.views[n].1, self.partner_looks.get(n).and_then(Option::as_ref), &mut c.rockets[n]),
+                    _ => (&mut *player, self.cam, self.play_as.as_ref(), &mut self.rocket_on),
+                };
+                let shots: Vec<game::Shot> = shooter.shots.drain(..).collect();
+                if let Some(cr) = self.creatures.as_mut() {
+                    let cg = Vec3::from(world_to_game(cam.pos));
+                    let f = cam.forward();
+                    let cf = Vec3::new(f.x, -f.y, -f.z);
+                    let mut sounds = Vec::new();
+                    for shot in shots {
+                        // The arm's tip: ahead of his chest along the shot.
+                        let a = shot.yaw as f32 / 4096.0 * std::f32::consts::TAU;
+                        let mut muzzle = [shot.origin[0] + (a.sin() * 90.0 * 32.0) as i32, shot.origin[1], shot.origin[2] + (a.cos() * 90.0 * 32.0) as i32];
+                        // Deviation (mod): a weapon's shots leave its muzzle, as it was last drawn.
+                        let weapon = look_as.and_then(|p| p.weapon.as_ref());
+                        if let Some(m) = weapon.and_then(|w| w.muzzle.get()) {
+                            muzzle = m.map(|v| (v * 32.0) as i32);
+                        }
+                        let slots: Vec<Vec3> = cr.slots.iter().map(|c| Vec3::from(c.pos.map(|v| v as f32 / 32.0))).collect();
+                        let visible = |i: usize| {
+                            let d = slots[i] - cg;
+                            d.dot(cf) > d.length() * 0.6
+                        };
+                        let events = self.lasers.fire(shot, muzzle, shooter, &self.world, cr, &visible);
+                        if weapon.is_some_and(|w| w.spec.shot == ts2::modding::ShotStyle::Bullet) {
+                            self.lasers.bulletize();
+                        }
+                        for ev in events {
+                            match ev {
+                                ts2::laser::Event::Sound(id, at) => sounds.push((id, at)),
+                                // 0x4A5D30's impact: a flash by kind, smoke off walls, five sparks.
+                                ts2::laser::Event::Impact { at, kind, wall, first_person } => {
+                                    let (t, m) = match kind {
+                                        0 if first_person => (0xB, 5),
+                                        0 => (1, 2),
+                                        1 => (10, 5),
+                                        _ => (0x49, 2),
+                                    };
+                                    self.particles.spawn(at, t, m);
+                                    if wall {
+                                        self.particles.spawn(at, 5, 2);
+                                    }
+                                    for _ in 0..5 {
+                                        if let Some(k) = self.particles.spawn(at, 4, 4) {
+                                            let r = self.particles.rand() as i32;
+                                            self.particles.slots[k].life = (r & 0xF) * 2 + 0x18;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                // Discs (0x4A4960): at most 6 in flight (0x4A4910). Homing (0x47) at the
-                // nearest creature it can hit within 4096 units, or in first person the one
-                // targeted; else straight (0x48) at a third of full speed along the aim.
-                let disc_shots: Vec<game::Shot> = player.disc_shots.drain(..).collect();
-                for shot in disc_shots {
-                    if self.particles.discs_in_flight() >= 6 {
-                        continue;
-                    }
-                    let a = shot.yaw as f32 / 4096.0 * std::f32::consts::TAU;
-                    let muzzle = [
-                        shot.origin[0] + (a.sin() * 90.0 * 32.0) as i32,
-                        shot.origin[1],
-                        shot.origin[2] + (a.cos() * 90.0 * 32.0) as i32,
-                    ];
-                    let target = if shot.first_person {
-                        self.look.target
-                    } else {
-                        // On screen, and in a room that is (0x447BD0).
-                        cr.disc_target(player.pos_obj(), &|at, r| {
-                            let room = self.world.room_at(at).map(u32::from);
-                            ball_in_view(&self.cam, aspect, at, r) && self.cull.as_ref().is_none_or(|c| room.is_none_or(|k| c.sees(k)))
-                        })
-                    };
-                    let sin = |x: i32| ts2::script::sin_table(x);
-                    match target {
-                        Some(t) => {
-                            if let Some(k) =
-                                self.particles
-                                    .create(muzzle, [0, -2, 0], shot.yaw << 2, 0, 0, 0x47)
-                            {
-                                self.particles.slots[k].target = Some(t);
+                    // Discs (0x4A4960): at most 6 in flight (0x4A4910). Homing (0x47) at the
+                    // nearest creature it can hit within 4096 units, or in first person the one
+                    // targeted; else straight (0x48) at a third of full speed along the aim.
+                    let disc_shots: Vec<game::Shot> = shooter.disc_shots.drain(..).collect();
+                    for shot in disc_shots {
+                        if self.particles.discs_in_flight() >= 6 {
+                            continue;
+                        }
+                        let a = shot.yaw as f32 / 4096.0 * std::f32::consts::TAU;
+                        let muzzle = [
+                            shot.origin[0] + (a.sin() * 90.0 * 32.0) as i32,
+                            shot.origin[1],
+                            shot.origin[2] + (a.cos() * 90.0 * 32.0) as i32,
+                        ];
+                        let target = if shot.first_person {
+                            aimed
+                        } else {
+                            // On screen, and in a room that is (0x447BD0).
+                            cr.disc_target(shooter.pos_obj(), &|at, r| {
+                                let room = self.world.room_at(at).map(u32::from);
+                                ball_in_view(&cam, aspect, at, r) && self.cull.as_ref().filter(|_| players == 1).is_none_or(|c| room.is_none_or(|k| c.sees(k)))
+                            })
+                        };
+                        let sin = |x: i32| ts2::script::sin_table(x);
+                        match target {
+                            Some(t) => {
+                                if let Some(k) =
+                                    self.particles
+                                        .create(muzzle, [0, -2, 0], shot.yaw << 2, 0, 0, 0x47)
+                                {
+                                    self.particles.slots[k].target = Some(t);
+                                }
+                            }
+                            None => {
+                                let flat = sin(shot.pitch + 0x400);
+                                let vel = [
+                                    (sin(shot.yaw) * flat >> 14) / 3,
+                                    -sin(shot.pitch) / 3,
+                                    (sin(shot.yaw + 0x400) * flat >> 14) / 3,
+                                ];
+                                self.particles.create(muzzle, vel, 0, 0, 0, 0x48);
                             }
                         }
-                        None => {
-                            let flat = sin(shot.pitch + 0x400);
-                            let vel = [
-                                (sin(shot.yaw) * flat >> 14) / 3,
-                                -sin(shot.pitch) / 3,
-                                (sin(shot.yaw + 0x400) * flat >> 14) / 3,
-                            ];
-                            self.particles.create(muzzle, vel, 0, 0, 0, 0x48);
+                        sounds.push((0x54, shooter.pos_obj()));
+                        shooter.disc_ammo -= 1;
+                    }
+                    cr.sounds.extend(sounds);
+                }
+                for e in shooter.effects.drain(..) {
+                    match e {
+                        ts2::game::Effect::Thrown(at, t, m, angle) => {
+                            if let Some(k) = self.particles.spawn(at, t, m) {
+                                self.particles.slots[k].angle = angle & 0xFFF;
+                            }
+                        }
+                        ts2::game::Effect::Still(at, t, angle, spin) => {
+                            self.particles.create(at, [0; 3], 0, angle, spin, t);
                         }
                     }
-                    sounds.push((0x54, player.pos_obj()));
-                    player.disc_ammo -= 1;
                 }
-                cr.sounds.extend(sounds);
-            }
-            for e in player.effects.drain(..) {
-                match e {
-                    ts2::game::Effect::Thrown(at, t, m, angle) => {
-                        if let Some(k) = self.particles.spawn(at, t, m) {
-                            self.particles.slots[k].angle = angle & 0xFFF;
-                        }
-                    }
-                    ts2::game::Effect::Still(at, t, angle, spin) => {
-                        self.particles.create(at, [0; 3], 0, angle, spin, t);
-                    }
+                if std::mem::take(&mut shooter.rocket_lit) {
+                    self.particles
+                        .rocket_flames_on(who.checked_sub(1), shooter.pos_obj(), shooter.rocket);
                 }
+                if shooter.rocket == 0 && std::mem::replace(burning, false) {
+                    self.particles.end_rocket_flames_on(who.checked_sub(1));
+                }
+                *burning |= shooter.rocket > 0;
             }
-            if std::mem::take(&mut player.rocket_lit) {
-                self.particles
-                    .rocket_flames(player.pos_obj(), player.rocket);
-            }
-            if player.rocket == 0 && std::mem::replace(&mut self.rocket_on, false) {
-                self.particles.end_rocket_flames();
-            }
-            self.rocket_on |= player.rocket > 0;
             self.particles.buzz_vel = player.vel;
             self.particles.camera = cam_game.map(|v| (v * 32.0) as i32);
             if let Some(c) = self.coop.as_ref() {
                 self.particles.other_cameras = c.partners.iter().map(|q| q.camera.position().to_array().map(|v| (v * 32.0) as i32)).collect();
                 self.particles.others = c.positions();
                 self.particles.first_down = player.health < 0;
+                self.particles.mates = c.partners.iter().map(|q| (q.player.pos_obj(), q.player.facing, q.player.vel)).collect();
             }
             for _ in 0..ticks {
                 if let Some(cr) = self.creatures.as_ref() {
@@ -3128,8 +3199,9 @@ impl Viewer {
             // Creatures (0x4086F0) near the camera.
             if let Some(cr) = self.creatures.as_mut() {
                 let cam_obj = cam_game.map(|v| (v * 32.0) as i32);
-                cr.discs_out = player.disc_ammo != 0 && self.particles.discs_in_flight() > 0;
-                cr.buzz_firing = player.laser != 0;
+                let any = |f: fn(&game::Player) -> bool| f(player) || self.coop.iter().flat_map(|c| &c.partners).any(|q| f(&q.player));
+                cr.discs_out = any(|p| p.disc_ammo != 0) && self.particles.discs_in_flight() > 0;
+                cr.buzz_firing = any(|p| p.laser != 0);
                 cr.flares.clear();
                 for k in 0..ticks {
                     if k + 1 == ticks {
@@ -3144,9 +3216,11 @@ impl Viewer {
                     cr.tick(&self.world, cam_obj, player.pos_obj());
                     cr.contact(player);
                     if let Some(c) = self.coop.as_mut() {
-                        for p in &mut c.partners {
+                        for (n, p) in c.partners.iter_mut().enumerate() {
+                            cr.toucher = n + 1;
                             cr.contact(&mut p.player);
                         }
+                        cr.toucher = 0;
                     }
                 }
                 for r in cr.particles.drain(..) {
@@ -3161,6 +3235,11 @@ impl Viewer {
                 for (angle, mode) in cr.hurts.drain(..) {
                     player.hurt(angle, mode);
                 }
+                for (n, angle, mode) in self.script.iter_mut().flat_map(|l| l.mate_hurts.drain(..)) {
+                    if let Some(q) = self.coop.as_mut().and_then(|c| c.partners.get_mut(n)) {
+                        q.player.hurt(angle, mode);
+                    }
+                }
                 // Co-op: a routine aimed at a partner hurts that partner.
                 for (angle, mode, at) in cr.partner_hurts.drain(..) {
                     if let Some(q) = self.coop.as_mut().and_then(|c| c.partners.iter_mut().find(|q| q.player.pos_obj() == at)) {
@@ -3174,7 +3253,7 @@ impl Viewer {
                         .map(|(start, end, color, width)| ts2::laser::Beam { start, end, step: [0; 3], life: 0x20, steps: 1, color, width })
                         .collect();
                     // The grappling hook's rope (0x44E100 type 0x22: brown, 0x1E wide).
-                    if let Some((start, end)) = player.rope {
+                    for (start, end) in std::iter::once(&*player).chain(self.coop.iter().flat_map(|c| &c.partners).map(|q| &q.player)).filter_map(|p| p.rope) {
                         self.lasers.ribbons.push(ts2::laser::Beam { start, end, step: [0; 3], life: 0x20, steps: 1, color: [0x80, 0x60, 0x20], width: 0x1E });
                     }
                 }
@@ -3248,10 +3327,12 @@ impl Viewer {
                         self.potato_part = -1;
                     }
                     l.tokens = self.pickups.as_ref().map_or(0, |p| p.tokens);
-                    // Co-op: where the others are, for the parts of the script that look.
-                    l.partners = self.coop.as_ref().map_or_else(Vec::new, |c| c.partners.iter().map(|q| (q.player.pos, q.player.on_floor)).collect());
+                    if self.coop.is_some() {
+                        l.touchers.clone_from(&cr.touchers);
+                        cr.engaged = l.cutscene.is_some();
+                    }
                     for t in 0..ticks {
-                        l.step_creatures(&self.world, &mut self.specials, player, cr, coins);
+                        coop::with_mates(&mut self.coop, l.as_mut(), |l| l.step_creatures(&self.world, &mut self.specials, player, cr, coins));
                         if !std::mem::take(&mut l.look_ticked) {
                             l.tick_look();
                             l.look_ticked = false;
@@ -3260,12 +3341,8 @@ impl Viewer {
                         if let Some((at, facing, slot)) = l.staging.take() {
                             let g = Vec3::from(at[0].map(|v| v as f32 / 32.0));
                             let g = self.world.floor_below(g.x, g.z, g.y - 600.0).map_or(g, |y| Vec3::new(g.x, y, g.z));
-                            // Co-op: a scene a partner started (a hint) places that partner.
-                            let reader = self.stage_partner.take().and_then(|n| self.coop.as_mut()?.partners.get_mut(n)).map(|q| &mut q.player);
-                            let who = match reader {
-                                Some(q) => q,
-                                None => &mut *player,
-                            };
+                            // Co-op: whoever the scene is with is placed; the others play on.
+                            let who = coop::nth(player, &mut self.coop, l.speaker);
                             who.pos = g;
                             who.vel = [0; 3];
                             who.set_facing(facing[0]);
@@ -3278,30 +3355,14 @@ impl Viewer {
                                 a.play_flat(0x1D);
                             }
                         }
-                        // Co-op: a boss fight started with one player in its arena; the others
-                        // are brought in beside them.
-                        if let Some(lead) = l.arena.take()
-                            && let Some(c) = self.coop.as_mut()
-                        {
-                            if lead == 0 {
-                                let (at, facing) = ts2::coop::beside_somehow(player);
-                                for q in &mut c.partners {
-                                    ts2::coop::put(&mut q.player, at, facing);
-                                    q.placed();
-                                }
-                            } else if let Some(q) = c.partners.get(lead - 1) {
-                                let (at, facing) = ts2::coop::beside_somehow(&q.player);
-                                ts2::coop::put(player, at, facing);
-                                if let Some(oc) = self.orig_cam.as_mut() {
-                                    let d = oc.target_distance;
-                                    *oc = ts2::camera::Camera::new(player);
-                                    oc.target_distance = d;
-                                }
-                            }
-                            println!("co-op: the boss fight brings everyone beside player {}", lead + 1);
-                        }
+                        let speaker = l.speaker;
                         if let Some(cs) = l.cutscene.as_mut() {
-                            let (j, q) = if t == 0 { (std::mem::take(&mut self.talk_jump), std::mem::take(&mut self.talk_square)) } else { (false, false) };
+                            let (j, q) = match self.coop.as_ref().filter(|_| speaker > 0) {
+                                _ if t > 0 => (false, false),
+                                // Co-op: whoever is in it reads it.
+                                Some(c) => (c.pressed.jump, c.pressed.fire),
+                                None => (std::mem::take(&mut self.talk_jump), std::mem::take(&mut self.talk_square)),
+                            };
                             let evs = cs.tick(j, q);
                             for ev in evs {
                                 match ev {
@@ -3315,11 +3376,15 @@ impl Viewer {
                                         if let Some(k) = token {
                                             l.given[k] = true;
                                             if let Some(at) = self.pickups.as_mut().and_then(|pk| pk.reveal_token_animated(k)) {
-                                                l.look_at(at.map(|v| v * 32), player.pos_obj(), 0xB4, 0x10);
+                                                l.actor = Some(l.speaker);
+                                                l.look_at(at.map(|v| v * 32), coop::nth(player, &mut self.coop, speaker).pos_obj(), 0xB4, 0x10);
                                             }
                                         }
                                         // The follow camera picks up behind him again.
-                                        self.orig_cam = Some(ts2::camera::Camera::new(player));
+                                        match self.coop.as_mut().filter(|_| l.speaker > 0).and_then(|c| c.partners.get_mut(l.speaker - 1)) {
+                                            Some(q) => q.placed(),
+                                            None => self.orig_cam = Some(ts2::camera::Camera::new(player)),
+                                        }
                                         break;
                                     }
                                 }
@@ -3340,8 +3405,12 @@ impl Viewer {
                     }
                     for k in l.reveals.drain(..).collect::<Vec<_>>() {
                         if let Some(at) = self.pickups.as_mut().and_then(|pk| pk.reveal_token_animated(k)) {
-                            l.look_at(at.map(|v| v * 32), player.pos_obj(), 0xB4, 0x10);
+                            let to = l.actor.unwrap_or(0);
+                            l.look_at(at.map(|v| v * 32), coop::nth(player, &mut self.coop, to).pos_obj(), 0xB4, 0x10);
                         }
+                    }
+                    if ticks > 0 {
+                        l.actor = None;
                     }
                     if let Some(pk) = self.pickups.as_mut() {
                         for (k, at) in l.token_moves.drain(..) {
@@ -3566,8 +3635,11 @@ impl Viewer {
                     // Health, lives and the shield live on Buzz; pickups add to them.
                     pk.health = player.health.max(0);
                     pk.lives = player.lives;
-                    pk.shield = player.shield;
-                    if player.rocket == 0 {
+                    // (Co-op: the ball rides with whoever took the last one.)
+                    let holder = self.coop.as_ref().map_or(0, |c| c.shield);
+                    pk.shield = coop::nth(player, &mut self.coop, holder).shield;
+                    let shield = (pk.shield - 1).max(0);
+                    if player.rocket == 0 && self.coop.iter().flat_map(|c| &c.partners).all(|q| q.player.rocket == 0) {
                         pk.end_launch();
                     }
                     // Hooks (0x882938) are spent by Buzz and picked up here.
@@ -3584,24 +3656,46 @@ impl Viewer {
                     // Health is each player's own: what a partner picks up heals them.
                     let mut evs: Vec<(Option<usize>, ts2::pickups::Event)> = evs.into_iter().map(|e| (None, e)).collect();
                     if let Some(c) = self.coop.as_mut() {
-                        let mine = pk.health;
+                        let (mine, hooks, discs) = (pk.health, pk.ammo_a, pk.ammo_b);
                         for (n, p) in c.partners.iter_mut().enumerate().filter(|(_, p)| p.player.health >= 0) {
-                            pk.health = p.player.health;
+                            (pk.health, pk.ammo_a, pk.ammo_b) = (p.player.health, p.player.hook_ammo, p.player.disc_ammo);
                             evs.extend(pk.collect_at(p.player.pos.to_array()).into_iter().map(|e| (Some(n), e)));
                             if p.player.dying == 0 {
                                 p.player.health = pk.health;
                             }
+                            // Hooks and discs are whoever's took them.
+                            (p.player.hook_ammo, p.player.disc_ammo) = (pk.ammo_a, pk.ammo_b);
                         }
-                        pk.health = mine;
+                        (pk.health, pk.ammo_a, pk.ammo_b) = (mine, hooks, discs);
+                        // A shield is too, and the ball goes with the last one taken.
+                        let took = evs.iter().rev().find(|(_, e)| matches!(e, ts2::pickups::Event::Collected { kind: ts2::pickups::Kind::Shield, .. })).map(|(n, _)| n.map_or(0, |n| n + 1));
+                        c.shield = took.unwrap_or(holder);
+                        for (n, p) in std::iter::once(&mut *player).chain(c.partners.iter_mut().map(|q| &mut q.player)).enumerate() {
+                            p.shield = if n == c.shield {
+                                pk.shield
+                            } else if n == holder {
+                                shield
+                            } else {
+                                (p.shield - 1).max(0)
+                            };
+                        }
                     }
-                    let speed = (player.vel[0] as f32).hypot(player.vel[2] as f32) as i32;
-                    pk.follow_shield(player.pos_obj(), cam_game.map(|v| (v * 32.0) as i32), player.facing, speed);
+                    let with = self.coop.as_ref().map_or(0, |c| c.shield);
+                    let eye = match with.checked_sub(1).and_then(|n| self.coop.as_ref()?.views.get(n)) {
+                        Some(v) => world_to_game(v.1.pos),
+                        None => cam_game,
+                    };
+                    let p = coop::nth(player, &mut self.coop, with);
+                    let speed = (p.vel[0] as f32).hypot(p.vel[2] as f32) as i32;
+                    pk.follow_shield(p.pos_obj(), eye.map(|v| (v * 32.0) as i32), p.facing, speed);
                     // (Co-op: a player 1 down and waiting to come back stays down.)
                     if player.dying == 0 && !(self.coop.is_some() && player.health < 0) {
                         player.health = pk.health;
                     }
                     player.lives = pk.lives;
-                    player.shield = pk.shield;
+                    if self.coop.is_none() {
+                        player.shield = pk.shield;
+                    }
                     player.hook_ammo = pk.ammo_a;
                     player.disc_ammo = pk.ammo_b;
                     for (who, ev) in evs {
@@ -3625,10 +3719,15 @@ impl Viewer {
                                 // while it runs (or without one) touching does nothing.
                                 if kind == ts2::pickups::Kind::Cutscene {
                                     let id = pk.items.get(index).map(|i| i.id);
-                                    if !self.script.as_mut().zip(id).is_some_and(|(l, id)| l.info(id)) {
+                                    let read = self.script.as_mut().zip(id).is_some_and(|(l, id)| {
+                                        l.actor = Some(who.map_or(0, |n| n + 1));
+                                        let read = l.info(id);
+                                        l.actor = None;
+                                        read
+                                    });
+                                    if !read {
                                         continue;
                                     }
-                                    self.stage_partner = who;
                                 }
                                 println!("picked up {kind:?}: {}", pk.summary());
                                 // Every pickup plays jingle −1 (PICKUP5 with echoes) from where it was.
@@ -3641,12 +3740,14 @@ impl Viewer {
                                     self.jingles.push(Jingle { steps: a.bank.jingle(-1).iter().take(1).copied().collect(), next: 0, timer: 0, pos });
                                 }
                                 // The green power-up (0x4A0F80 case 10): 0x53C824 = 1200.
+                                // (Co-op: whoever took it has it.)
+                                let taker = coop::nth(player, &mut self.coop, who.map_or(0, |n| n + 1));
                                 if kind == ts2::pickups::Kind::Timer {
-                                    player.power = 1200;
+                                    taker.power = 1200;
                                 }
                                 match kind {
-                                    ts2::pickups::Kind::Launch => player.start_rocket(),
-                                    ts2::pickups::Kind::HoverBoots => player.start_hover(),
+                                    ts2::pickups::Kind::Launch => taker.start_rocket(),
+                                    ts2::pickups::Kind::HoverBoots => taker.start_hover(),
                                     _ => {}
                                 }
                                 if kind == ts2::pickups::Kind::Other
@@ -3660,6 +3761,7 @@ impl Viewer {
                                     // 0x4A0F80 case 2: the token sequence (0x830CC4 = 1).
                                     if self.token_seq == 0 {
                                         self.token_seq = 1;
+                                        self.token_who = who.map_or(0, |n| n + 1);
                                     }
                                 }
                             }
@@ -3706,44 +3808,56 @@ impl Viewer {
             let boss_level = self.pickups.as_ref().is_some_and(|p| p.token_ids.is_empty());
             if self.script.as_mut().is_some_and(|l| std::mem::take(&mut l.done)) && self.token_seq == 0 {
                 self.token_seq = 1;
+                // Co-op: player 1, unless they are down.
+                self.token_who = self.coop.iter().flat_map(|c| &c.partners).position(|q| player.health < 0 && q.player.health >= 0).map_or(0, |n| n + 1);
             }
-            for _ in 0..ticks {
+            // Co-op: it is the player's who took the token (`token_who`): their menu, in their view,
+            // and their flight.
+            let who = self.token_who;
+            let mut hero_cam = false;
+            let (hero_view, hero_pressed) = match who.checked_sub(1).and_then(|n| self.coop.as_ref().map(|c| (c.views[n].1, c.pressed))) {
+                Some((v, p)) => (v, Some(p)),
+                None => (self.cam, None),
+            };
+            for t in 0..ticks {
+                let hero = coop::nth(player, &mut self.coop, who);
                 self.exit_tick = matches!(self.token_seq, 3 | 4).then(|| self.exit_tick.map_or(0, |t| t + 1));
                 // 0x4A0F80: in the menu and the victory he turns to face the camera (by a
                 // sixteenth a tick); once he's jumped, the camera keeps looking at him.
-                if let Some(look) = self.script.as_mut().and_then(|l| l.look.as_mut()) {
+                if let Some(look) = self.script.as_mut().filter(|l| l.looker == who).and_then(|l| l.look.as_mut()) {
                     if matches!(self.token_seq, 3 | 9) {
                         let cam_yaw = ts2::boxes::angle12((look.at[0] - look.from[0]) as f32, (look.at[2] - look.from[2]) as f32);
-                        let mut d = (cam_yaw - player.facing - 0x800) & 0xFFF;
+                        let mut d = (cam_yaw - hero.facing - 0x800) & 0xFFF;
                         if d > 0x7FF {
                             d -= 0x1000;
                         }
-                        player.facing = (player.facing + d / 16) & 0xFFF;
-                        player.target = player.facing;
+                        hero.facing = (hero.facing + d / 16) & 0xFFF;
+                        hero.target = hero.facing;
                     } else if self.token_seq == 4 {
-                        let b = player.pos_obj();
+                        let b = hero.pos_obj();
                         look.at = [b[0], b[1] - 0x3000, b[2]];
                     }
                 }
                 match self.token_seq {
                     1 => {
                         // Buzz stops where he is.
-                        player.frozen = true;
-                        player.vel[0] = 0;
-                        player.vel[2] = 0;
+                        hero.frozen = true;
+                        hero.vel[0] = 0;
+                        hero.vel[2] = 0;
                         self.token_seq = 2;
                     }
                     2 => {
-                        if player.on_floor && player.vel[0] == 0 && player.vel[2] == 0 {
+                        if hero.on_floor && hero.vel[0] == 0 && hero.vel[2] == 0 {
                             // 0x402290(1000): the camera close in front of him.
-                            let b = player.pos_obj();
-                            let c = world_to_game(self.cam.pos).map(|v| (v * 32.0) as i32);
+                            let b = hero.pos_obj();
+                            let c = world_to_game(hero_view.pos).map(|v| (v * 32.0) as i32);
                             let a = ts2::boxes::angle12((b[0] - c[0]) as f32, (b[2] - c[2]) as f32);
                             let sin = |x: i32| ((x & 0xFFF) as f32 / 4096.0 * std::f32::consts::TAU).sin() * 16384.0;
                             let at = [b[0], b[1] - 0x3000, b[2]];
                             let from = [at[0] + sin(a - 0x800) as i32, at[1], at[2] + sin(a - 0x400) as i32];
                             if let Some(l) = self.script.as_mut() {
                                 l.look = Some(ts2::script::Look { from, at, ticks: 1000 });
+                                l.looker = who;
                             }
                             self.token_choice = 0;
                             if boss_level {
@@ -3763,7 +3877,11 @@ impl Viewer {
                     }
                     9 => {
                         // "keep on playing / exit level": up / down choose, jump picks.
-                        let nav = std::mem::take(&mut self.menu_nav);
+                        let nav = match hero_pressed {
+                            Some(p) if t == 0 => p.down as i32 - p.up as i32,
+                            Some(_) => 0,
+                            None => std::mem::take(&mut self.menu_nav),
+                        };
                         if nav != 0 {
                             let choice = if nav > 0 { 1 } else { 0 };
                             if choice != self.token_choice {
@@ -3774,7 +3892,11 @@ impl Viewer {
                             }
                         }
                         // The menu holds the camera, so the press arrives as a speech-box press.
-                        if std::mem::take(&mut self.jump_pressed) | std::mem::take(&mut self.talk_jump) {
+                        let picked = match hero_pressed {
+                            Some(p) => p.jump && t == 0,
+                            None => std::mem::take(&mut self.jump_pressed) | std::mem::take(&mut self.talk_jump),
+                        };
+                        if picked {
                             if let Some(a) = self.audio.as_mut() {
                                 a.play_flat(0x3E);
                             }
@@ -3786,12 +3908,12 @@ impl Viewer {
                                 }
                             } else {
                                 self.token_seq = 0;
-                                player.frozen = false;
+                                hero.frozen = false;
                                 if let Some(l) = self.script.as_mut() {
                                     l.look = None;
                                 }
-                                self.jump_blocked = true;
-                                self.orig_cam = Some(ts2::camera::Camera::new(player));
+                                self.jump_blocked |= who == 0;
+                                hero_cam = true;
                             }
                         }
                     }
@@ -3801,7 +3923,7 @@ impl Viewer {
                         // Deviation (owner's request): wings out and away (drawn by
                         // `exit_pose`), not the exe's jump.
                         if self.exit_tick.unwrap_or(0) >= ts2::exit_pose::LAUNCH {
-                            player.fly_off();
+                            hero.fly_off();
                             if let Some(a) = self.audio.as_mut() {
                                 a.play_flat(0x33);
                             }
@@ -3810,7 +3932,7 @@ impl Viewer {
                         }
                     }
                     4 => {
-                        player.fly_off();
+                        hero.fly_off();
                         self.token_timer -= 1;
                         if self.token_timer < 0 && self.front.is_some() {
                             // The level is over (0x52B7DC): the front end takes it from here.
@@ -3823,30 +3945,52 @@ impl Viewer {
                         } else if self.token_timer < 0 {
                             println!("level complete (the original leaves the level here; started on one level, play carries on)");
                             self.token_seq = 0;
-                            player.frozen = false;
+                            hero.frozen = false;
                             if let Some(l) = self.script.as_mut() {
                                 l.look = None;
                             }
-                            self.orig_cam = Some(ts2::camera::Camera::new(player));
+                            hero_cam = true;
                         }
                     }
                     _ => {}
                 }
             }
+            if hero_cam {
+                match who.checked_sub(1).and_then(|n| self.coop.as_mut()?.partners.get_mut(n)) {
+                    Some(q) => q.placed(),
+                    None => self.orig_cam = Some(ts2::camera::Camera::new(player)),
+                }
+            }
             // The scripts have run: a scene's camera as they left it this tick.
-            if let Some(c) = scene_camera(self.script.as_deref()) {
+            if let Some(c) = scene_camera(self.script.as_deref(), 0) {
                 self.cam = c;
+            }
+            // Co-op: the others' scenes in their own views; one who leaves the level takes the
+            // whole window with them.
+            if ticks > 0
+                && let Some(c) = self.coop.as_mut()
+            {
+                for (n, v) in c.views.iter_mut().enumerate() {
+                    if let Some(s) = scene_camera(self.script.as_deref(), n + 1) {
+                        v.1 = s;
+                    }
+                }
+            }
+            if self.exit_tick.is_some()
+                && let Some(c) = self.token_who.checked_sub(1).and_then(|n| self.coop.as_ref()?.views.get(n))
+            {
+                self.cam = c.1;
             }
             // Draw between the last two ticks: the follow and scene cameras only (the free
             // camera, first person and the mouse-orbited camera move per frame already).
             let blend = player.first_person == 0
-                && (self.use_orig_cam || scene_camera(self.script.as_deref()).is_some());
+                && (self.use_orig_cam || scene_camera(self.script.as_deref(), 0).is_some());
             self.interp.alpha = player.tick_fraction();
             // First person drawn between the last two ticks too: the eye follows his body's
             // drawn position (one step a tick judders while moving, against the level and the
             // creatures, which are drawn between ticks), and Buzz's helmet and arms sit there.
             self.interp.fp_eye = None;
-            if player.first_person != 0 && scene_camera(self.script.as_deref()).is_none() {
+            if player.first_person != 0 && scene_camera(self.script.as_deref(), 0).is_none() {
                 let b = self.interp.buzz(player.pos);
                 let e = [b.x, b.y - ts2::look::EYE as f32 / 32.0, b.z];
                 self.cam.pos = game_to_world(e);
@@ -3914,10 +4058,11 @@ impl Viewer {
         self.coop.is_some() && self.player.is_some() && !self.whole_screen()
     }
 
-    /// Co-op (stage 4): what both players watch together takes the whole window, once, from
-    /// player 1's view: the pause menu, cutscenes, and the level's exit, results and game over.
+    /// Co-op (stage 4): what both players watch together takes the whole window, once: the pause
+    /// menu, and the level's exit, results and game over. (A conversation is in the view of
+    /// whoever is in it; the other plays on.)
     fn whole_screen(&self) -> bool {
-        self.pause.is_some() || self.exit_tick.is_some() || self.level_ended || self.out_of_lives || self.script.as_ref().is_some_and(|l| l.cutscene.is_some())
+        self.pause.is_some() || self.exit_tick.is_some() || self.level_ended || self.out_of_lives
     }
 
     /// The aspect ratio of the view being built (one half in split screen).
@@ -3941,6 +4086,7 @@ impl Viewer {
     /// screen `draw` runs it once per view (`view_index`).
     fn build_frame(&mut self) {
         let aspect = self.gfx.as_ref().map_or(1.0, |g| self.view_aspect(g));
+        let inside = self.inside();
         let Some(gfx) = self.gfx.as_mut() else { return };
         // (creature index, position, yaw, animation)
         let mut placed: Vec<(usize, [f32; 3], f32, usize)> =
@@ -4033,7 +4179,7 @@ impl Viewer {
                 _ => placed.extend(self.spawns.iter().map(|&(ci, p)| (ci, p, 0.0, self.creature_anim[ci]))),
             }
         }
-        if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| p.first_person < 3 || p.first_person == 5), self.player_creature) {
+        if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| (p.first_person < 3 || p.first_person == 5 || self.view_index > 0) && !inside[0]), self.player_creature) {
             let yaw = self.interp.facing(p.facing) + MODEL_YAW;
             match (self.anim_preview, p.anim.as_ref().and_then(|a| a.pose())) {
                 // Real move table: base layer + overlay at the frame its frame list gives.
@@ -4083,14 +4229,14 @@ impl Viewer {
                         }
                         // Deviation (mod): the creature in his place (`play_as_batches`).
                         Some(pa) => {
-                            let exit = self.exit_tick.and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
+                            let exit = self.exit_tick.filter(|_| self.token_who == 0).and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
                             let origin = self.interp.buzz(p.pos).to_array();
                             let buzz_pose = || self.interp.player_pose(exit.unwrap_or_else(|| scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay))));
                             play_as_batches(&self.ngn, pa, p, origin, yaw, buzz_pose, &mut batches);
                         }
                         None => {
                             // Deviation (owner's request): the exit's stance and flight.
-                            let exit = self.exit_tick.and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
+                            let exit = self.exit_tick.filter(|_| self.token_who == 0).and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
                             let matrices = self.interp.player_pose(exit.unwrap_or_else(|| scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay))));
                             scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, self.interp.buzz(p.pos).to_array(), yaw, 1.0, &matrices));
                         }
@@ -4105,6 +4251,10 @@ impl Viewer {
             let alpha = self.interp.alpha;
             for (n, q) in co.partners.iter().enumerate() {
                 let p = &q.player;
+                // Not over their own eyes.
+                if (self.view_index == n + 1 && matches!(p.first_person, 3 | 4)) || inside[n + 1] {
+                    continue;
+                }
                 let Some(pose) = p.anim.as_ref().and_then(|a| a.pose()) else { continue };
                 // Blinking while invulnerable after a hit.
                 if p.hurt_timer > 0 && p.hurt_timer < 0x44 && (p.hurt_timer >> 2) & 1 == 1 {
@@ -4121,7 +4271,8 @@ impl Viewer {
                     }
                 }
                 let c = &self.ngn.creatures[ci];
-                let matrices = || scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay));
+                let exit = self.exit_tick.filter(|_| self.token_who == n + 1).and_then(|t| ts2::exit_pose::matrices(&self.anims[ci], c.nodes.len(), t as f32));
+                let matrices = || exit.clone().unwrap_or_else(|| scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay)));
                 let at = if q.before.distance(p.pos) < 256.0 { q.before.lerp(p.pos, alpha) } else { p.pos };
                 let d = ((p.facing - q.facing_before + 0x800) & 0xFFF) - 0x800;
                 let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + MODEL_YAW;
@@ -4132,13 +4283,18 @@ impl Viewer {
             }
         }
         // Deviation (mod): first person with a weapon: the arm and the gun in view.
-        if let (Some(p), Some(pa)) = (self.player.as_ref().filter(|p| p.first_person == 4), self.play_as.as_ref())
+        // (Co-op: whoever's view this is.)
+        let viewer = match self.view_index.checked_sub(1) {
+            None => self.player.as_ref().map(|p| (p, self.play_as.as_ref(), &self.look, self.interp.fp_eye)),
+            Some(n) => self.coop.as_ref().and_then(|c| Some((&c.partners.get(n)?.player, self.partner_looks.get(n)?.as_ref(), c.looks.get(n)?, c.eyes(n, self.interp.alpha)))),
+        };
+        if let Some((p, Some(pa), look, fp_eye)) = viewer.filter(|(p, ..)| p.first_person == 4)
             && let Some(w) = &pa.weapon
         {
-            let eye = self.interp.fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
+            let eye = fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
             let rad = |a: i32| (((a & 0xFFF) + 0x800) & 0xFFF) as f32 / 4096.0 * std::f32::consts::TAU - std::f32::consts::PI;
-            let yaw = rad(self.look.cam_yaw) + MODEL_YAW;
-            let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(self.look.cam_pitch));
+            let yaw = rad(look.cam_yaw) + MODEL_YAW;
+            let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(look.cam_pitch));
             if let Some(c) = &w.view_arm {
                 let ms = vec![Some(arm); c.nodes.len()];
                 scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, eye, yaw, pa.scale, &ms));
@@ -4192,6 +4348,15 @@ impl Viewer {
                     let n = n.to_array().map(|v| (v * 16384.0) as i32);
                     let at = [(d.x * 32.0) as i32, (d.y * 32.0) as i32, (d.z * 32.0) as i32];
                     ts2::shadows::on_floor(&mut list, [at[0], (y * 32.0) as i32, at[2]], 100, at[1], n);
+                }
+                // (Co-op: and under the others.)
+                for q in self.coop.iter().flat_map(|c| &c.partners) {
+                    let p = &q.player;
+                    let d = if q.before.distance(p.pos) < 256.0 { q.before.lerp(p.pos, self.interp.alpha) } else { p.pos };
+                    if let Some((y, _, _, n)) = self.world.floor_below_full(d.x, d.z, d.y - 16.0) {
+                        let n = n.to_array().map(|v| (v * 16384.0) as i32);
+                        ts2::shadows::on_floor(&mut list, [(d.x * 32.0) as i32, (y * 32.0) as i32, (d.z * 32.0) as i32], 100, (d.y * 32.0) as i32, n);
+                    }
                 }
                 if let Some(cr) = self.creatures.as_ref() {
                     cr.shadows(&self.world, &mut list);
@@ -4321,7 +4486,18 @@ impl Viewer {
                 for (k, line) in self.console.text().iter().rev().enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0xC4 - 12 * k as i32, line, [0x80; 3]);
                 }
-                if let Some(c) = self.script.as_ref().and_then(|l| l.cutscene.as_ref()) {
+                // Co-op (deviation): "hold … to warp", low in the view of whoever could; not over
+                // a scene or a menu of theirs.
+                let engaged = scene_camera(self.script.as_deref(), self.view_index).is_some() || (self.token_seq != 0 && self.token_who == self.view_index);
+                if let (Some([w, h]), Some(lines), false) = (self.view_fraction, self.coop.as_ref().and_then(|c| c.prompt(self.view_index)), engaged) {
+                    let mut own = Vec::new();
+                    for (k, line) in lines.iter().enumerate() {
+                        ts2::pause::text(&mut own, &self.hud_sprites, 0xC2 + 12 * k as i32, line, [0x80, 0x80, 0]);
+                    }
+                    ts2::hud::fit_middle(&mut own, w, h, 0.75);
+                    q.extend(own);
+                }
+                if let Some(c) = self.script.as_ref().filter(|l| l.speaker == self.view_index).and_then(|l| l.cutscene.as_ref()) {
                     q.extend(c.dialog.quads());
                 }
                 if self.view_index == 0 {
@@ -4365,7 +4541,7 @@ impl Viewer {
                         b.blend = scene::Blend::Additive;
                     }
                 }
-                if self.token_seq == 9 {
+                if self.token_seq == 9 && self.token_who == self.view_index {
                     // 0x49FD40's token menu: the box, the title, the two choices (the chosen one
                     // pulsing) and the hint.
                     let pulse = {
@@ -4489,6 +4665,7 @@ impl Viewer {
                 })
                 .collect();
             let mut c = coop::Coop::new(partners);
+            c.looks.iter_mut().for_each(|l| l.hooks.clone_from(&self.look.hooks));
             // Player 2's controller, if they claimed one at the character select.
             if let Some(f) = self.front.as_ref() {
                 c.p2_pad = f.devices[1].checked_sub(ts2::coop::controller(0)).map(usize::from);
@@ -5191,7 +5368,45 @@ impl Viewer {
             {
                 self.cam = c;
             }
+            // Helmets and arms are in their player's view only: the level's own set is player
+            // 1's, and another player's stand in for it while their view is built.
+            let model = ts2::look::MODEL.map(|id| (id as u16, self.specials.objects.get(&(id as u16)).cloned(), self.interp.specials_prev.get(&(id as u16)).copied()));
+            if v > 0 {
+                ts2::look::MODEL.iter().for_each(|&id| self.specials.set_scale(id, [0; 3]));
+                if scene_camera(self.script.as_deref(), v).is_none()
+                    && let Some((c, e)) = self.coop.as_ref().and_then(|c| Some((c, c.eyes(v - 1, self.interp.alpha)?)))
+                {
+                    self.cam.pos = game_to_world(e);
+                    for (id, s) in &c.arms[v - 1] {
+                        let mut s = s.clone();
+                        s.pos = e;
+                        self.specials.objects.insert(*id, s);
+                        self.interp.specials_prev.insert(*id, e);
+                    }
+                }
+            }
+            // So are the target's marker and the dot where the view meets something.
+            let looks = std::iter::once(&self.look).chain(self.coop.iter().flat_map(|c| &c.looks));
+            let hidden: Vec<(usize, i32)> = looks
+                .enumerate()
+                .filter(|(k, _)| *k != v)
+                .flat_map(|(_, l)| l.sights())
+                .flatten()
+                .filter(|&k| matches!(self.particles.slots[k].typ, 8 | 0x30))
+                .map(|k| (k, self.particles.slots[k].life))
+                .collect();
+            hidden.iter().for_each(|&(k, _)| self.particles.slots[k].life = 0);
             self.build_frame();
+            hidden.into_iter().for_each(|(k, life)| self.particles.slots[k].life = life);
+            for (id, s, prev) in model {
+                if let Some(s) = s {
+                    self.specials.objects.insert(id, s);
+                }
+                match prev {
+                    Some(p) => self.interp.specials_prev.insert(id, p),
+                    None => self.interp.specials_prev.remove(&id),
+                };
+            }
             let Some(u) = self.view_uniforms(r[2] as f32 / r[3].max(1) as f32) else { break };
             if let Some(g) = self.gfx.as_mut() {
                 g.render_into(&target, &u, Some(r), v == 0);
@@ -6905,7 +7120,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         // Kept in display.txt (the graphics page or the character select), so it lasts across
         // scene changes; `--split` overrides it for the run.
         split_horizontal: !display().split_side,
-        stage_partner: None,
+        token_who: 0,
         isolate: None,
         level_ended: false,
     };
@@ -7407,11 +7622,9 @@ mod front_tests {
     }
 
     /// Co-op (level 1): player 2 reaching the Tin Man starts his fight with player 1 far
-    /// away, and player 1 ends up in the arena beside them. (The talk itself brings player 1
-    /// over; this passed before the stage 4 fixes too, so it guards the route rather than
-    /// proving the owner's report, which wasn't reproduced.)
+    /// away, and player 1 stays where he is.
     #[test]
-    fn player_two_starts_the_tin_man_fight_and_player_one_is_brought_in() {
+    fn player_two_starts_the_tin_man_fight_and_player_one_plays_on() {
         let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
         SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
         let path = ts2::campaign::level(1).unwrap().path(&game);
@@ -7447,10 +7660,8 @@ mod front_tests {
         q.placed();
         let mut state = 0;
         for f in 0..3600 {
-            // Player 1 presses jump now and then, to read the talk through.
-            if f % 20 == 0 {
-                v.talk_jump = true;
-            }
+            // Player 2 presses jump now and then, to read the talk through.
+            v.coop_key(KeyCode::Numpad0, f % 20 < 5);
             v.update(1.0 / 60.0);
             state = v.creatures.as_ref().unwrap().boss.state;
             if state == 2 {
@@ -7458,8 +7669,8 @@ mod front_tests {
             }
         }
         assert_eq!(state, 2, "the fight started");
-        let (p1, p2) = (v.player.as_ref().unwrap().pos, v.coop.as_ref().unwrap().partners[0].player.pos);
-        assert!(p1.distance(p2) < 20.0, "player 1 was brought in: {p1:?} and {p2:?}");
+        let p1 = v.player.as_ref().unwrap().pos;
+        assert!(p1.distance(far) < 200.0, "player 1 is left where he was: {p1:?}, not {far:?}");
     }
 
     /// Level 1 with two players, player 2 stood on a floor well away from player 1.

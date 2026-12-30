@@ -299,6 +299,13 @@ pub struct Creatures {
     /// Co-op: a routine's hurt that landed on another player (angle, mode, where that player
     /// was): the viewer gives it to them, not to player 1.
     pub partner_hurts: Vec<(i32, u32, [i32; 3])>,
+    /// Co-op: a player is in a conversation (`script::touched`).
+    pub engaged: bool,
+    /// Co-op: what `focus_all` asked for, for the others.
+    pub shared_focus: Option<[i32; 3]>,
+    /// Co-op: whose `contact` runs (0: player 1), and who last touched each slot.
+    pub toucher: usize,
+    pub touchers: Vec<usize>,
     /// Co-op: a boss's camera focus (`Boss::focus`) meant for another player (where the boss
     /// is, where that player was), for that player's camera instead of player 1's.
     pub partner_focus: Option<([i32; 3], [i32; 3])>,
@@ -449,6 +456,10 @@ impl Creatures {
             clock: 0,
             hurts: Vec::new(),
             partner_hurts: Vec::new(),
+            engaged: false,
+            shared_focus: None,
+            toucher: 0,
+            touchers: Vec::new(),
             partner_focus: None,
             first: [0; 3],
             ribbons: Vec::new(),
@@ -815,6 +826,12 @@ impl Creatures {
         } else {
             self.partner_focus = Some((at, self.buzz));
         }
+    }
+
+    /// A level's boss holds every player's camera on itself (its arena is the level).
+    pub fn focus_all(&mut self, at: [i32; 3]) {
+        self.boss.focus = Some(at);
+        self.shared_focus = Some(at);
     }
 
     /// A routine hurts the player it is after (`buzz`): player 1, or in co-op whoever that is.
@@ -2238,6 +2255,8 @@ impl Creatures {
                 1
             };
             self.slots[i].flags |= 0x200;
+            self.touchers.resize(self.slots.len(), 0);
+            self.touchers[i] = self.toucher;
             self.hit(i, (angle + 0x800) & 0xFFF, k);
             player.hurt(angle, mode);
         }

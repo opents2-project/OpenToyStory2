@@ -5,7 +5,7 @@ use crate::{
     boxes::{Boxes, angle12},
     creatures::{Creatures, ParticleRequest},
     game::{Player, World},
-    script::{Common, Script, near, sin_table},
+    script::{Common, Script, near, sin_table, Crew},
     specials::Specials,
 };
 
@@ -91,8 +91,10 @@ impl Level15 {
             }
         }
     }
-    fn fight(&mut self, cr: &mut Creatures, player: &Player) {
+    fn fight(&mut self, cr: &mut Creatures, crew: Crew) {
         for k in 0..3 {
+            // (Co-op: each deals with whoever is nearest to him.)
+            let player = crew.near(cr.slots[k].pos);
             if self.phase[k] != 2 {
                 continue;
             }
@@ -289,7 +291,11 @@ impl Script for Level15 {
         if !std::mem::replace(&mut self.initialized, true) {
             self.setup(cr);
         }
-        if self.intro == 0 && player.pos_obj()[0] < -0x16BD9 {
+        let mates = std::mem::take(&mut self.mates);
+        let crew = Crew { player, mates: &mates };
+        if let (0, Some(lead)) = (self.intro, crew.index(|p| p.pos_obj()[0] < -0x16BD9)) {
+            let player = crew.nth(lead);
+            self.actor = Some(lead);
             self.intro = 80;
             let at = self.platform;
             self.look_at(at, player.pos_obj(), 480, 56);
@@ -348,7 +354,7 @@ impl Script for Level15 {
             }
         }
         if self.phase.iter().any(|&s| s > 0) {
-            self.fight(cr, player);
+            self.fight(cr, crew);
             self.sounds.push((0xA8, [0; 3]));
         }
         if self.defeated == 3 && self.ending == 0 {
@@ -385,6 +391,7 @@ impl Script for Level15 {
                 self.ending = 3;
             }
         }
+        self.mates = mates;
     }
 }
 

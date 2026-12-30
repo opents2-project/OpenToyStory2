@@ -25,7 +25,7 @@ use crate::creatures::{Creatures, ParticleRequest};
 use crate::formats::exe::Exe;
 use crate::formats::leveldat::PointList;
 use crate::game::{JumpPhase, Player, Sound, World};
-use crate::script::{touched, Common, Script, Tilt};
+use crate::script::{touched, Common, Crew, Script, Team, Tilt};
 use crate::specials::Specials;
 use glam::Vec3;
 
@@ -245,15 +245,14 @@ impl Level5 {
     /// 0x41E880: balloon `k`. It grows, rises to bob about y −0x1D714, and with the fan on is
     /// blown along −x until it bursts, dropping Buzz if he's on its string. He can catch the
     /// string once it's up, if he has stood on something since he last did.
-    fn balloon(&mut self, specials: &mut Specials, player: &mut Player, k: usize) {
+    fn balloon(&mut self, specials: &mut Specials, team: &mut Team, k: usize) {
         let blown = self.fan.on;
         let b = &mut self.balloons[k];
         let ids = [[0xC, 0xD], [0x12, 0x13]][k];
-        if player.coyote != 0 {
-            player.set_pole_kind(k, 0);
-        }
+        // (Co-op: each has their own strings to catch, on the one balloon.)
+        team.all().filter(|p| p.coyote != 0).for_each(|p| p.set_pole_kind(k, 0));
         if b.age == 0 {
-            player.set_pole_kind(k, 3);
+            team.all().for_each(|p| p.set_pole_kind(k, 3));
             return;
         }
         if b.age < 0 {
@@ -261,8 +260,10 @@ impl Level5 {
             for id in ids {
                 specials.set_scale(id, [0; 3]);
             }
-            player.set_pole_kind(k, 3);
-            player.drop_pole(k);
+            team.all().for_each(|p| {
+                p.set_pole_kind(k, 3);
+                p.drop_pole(k);
+            });
             return;
         }
         let wide = 0x1000 + crate::script::sin_table(b.age * 3) / 0x100;
@@ -270,7 +271,7 @@ impl Level5 {
         let tall = b.age.min(0x1000);
         let mut size = [tall * wide / 0x1000, tall, tall * wide / 0x1000];
         if b.age < 0x1000 || b.pos[1] > -0xECB4 {
-            player.set_pole_kind(k, 3);
+            team.all().for_each(|p| p.set_pole_kind(k, 3));
         }
         if b.age >= 0x1000 {
             b.vel[1] = if b.pos[1] > -0x1D714 { (b.vel[1] - 0x10).max(-0x200) } else { (b.vel[1] + 0x10).min(0x200) };
@@ -293,11 +294,13 @@ impl Level5 {
         if b.age < 0 {
             self.sounds.push((0xB, at));
         }
-        if player.climb > 0 && player.pole_held() == Some(k) {
-            player.set_pole_kind(k, 3);
-        }
-        if let Some(p) = player.pole(k) {
-            player.carry_pole(k, [at[0], at[1] + p.length, at[2]]);
+        for player in team.all() {
+            if player.climb > 0 && player.pole_held() == Some(k) {
+                player.set_pole_kind(k, 3);
+            }
+            if let Some(p) = player.pole(k) {
+                player.carry_pole(k, [at[0], at[1] + p.length, at[2]]);
+            }
         }
     }
 
@@ -361,13 +364,16 @@ impl Level5 {
     /// The clown (0x52F8E8 = `cr.boss.state`): in room 2, Buzz on the ground starts it (list
     /// 0xD); after it the clown's fight script runs (behaviour + 0x1C, facing freed); its bar
     /// shows in room 2; once it's gone, token 4.
-    fn clown(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+    fn clown(&mut self, world: &World, crew: Crew, cr: &mut Creatures) {
+        let here = |p: &Player| world.room_at(p.pos) == Some(2);
         let alive = cr.slots.get(CLOWN.0).is_some_and(|c| c.id != 0 && c.health > 0);
         let near_by = cr.boss_in_reach(CLOWN.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
-                if player.on_floor && room == Some(2) && alive {
+                let lead = crew.index(|p| p.on_floor && here(p));
+                if lead.is_some() && self.cutscene.is_none() && alive {
+                    self.actor = lead;
                     b.state = 1;
                     b.last = cr.slots[CLOWN.0].health;
                     self.talk(CLOWN.0, CLOWN.1, CLOWN_TEXT, None, None);
@@ -387,7 +393,7 @@ impl Level5 {
                     self.boss_bar = Some(0);
                 } else {
                     self.boss_bar = Some(cr.slots[CLOWN.0].health * 0x36 / 0x14);
-                    self.boss_hud = near_by && room == Some(2);
+                    self.boss_hud = near_by && crew.any(here);
                 }
             }
             3..0x78 => b.state += 1,
@@ -452,7 +458,10 @@ impl std::ops::DerefMut for Level5 {
 impl Script for Level5 {
     fn step(&mut self, world: &World, specials: &mut Specials, player: &mut Player, boxes: &Boxes) {
         self.clock = self.clock.wrapping_add(1);
-        self.gate(world, specials, player, boxes);
+        let mut mates = std::mem::take(&mut self.mates);
+        let mut team = Team { player, mates: &mut mates };
+        self.gate(world, specials, team.nth(boxes.pusher()), boxes);
+        let player = &mut *team.player;
         self.common.rain_splash(world, false, (player.water.0 == 1).then_some(player.water.1));
         // 0x41E880: the river (texture 5).
         let oy = (self.common.clock & 0x3F) as i32;
@@ -467,32 +476,31 @@ impl Script for Level5 {
             world.clear_motion();
         }
         // Only climbing onto one holds its pair still (0x559E80), as on level 4.
-        let climbing = player.mantle_mover;
         for pair in [[0, 1], [2, 3], [4, 5], [6, 7]] {
-            if pair.iter().any(|&k| climbing == Some(GLIDES[k].0)) {
+            if pair.iter().any(|&k| team.crew().any(|p| p.mantle_mover == Some(GLIDES[k].0))) {
                 continue;
             }
             for k in pair {
                 self.glide(world, specials, k);
             }
         }
-        self.saws[0].step(world, specials, player, 2, 4, 0, 2, -0x1C0, 0x1C0, 1);
-        self.saws[1].step(world, specials, player, 1, 6, 0, 2, -0x1C0, 0x1C0, 1);
+        self.saws[0].step(world, specials, team.player, team.mates, 2, 4, 0, 2, -0x1C0, 0x1C0, 1);
+        self.saws[1].step(world, specials, team.player, team.mates, 1, 6, 0, 2, -0x1C0, 0x1C0, 1);
         if let Some(a) = specials.angles(4) {
             specials.turn_from_own(5, a);
         }
         if let Some(a) = specials.angles(6) {
             specials.turn_from_own(7, a);
         }
-        self.fan(world, specials, player);
+        self.fan(world, specials, team.who(|p| p.on_floor && p.stomp != 0 && p.floor_mover.is_some_and(|(m, n)| m == 4 && n.y < -0.75)));
         for k in 0..2 {
-            self.balloon(specials, player, k);
+            self.balloon(specials, &mut team, k);
         }
         // The trampoline (mover 3), as level 1's.
-        if player.on_floor
-            && let Some((3, n)) = player.floor_mover
-            && n.y < -0.75
-        {
+        for (_, player) in team.up() {
+            if !(player.on_floor && player.floor_mover.is_some_and(|(m, n)| m == 3 && n.y < -0.75)) {
+                continue;
+            }
             self.put_out.push((1, 1));
             let vy = if player.stomp != 0 {
                 player.stomp = 0;
@@ -503,8 +511,8 @@ impl Script for Level5 {
             player.start_jump(vy, JumpPhase::Released);
             player.sounds.push(Sound { id: 0x1C, voice: false });
         }
-        let z = player.pos_obj()[2];
-        player.water = (1, if z > 0xF329F { 0x70000 } else { 0x10000 });
+        team.all().for_each(|p| p.water = (1, if p.pos_obj()[2] > 0xF329F { 0x70000 } else { 0x10000 }));
+        self.mates = mates;
     }
 
     fn step_creatures(
@@ -517,8 +525,9 @@ impl Script for Level5 {
     ) {
         self.sparks();
         self.boss_hud = false;
-        let room = world.room_at(player.pos);
-        self.clown(room, player, cr);
+        let mates = std::mem::take(&mut self.mates);
+        self.clown(world, Crew { player, mates: &mates }, cr);
+        self.mates = mates;
         self.hamm(cr, HAMM.0, HAMM.1, None, 0, coins);
         self.hint_character(cr, HINT.0, HINT.1);
         if touched(cr, FINDER.0) && cr.sheep >= 0 {

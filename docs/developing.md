@@ -38,7 +38,7 @@ OpenToyStory2 is a clean-room reimplementation of the 1999 PC game *Toy Story 2:
 
 **Separate custom levels** (Dec 2026) are built in all three planned stages, with moving objects. The owner has built a level with Blender and played it; a full hand test is still to come. Released in 0.3.0. See [Custom levels progress](#custom-levels-progress).
 
-**Local co-op** (Dec 2026) is playable but **not signed off**: the engine, split screen, character select and shared rules are in, and level 1 has its first player-2 hooks. Released in 0.3.0 as a beta. See [Co-op progress](#co-op-progress): "Where it stands" has the hand test and the known gaps, and its rules apply before changing Buzz, creatures, pickups or level scripts.
+**Local co-op** (Dec 2026) is playable but **not signed off**: the engine, split screen, character select and shared rules are in, and every level's script now plays for either player (30 Dec 2026, tested by code). Released in 0.3.0 as a beta. See [Co-op progress](#co-op-progress): "Where it stands" has the hand test and the known gaps, and its rules apply before changing Buzz, creatures, pickups or level scripts.
 
 **Controller support** (Dec 2026) is built and tested with a simulated controller, through `gilrs`. **No physical controller has been tried** (the owner has none), so still unverified: Xbox and PlayStation pads, plugging one in mid-game, how the camera speed and dead zone feel. There is no rumble, and the skateboard mod has no controller button. The controls are in README.md.
 
@@ -397,39 +397,39 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 **Where it stands (19 Dec 2026):** playable, but **not signed off**. Released in 0.3.0, labelled as a beta.
 
 - **Works and owner-tested:** the co-op menu entry and character select (Buzz, or Woody from the play-as-woody mod); split screen, one view above the other by default ("horizontal") or side by side ("vertical"), switchable from the character select, the pause menu's camera mode and the graphics page; a HUD per view; player 2 on keys (arrows, Numpad0–3, rebindable in `coop-keys.txt`); each player's sounds heard from their own camera; one field-of-view bar for both views; shared coins and collectables; one shared pool of lives with respawn beside the partner; warp to partner (hold G / Numpad3 / View); the trampoline in level 1 for player 2.
-- **Tested by code only, waiting for the owner's hand test:** everything in the two fix records of 8 and 19 Dec below.
+- **Tested by code only, waiting for the owner's hand test:** everything in the fix records of 8, 19 and 30 Dec below.
 - **Hand test before signing off** (build with `cargo build --release --target-dir target/claude`, start `target/claude/release/opents2.exe`, pick "co op"):
   1. Player 2 takes a hit from an enemy, an enemy's shot and level 1's drill bits: only their own health goes down.
   2. Player 2 beats an enemy well away from player 1 and picks up the coin.
   3. Each player dies in turn and comes back beside the other, for a life from the shared pool. While one is down, enemies go for the other.
-  4. The Tin Man fight, started by player 2 and with player 1 walking off.
+  4. The Tin Man fight, started by player 2 while player 1 is elsewhere; player 1 then warps in.
   5. The sofa spring for player 2, and a hint read by player 2.
   6. Pause, the end of the level and the results in split screen.
   7. A Woody partner's look, and a real controller.
 - **Known gaps, in the order to take them:**
-  1. Level 1's other player-2 hooks: the shelf plank, the see-saw and the lift.
-  2. Shared counters drawn once across the top, and speech boxes and course text across both views (today both views show them).
-  3. Player 2 on the options' controls page (today only `coop-keys.txt`).
-  4. Every other level's co-op hook (triggers, hazards, races and bosses seeing player 2), one level at a time after the owner signs it off. The level scripts' own hazards in levels 11 and 14 still check player 1 only.
+  1. Shared counters drawn once across the top. A speech box is in its player's view only, squeezed to the view's shape with the split horizontal.
+  2. Player 2 on the options' controls page (today only `coop-keys.txt`).
+  3. The level creator's courses, goals and triggers still see player 1 only (moving pieces carry both).
+  4. The lap counter shows the leading player's laps in both views.
 - **Never verified:** real controllers (the owner has none), and how a Woody partner looks (checked by load logs and tests only, by the owner's rule).
 
 The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz or a character from an installed play-as mod, with shared collectables, pause, exits and results. Online play comes later. The design that was agreed:
 
 - **Additive design.** Player 1 is still `Viewer.player` and runs exactly the single-player code. Players 2+ are `ts2::coop::Partner`s in `Viewer.coop` (`src/coop.rs` for game state, `src/bin/ts2-viewer/coop.rs` for their keys). In single-player `coop` is `None`, and co-op code runs only inside `if let Some(..) = self.coop` blocks.
 - **Lives and health:** health per player, one shared pool of lives. A player who dies respawns beside their partner after about 2 s, once the partner is on solid ground. If the pool is empty they stay out until the partner picks up an extra life, or the level ends. It's game over when both players are down.
-- **Distance:** players roam freely. "Warp to partner" (hold for 1 s) works when the partner is on solid ground and not in a race or boss fight. Script teleports, cutscenes and boss arenas locking bring both players.
-- **Levels:** creatures target the nearest player, and contact checks every player. "Reach X", talking to a character, races, challenge counts and timers count for either player, with timers shared. Bosses keep their health and aim each attack at the nearest player; the arena pulls in the other player. Character NPCs (Jesse in Al's Penthouse, Woody) stay in their levels.
+- **Distance:** players roam freely. "Warp to partner" (hold for 1 s) works when the partner is on solid ground; in a boss fight only towards the boss. A conversation, hint, camera scene, token menu or boss fight belongs to the player who set it off: the other plays on where they are (the owner's rule, 30 Dec 2026; before that, arenas and scenes were to bring both).
+- **Levels:** creatures target the nearest player, and contact checks every player. "Reach X", talking to a character, races, challenge counts and timers count for either player, with timers shared. Bosses keep their health and aim each attack at the nearest player; the other player is left where they are and can warp in. Character NPCs (Jesse in Al's Penthouse, Woody) stay in their levels.
 - **Controls:** player 1 has the keyboard and mouse plus a controller. Player 2 has a second set of keys (arrows and numpad for now, remappable in stage 2) or a controller, claimed with a button press at character select.
 - **Saves:** the normal slots in the original's format, with whatever either player collects going into the chosen slot. Character choices go in `coop.txt` beside the saves.
 - **Split:** one view above the other by default ("horizontal"), side by side ("vertical") as an option. Each view shows its own health, charge meters and crosshair. The shared counters (lives, coins, tokens, challenge, boss bar) are drawn once across the top (not done yet: both views show them).
 - **Voice (clarified by the owner, 6 Dec 2026):** only player 2's voice lines are cut. Player 1's play as before (a play-as with `voice = false` stays silent). Player 2's sound effects (jumps, firing and so on) play from where they are. Level dialogue and cutscenes play as normal.
 - **Characters (scope settled 6 Dec 2026):** Buzz and Woody only. Woody comes from the play-as-woody mod; other play-as mods (Tin Man, Zurg) are left out of co-op by `COOP_CHARACTERS` in ts2-viewer.rs. No character content is built in: no new characters are made and no recoloured or edited models are made or shipped. A character comes only from a mod and the player's own game files.
-- **Levels and sign-off:** stages 1–3 and the generic rules in stage 4 don't touch the level scripts. Each level's co-op behaviour (its triggers, races and boss seeing player 2) is added only after the owner signs that level off.
+- **Levels and sign-off:** stages 1–3 and the generic rules in stage 4 don't touch the level scripts. Each level's co-op behaviour (its triggers, races and boss seeing player 2) was to wait for the owner's sign-off of that level; the owner asked for all 15 at once on 30 Dec 2026.
 
 **Rules for anyone changing the game:**
 
 1. A fix to Buzz (`game.rs`), creatures or pickups applies to every player as it is. Don't add co-op special cases to it.
-2. Level scripts see player 1 in `Script::step`. Parts of a level that act on whoever touches them get a co-op hook in that level's `Script::step_partner` (run on each partner after each of their ticks; level 1 has the trampoline and the spring), and `Common::partners` gives scripts the partners' positions. Add a level's hooks only after the owner signs that level off.
+2. A level script gets player 1 as `player` and the others in `self.mates` (lent for the tick by `coop::with_mates`). Anything that asks where Buzz is asks the `Team` (in `step`) or the `Crew` (in `step_creatures`) instead: `any`, `index`, `near`, `all`, `nth`. Set `actor` to the player who set a scene off, which makes it theirs (`speaker`, `looker`). Hurt a partner through `mate_hurts`; a mover that turns whoever stands on it calls `World::carries`. In single-player there are no mates, and the script must behave exactly as before.
 3. Every change to gameplay must leave the single-player replay digests unchanged, unless it changes behaviour on purpose. See [Replay digests](#replay-digests). A deliberate change means a new baseline, noted in the commit.
 4. Recordings without a `players` header line are single-player and read as they always did. Co-op recordings have `players 2` in the header and `pN down/up Key` lines for players after the first.
 
@@ -519,6 +519,18 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
 - **A down player** is left alone by creatures and shots (`creatures::nearest_up`), and a down player 1 no longer collects pickups where he lies.
 - **Now tested in a level:** either player coming back after a death, staying down with no lives left, and pausing stopping both players and filling the window.
 - **Checks:** `cargo test --release --workspace` with `TS2_GAME_DIR` set: 429 passed, 0 failed, 1 ignored. The new viewer tests failed before the fixes (except the pause test, which is a guard). The homing, camera-distance and targeting rules have unit tests. The 18 single-player digests match the stage 1 baseline. Not hand-tested.
+
+**All 15 levels for either player (30 Dec 2026).** The owner's brief: both players can play through the levels on their own, collectables stay shared, and one player's hint or scene doesn't take over the other's screen.
+- **Scripts:** every level's switches, lifts, springs, hazards, races, challenges and bosses work for whichever player is there (rule 2 above). Races keep each player's own checkpoints and laps, and are called off only when nobody is still in them.
+- **Scenes** are their player's alone: text, camera, controls and the token menu. One conversation runs at a time; a character walked up to meanwhile says nothing until it is over (`script::touched`), so no token or thank-you is lost.
+- **Bosses** start for whoever arrives and don't bring the other player (`Common::arena` is gone).
+- **Physics:** a throw lifts player 2 exactly as high as player 1 (they lost a tick, about 5%), and only the movers that turn player 1 turn player 2.
+- **Warp prompt:** each view says "hold … to warp to player n" for 5 s when the two get far apart (`coop::APART`), and "… to join player n!" all through a boss fight that player could join (`WarpPrompt`).
+- **A race or challenge won by one player is over for both** (the owner's rule); tests cover levels 1, 2, 4, 5, 7, 8, 10, 11, 13 and 14, which are all that have one.
+- **Player 1 in first person** is drawn as Buzz in player 2's view (it was the loose helmet and arms).
+- **First person for player 2:** the same view, aiming, targets and grappling hook, with Numpad4 (L1) and Numpad6 (R1), rows nine and ten of `coop-keys.txt`. Each partner has their own `look::FirstPerson` (`Coop::looks`, run by `Coop::look`), which exists only in co-op; single-player runs the code it always did. The level has one helmet and pair of arms, so a partner's are kept in `Coop::arms` and swapped in while their view is built; the aiming dot and the target's marker show only to whoever is aiming. Hooks now belong to whoever picked them up, as discs do. A play-as character without the laser stays out of it, as in single-player.
+- **Presses on fast screens:** a press of player 2's in a frame that ran no game tick (more than 60 frames a second) was lost; it now waits for the next tick.
+- **Checks:** `coop_tests.rs` plays each thing twice, once with each player, and compares: moving things and surfaces, creatures and conversations, boxes and poles, pickups, bosses, shots, the token menu, the car races of levels 1 and 2, a second conversation, warping into a boss fight, first person in every level, and a throw at the hook points that could be locked on from nearby (14, in levels 5 and 10). The random routes of level 4's cranes and lifts are left out of the comparison, and nothing was in reach to shoot in the shooting test on campaign levels 3 and 12. `cargo test --release --workspace` with `TS2_GAME_DIR` set: 520 passed, 0 failed, 1 ignored (the disc-image test). A scripted single-player tour of all 15 levels matches the build before the change tick for tick. Player 2 reading Rex's hint, and player 2 (and both at once) in first person, were checked by eye in level 1. Not hand-tested, and no level was played through in co-op.
 
 **Resume:** the hand test in "Where it stands" above, then its known gaps, in order.
 

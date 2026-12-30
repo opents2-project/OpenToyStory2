@@ -50,6 +50,8 @@ pub struct Boxes {
     /// 1-based index of the box being pushed (0x53C648), its offset from Buzz and the push
     /// direction (0x53C81C/0x53C820/0x53C624).
     pushing: Cell<usize>,
+    /// Co-op (deviation): who pushes it (0: player 1). One box is pushed at a time.
+    pusher: usize,
     /// Box spots (list 58 group 0) to put out, for the caller.
     pub put_out: Vec<usize>,
     /// Ticks since the box being pushed last moved.
@@ -86,7 +88,7 @@ impl Boxes {
 
     pub fn new(level: usize, lists: &[PointList], exe: Option<&Exe>, world: &World, specials: &mut Specials) -> Boxes {
         let paths = lists.iter().filter(|l| l.kind >= 0 && l.kind < 0x3F).map(|l| (l.kind, l.points.clone())).collect();
-        let mut b = Boxes { boxes: Vec::new(), paths, pushing: Cell::new(0), offset: [0; 2], push_angle: 0, voice_timer: 0, put_out: Vec::new(), still: u8::MAX };
+        let mut b = Boxes { boxes: Vec::new(), paths, pushing: Cell::new(0), pusher: 0, offset: [0; 2], push_angle: 0, voice_timer: 0, put_out: Vec::new(), still: u8::MAX };
         let (Some(exe), Some(mut va)) = (exe, box_list(level)) else { return b };
         while let Ok(t) = exe.at(va, 6) {
             let w = |k: usize| i16::from_le_bytes([t[2 * k], t[2 * k + 1]]);
@@ -148,8 +150,37 @@ impl Boxes {
     /// 0x433700, inside Buzz's tick just before he moves.
     pub fn tick(&mut self, player: &mut Player, world: &World, specials: &mut Specials) {
         self.voice_timer = (self.voice_timer - 1).max(0);
+        if self.pushing.get() != 0 && self.pusher != 0 {
+            // Co-op: another player is pushing (`tick_other`).
+            player.pushing = false;
+            self.fall(player, world, specials);
+            return;
+        }
+        self.pusher = 0;
+        self.push_tick(player, world, specials, true);
+    }
+
+    /// Co-op (deviation): another player's (`n`: 1 on) pushing, inside their own tick just before
+    /// they move. What falls does so in player 1's.
+    pub fn tick_other(&mut self, n: usize, player: &mut Player, world: &World, specials: &mut Specials) {
+        if self.pushing.get() != 0 && self.pusher != n {
+            player.pushing = false;
+            return;
+        }
+        let was = std::mem::replace(&mut self.pusher, n);
+        self.push_tick(player, world, specials, false);
+        if self.pushing.get() == 0 {
+            self.pusher = was;
+        }
+    }
+
+    fn push_tick(&mut self, player: &mut Player, world: &World, specials: &mut Specials, falls: bool) {
         let before = self.pushing.get().checked_sub(1).and_then(|k| self.boxes.get(k)).map(|b| b.pos);
-        self.tick_inner(player, world, specials);
+        self.pick(player);
+        if falls {
+            self.fall(player, world, specials);
+        }
+        self.shove(player, world, specials);
         // The push animation only while the box really moves (or did a moment ago, across a
         // segment change): against a side it can't go, Buzz just leans on it.
         let after = self.pushing.get().checked_sub(1).and_then(|k| self.boxes.get(k)).map(|b| b.pos);
@@ -157,7 +188,7 @@ impl Boxes {
         player.pushing = self.pushing.get() != 0 && self.still < 6;
     }
 
-    fn tick_inner(&mut self, player: &mut Player, world: &World, specials: &mut Specials) {
+    fn pick(&mut self, player: &mut Player) {
         // Pick a box to push: on the floor, pushing the stick, touching a box's side.
         if !player.stick_pushed || player.busy() {
             self.pushing.set(0);
@@ -183,7 +214,10 @@ impl Boxes {
                 }
             }
         }
-        // Falling and sliding boxes.
+    }
+
+    /// Falling and sliding boxes.
+    fn fall(&mut self, player: &mut Player, world: &World, specials: &mut Specials) {
         for k in 0..self.boxes.len() {
             let mut b = self.boxes[k].clone();
             let mut moved = false;
@@ -220,6 +254,9 @@ impl Boxes {
             }
             self.boxes[k] = b;
         }
+    }
+
+    fn shove(&mut self, player: &mut Player, world: &World, specials: &mut Specials) {
         if self.pushing.get() == 0 {
             return;
         }
@@ -302,6 +339,11 @@ impl Boxes {
     /// box's segment heading.
     pub fn push_state(&self) -> (usize, i32, Vec<i32>) {
         (self.pushing.get(), self.push_angle, self.boxes.iter().map(|b| b.angle).collect())
+    }
+
+    /// Co-op: who is pushing, or last did (0: player 1).
+    pub fn pusher(&self) -> usize {
+        self.pusher
     }
 
     /// Level scripts release Buzz when a pushed object starts falling.
