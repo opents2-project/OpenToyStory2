@@ -169,6 +169,20 @@ impl FirstPerson {
         }
     }
 
+    /// The particles only the one looking sees: the target's marker and the dot.
+    pub fn sights(&self) -> [Option<usize>; 2] {
+        [self.marker, self.dot]
+    }
+
+    /// Co-op: puts the marker and the dot out, first person having ended some other way.
+    pub fn drop_sights(&mut self, particles: &mut Particles) {
+        for (k, typ) in [(self.marker.take(), 0x30), (self.dot.take(), 8)] {
+            if let Some(q) = k.map(|k| &mut particles.slots[k]).filter(|q| q.typ == typ) {
+                q.life = q.life.min(1);
+            }
+        }
+    }
+
     /// 0x447DB0: each hook point sits on the floor under it (probed from 10 units above).
     pub fn settle_hooks(&mut self, world: &World) {
         for h in &mut self.hooks {

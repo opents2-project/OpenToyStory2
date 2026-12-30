@@ -33,6 +33,10 @@ pub struct Buttons {
     pub stick: [i32; 2],
     /// Held for [`WARP_TICKS`]: warp to the partner.
     pub warp: bool,
+    /// L1: into first person and out of it.
+    pub look: bool,
+    /// R1: in first person, the next target, and held, locked on it.
+    pub lock: bool,
 }
 
 impl Buttons {
@@ -71,7 +75,7 @@ impl Seat {
             stomp_held: b.attack,
             fire: b.fire && !was.fire,
             fire_held: b.fire,
-            look: false,
+            look: b.look && !was.look,
             dpad: b.dpad(),
         }
     }
@@ -121,14 +125,19 @@ impl Partner {
     /// [`Partner::step_with`], with `before` run in each tick just before they move (pushing
     /// boxes), and `busy` in a conversation or a scene of their own: their buttons do nothing.
     pub fn step_scene(&mut self, world: &World, buttons: Buttons, ticks: u32, busy: bool, before: &mut dyn FnMut(&mut Player, &World), after: &mut dyn FnMut(&mut Player)) -> bool {
+        // (A press waits for a frame that runs a tick, so a fast frame can't swallow it.)
+        if ticks == 0 {
+            return false;
+        }
         let to = self.camera.yaw & 0xFFF;
         let mut first = self.seat.input(buttons, to);
         if busy {
             first = Input::default();
         }
         if self.no_fire {
-            (first.fire, first.fire_held) = (false, false);
+            (first.fire, first.fire_held, first.look) = (false, false, false);
         }
+        first.look &= self.player.first_person == 0;
         // Presses count once: the ticks after the first see only what is held.
         let rest = Input { jump: false, stomp: false, fire: false, look: false, ..first };
         let mut warp = false;
@@ -150,6 +159,10 @@ impl Partner {
             });
             self.vel = self.player.vel;
             after(&mut self.player);
+            // In first person the view is their eyes' (`look`), as for player 1.
+            if self.player.first_person != 0 {
+                continue;
+            }
             self.camera.tick(&self.player, world);
             let turn = std::mem::take(&mut self.camera.turn_buzz);
             if turn != 0 {
