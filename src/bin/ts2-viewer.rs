@@ -1188,6 +1188,9 @@ struct Viewer {
     own: Option<ts2::custom::Run>,
     /// Deviation (mod): the things in it that move by themselves.
     moving: Vec<ts2::custom::Moving>,
+    /// Deviation (mod): the scene files' triggers, and the console (`/`).
+    triggers: ts2::command::Triggers,
+    console: ts2::command::Console,
     /// Animation indices for idle, run and jump. Placeholders until the real ones are identified.
     /// Buzz's move table from toy2.exe; drives his animations in play mode.
     buzz: Option<buzz::BuzzAnimator>,
@@ -2606,7 +2609,7 @@ impl Viewer {
             };
             // Boxes and the level script run inside each tick, just before Buzz moves (0x433700
             // is called from 0x436220 there).
-            let (boxes, specials, script) = (&mut self.boxes, &mut self.specials, &mut self.script);
+            let (boxes, specials, script, moving) = (&mut self.boxes, &mut self.specials, &mut self.script, &mut self.moving);
             // What the last tick started from, however many ticks this frame runs: blending
             // from further back makes a slow frame jump backwards.
             let mut buzz_before = player.pos;
@@ -2644,6 +2647,7 @@ impl Viewer {
                     }
                 }
                 ran += 1;
+                moving.iter_mut().for_each(|m| m.tick(w, p));
                 if let Some(b) = boxes.as_mut() {
                     b.tick(p, w, specials);
                     if let Some(l) = script.as_mut() {
@@ -3401,6 +3405,12 @@ impl Viewer {
                     ts2::custom::Step::Leave => self.level_ended = true,
                     ts2::custom::Step::Playing => {}
                 }
+            }
+            // Deviation (mod): what was typed in the console, and the triggers he has come to.
+            {
+                let mut scope = ts2::command::Scope { player: &mut *player, moving: &mut self.moving, coins: self.pickups.as_ref().map_or(0, |p| p.coins), ticks: self.ticks_run };
+                self.triggers.tick(&mut scope, &mut self.console);
+                self.console.tick(&mut scope, ticks);
             }
             if finished && let Some(a) = self.audio.as_ref() {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
@@ -4216,9 +4226,8 @@ impl Viewer {
         }
         // Deviation (mod): a mod's level's own moving things.
         if !gfx.isolate {
-            let time = (self.ticks_run as f64 + self.interp.alpha as f64) / 60.0;
             for m in &self.moving {
-                scene::merge(&mut special_near, m.batches(time as f32));
+                scene::merge(&mut special_near, m.batches(self.interp.alpha));
             }
         }
         gfx.specials = [upload(&gfx.device, &special_near, gfx.texture_bgs.len() - 1), upload(&gfx.device, &special_far, gfx.texture_bgs.len() - 1)];
@@ -4271,6 +4280,9 @@ impl Viewer {
                 let course = self.course.iter().filter(|_| self.own.as_ref().is_none_or(|o| o.done.is_none())).flat_map(|c| c.text());
                 for (k, line) in course.chain(own).enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0x10 + 12 * k as i32, &line, [0x80, 0x80, 0]);
+                }
+                for (k, line) in self.console.text().iter().rev().enumerate() {
+                    ts2::pause::text(&mut q, &self.hud_sprites, 0xC4 - 12 * k as i32, line, [0x80; 3]);
                 }
                 if let Some(c) = self.script.as_ref().and_then(|l| l.cutscene.as_ref()) {
                     q.extend(c.dialog.quads());
@@ -4612,6 +4624,36 @@ impl ApplicationHandler for Viewer {
 }
 
 impl Viewer {
+    /// Deviation (mod): `/` in a level opens the console, which then has the keyboard until Enter
+    /// or Escape. True when the key was its.
+    fn console_key(&mut self, raw: KeyCode, text: Option<&str>, down: bool) -> bool {
+        if self.player.is_none() || self.pause.is_some() || self.movie.is_some() || self.demo.is_some() {
+            self.console.close();
+            return false;
+        }
+        if !self.console.is_open() {
+            if !down || text != Some("/") {
+                return false;
+            }
+            self.stop_recording("console opened");
+            // What was held down is let go: its release goes to the console.
+            self.keys.clear();
+            self.fire_held = false;
+            self.console.open();
+            return true;
+        }
+        if down {
+            match raw {
+                KeyCode::Escape => self.console.close(),
+                KeyCode::Enter | KeyCode::NumpadEnter => self.console.enter(),
+                KeyCode::Backspace => self.console.back(),
+                KeyCode::ArrowUp => self.console.last(),
+                _ => self.console.typed(text.unwrap_or("")),
+            }
+        }
+        true
+    }
+
     /// Capture tools' keys, before the player's bindings: F7 prints the view, F8 the director
     /// camera, F9 stops an input recording, F10 hides the HUD; while directing, I/J/K/L,
     /// U/O and right Shift fly it. True when the key was theirs.
@@ -4927,6 +4969,9 @@ impl Viewer {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(raw) = event.physical_key {
                     self.pad.in_use = false;
+                    if self.console_key(raw, event.text.as_deref(), event.state == ElementState::Pressed) {
+                        return;
+                    }
                     if self.tool_key(raw, event.state == ElementState::Pressed, event.repeat) {
                         return;
                     }
@@ -5245,6 +5290,11 @@ impl Viewer {
                             p.target = *f;
                         }
                     }
+                }
+                ShotStep::Command(line) => {
+                    self.console.open();
+                    self.console.typed(line);
+                    self.console.enter();
                 }
                 ShotStep::Movie(n) => self.movies.push_back(*n),
                 ShotStep::Victory => {
@@ -5870,6 +5920,8 @@ enum ShotStep {
     Boss,
     /// `tp:x,y,z[,facing]`: puts Buzz there (level units, 12-bit facing), at rest.
     Teleport([f32; 3], Option<i32>),
+    /// `cmd:get+health`: types that in the console (`+` for a space).
+    Command(String),
     /// `?`: prints Buzz's position, health and floor.
     Report,
     /// `digest:<file>`: from here on, writes one hash of the game state per game tick to the
@@ -5978,6 +6030,8 @@ impl Shot {
                 shot.script.push(ShotStep::Background([v[0], v[1], v[2]]));
             } else if let Some(t) = w.strip_prefix("token:appear") {
                 shot.script.push(ShotStep::TokenAppear(t.strip_prefix(':').and_then(|d| d.parse().ok()).unwrap_or(3.0)));
+            } else if let Some(c) = w.strip_prefix("cmd:") {
+                shot.script.push(ShotStep::Command(c.replace('+', " ")));
             } else if let Some(t) = w.strip_prefix("tp:") {
                 let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
                 if v.len() >= 3 {
@@ -6393,7 +6447,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         }
         l.built.add_to(&mut ngn);
     }
-    let moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
+    let mut moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
     // Deviation (mod): a play-as creature's textures join the level's table before it is uploaded.
     let game_root = std::path::Path::new(path).ancestors().nth(3);
     let (play_as, partner_looks) = match cast {
@@ -6513,6 +6567,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     if let Some(l) = &own {
         world.add_surfaces(&l.built.solids);
     }
+    moving.iter_mut().for_each(|m| m.add_to(&mut world));
     // The game's random bytes (data/rand.dat, next to the levelNN folders): idle fidgets.
     let random_table = std::path::Path::new(path).parent().and_then(|d| d.parent()).and_then(|d| std::fs::read(d.join("rand.dat")).ok());
     // Poles and ropes from the level's .dat file (list 61).
@@ -6573,6 +6628,14 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     let start = game_exe.as_ref().zip(exe::level_number(level_path)).and_then(|(e, level)| e.player_start(level).ok());
     let course = scenes.iter().rev().find_map(|s| s.course.clone()).map(ts2::course::Run::new);
     let placed = scenes.iter().rev().find_map(|s| s.start);
+    let triggers = ts2::command::Triggers::new(scenes.iter().flat_map(|s| s.triggers.iter().cloned()).collect());
+    // (A custom level's own problems have been told.)
+    if own.is_none() {
+        for w in ts2::command::problems(&triggers.list, &[]) {
+            eprintln!("scene file: {w}");
+        }
+    }
+    moving.iter_mut().filter(|m| triggers.plays(m)).for_each(|m| m.wait());
     let start = placed.map(player_start).or(start);
     let buzz = game_exe.as_ref().and_then(|e| e.buzz_moves().ok()).map(buzz::BuzzAnimator::new);
     // Sound effects from data\sfx, as the level loads them (0x47EC20).
@@ -6760,6 +6823,8 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         placed,
         course,
         moving,
+        triggers,
+        console: Default::default(),
         own: own.as_ref().map(|l| ts2::custom::Run::new(l.goal())),
         game_dir: level_path.ancestors().nth(3).map(std::path::Path::to_path_buf),
         level_track: level_no.and_then(|lv| ts2::campaign::LEVELS.iter().position(|l| l.internal_id == lv)),
@@ -7574,6 +7639,30 @@ mod front_tests {
         v.switch_scene((ts2::campaign::HUB, 0));
         assert!(v.controllers.is_some());
         assert!(v.pad.holds(KeyCode::KeyW));
+    }
+
+    /// The console has the keyboard while it's open: typing `w` doesn't move Buzz, and what is
+    /// entered happens.
+    #[test]
+    fn the_console_takes_the_keys_and_moves_buzz() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::level(2).unwrap().path(&game).to_string_lossy(), None).unwrap();
+        assert!(!v.console_key(KeyCode::Slash, Some("/"), true), "no console outside play");
+        v.toggle_play();
+        v.keys.insert(KeyCode::KeyW);
+        assert!(!v.console_key(KeyCode::KeyG, Some("g"), true));
+        assert!(v.console_key(KeyCode::Slash, Some("/"), true) && v.keys.is_empty());
+        for c in "tp ~ ~-300 ~w".chars() {
+            assert!(v.console_key(KeyCode::KeyW, Some(&c.to_string()), true) && v.console_key(KeyCode::KeyW, None, false));
+        }
+        assert!(v.console_key(KeyCode::Backspace, Some("\u{8}"), true));
+        let from = v.player.as_ref().unwrap().pos;
+        assert!(v.console_key(KeyCode::Enter, Some("\r"), true) && !v.console.is_open());
+        assert!(!v.console_key(KeyCode::Enter, None, false), "the keyboard is the game's again");
+        v.update(1.0 / 60.0);
+        let up = from.y - v.player.as_ref().unwrap().pos.y;
+        assert!((250.0..=310.0).contains(&up), "{up}: {:?}", v.console.text());
     }
 
     /// The front end's scenes load, and every sprite their screens draw has its texture.

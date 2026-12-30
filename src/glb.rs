@@ -171,6 +171,18 @@ impl Motion {
         Motion::new(&[Joint { rest: Mat4::IDENTITY, tracks: [Some(track), None, None] }], scale).unwrap()
     }
 
+    /// For tests: a half turn about the vertical in four seconds.
+    #[cfg(test)]
+    pub(crate) fn turning(scale: f32) -> Motion {
+        let track = Track { times: vec![0.0, 4.0], values: vec![[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0]], curve: Curve::Linear, length: 4.0 };
+        Motion::new(&[Joint { rest: Mat4::IDENTITY, tracks: [None, Some(track), None] }], scale).unwrap()
+    }
+
+    /// Seconds until it starts again.
+    pub fn length(&self) -> f32 {
+        self.joints.iter().flat_map(|j| j.tracks.iter().flatten()).map(|t| t.length).fold(0.0, f32::max)
+    }
+
     /// What moves the object's points from where the file has them to where they are `time`
     /// seconds in, in level units.
     pub fn at(&self, time: f32) -> Mat4 {

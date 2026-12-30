@@ -36,7 +36,11 @@ Keyframe an object's Location, Rotation or Scale and it plays in the game, start
 
 - Export with **Animation** ticked (it is by default). The speed is your scene's frame rate.
 - Make the last frame lead into the first, or it jumps when it starts again.
-- Moving things are **for show: Buzz passes through them.** Put `ghost` before the name to say that's meant, and the message about it goes away.
+- Moving things are **solid, and carry Buzz** when he stands on them: lifts, moving platforms, turntables. Put `ghost` before the name of anything he should pass through.
+- They push Buzz out of the way, but one that closes on him against a wall can go through him or trap him. Leave some room.
+- An animated Scale is drawn, but the solid part keeps its first size.
+- An animation that jumps back to its start leaves Buzz behind. Bring platforms back the way they came.
+- To make something wait until Buzz sets it off (a door), see [Triggers and commands](#triggers-and-commands).
 - A moving `pole`, `zip` or `goal` is drawn moving, but works where it starts.
 - Only whole objects move. Bones (armatures) and shape keys don't.
 
@@ -95,6 +99,41 @@ Creatures from any level can be borrowed with `from`. Those not listed here are 
 ## Adding things in the Level Editor
 
 Open your level in the editor to place creatures, pickups and Buzz's start with the mouse, instead of with named objects in Blender. Use whichever you like, or both: they're kept in different files (`level.toml` and `level.glb`), so neither overwrites the other. Things from `level.glb` are shown in the editor but changed in Blender.
+
+## Triggers and commands
+
+A **trigger** is a place that runs commands when Buzz comes to it. That's enough for doors, buttons, teleporters and simple puzzles.
+
+In the editor, choose **Trigger** under Add and click the floor. Then set its radius, tick **Only the first time** if you want, and type its commands, one to a line. The ring shows how near counts. Triggers aren't drawn in the game, so put a button or a sign there in Blender.
+
+A door that opens when Buzz steps on a button:
+
+1. In Blender, make an object named `Door` and keyframe it sliding open. Leave it open at the end.
+2. Make something that looks like a button, and export.
+3. In the editor, put a trigger on the button with the command `play Door`.
+
+A moving object that a trigger plays waits at its first frame, plays once and stays where it ended. Coming to the trigger again plays it again from the start. Everything else that moves plays over and over.
+
+| Command | What it does |
+|---|---|
+| `play Door` | Plays the animation of the object with that name |
+| `say The door is open!` | Shows a message. The game's font has letters, digits and `! ? . , ' - * >` |
+| `tp 0 -500 1200` | Puts Buzz there, in level units as the editor shows them (Y points **down**). `~` means where he is now: `tp ~ ~-500 ~` lifts him about 2 m |
+| `set health 14` | Buzz's health, 1 to 14 |
+| `set lives 5` | His lives, 0 to 99 |
+| `get health` | Shows it. Also `get lives`, `get position`, `get coins`, `get time`, or just `get` for all of them |
+
+**You can type these while playing.** Press `/` in any level, type a command and press Enter. Escape closes it and the up arrow brings the last one back. The game carries on meanwhile. `get position` is handy for finding where to put things. Lives set in one of the game's own levels carry on to the next, as they do when you earn them.
+
+In `level.toml`, or the scene file of a mod that changes one of the game's levels, a trigger looks like this:
+
+```toml
+[[trigger]]
+pos = [0.0, -230.0, 1536.0]   # Buzz's middle is 230 above the floor
+radius = 200.0
+once = true                   # leave out to run it every time he comes
+run = ["play Door", "say The door is open!"]
+```
 
 ## level.toml
 
@@ -159,7 +198,7 @@ The launcher's Custom Levels page and the editor both say what's wrong with a le
 | … isn't a PNG | Save the image as PNG in Blender and use that one |
 | has a texture but no UV map | Unwrap the object (Edit Mode, U) |
 | nothing in the level is solid | Everything is a marker or a `ghost`; add a floor |
-| it moves, so Buzz passes through it | Put `ghost` before its name if that's meant, or delete its keyframes to make it solid |
+| nothing that moves is called … | A trigger's `play` needs the object's exact name in Blender, and the object needs keyframes |
 | there is no start | Add an empty named `start` |
 | there is no goal | Add an object named `goal`, or a `[goal]` table |
 | the base level has none of these to borrow | Choose another base from the table above |
@@ -173,7 +212,7 @@ From a checkout, `ts2-tool check-level <level folder> <game folder>` prints the 
 ## What can't be done yet
 
 - Missions, races, bosses and conversations in a blank level. A copy of a level keeps its own.
-- Moving platforms that carry Buzz, doors and switches of your own.
+- Triggers with conditions ("only with 10 coins"), creatures that appear part way through, and going from one level to another.
 - Characters or models animated with bones or shape keys.
 - Your own music, sounds or sky: choose a base (and `music`) that suits.
 - Co-op: custom levels are for one player.
