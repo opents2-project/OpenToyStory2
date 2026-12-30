@@ -12,11 +12,10 @@
 //!   F                    play as Buzz (drops him below the camera) / back to free camera
 //!     in play mode: WASD run, Space jump, right-drag orbit camera,
 //!     animations follow the original move table; [ ] preview any animation, 0 back to the
-//!     move table, R turn model 90°; coins, batteries, tokens and lives are collected as in
+//!     move table; coins, batteries, tokens and lives are collected as in
 //!     the original and counted in the window title
 //!   Tab                  next creature in this level
 //!   [ / ]                previous / next animation        , / .  slower / faster
-//!   C                    cycle vertex colour mode (white, bytes 1-3, bytes 3-1)
 //!   T                    toggle transparency (green key colour)
 //!   Esc                  quit
 
@@ -556,7 +555,7 @@ const ANIM_FPS: f32 = 30.0;
 const SHADER: &str = r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
-    // x: colour mode, y: alpha test on, z: world scale
+    // x: unused, y: alpha test on, z: world scale
     params: vec4<f32>,
     // x, y: view-depth window this draw keeps (the original's two-pass level draw)
     range: vec4<f32>,
@@ -593,11 +592,8 @@ fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     if (i.depth < u.range.x || i.depth > u.range.y) { discard; }
     let t = textureSample(tex, samp, i.uv);
     if (u.params.y > 0.5 && t.a < 0.5) { discard; }
-    var shade = vec3<f32>(1.0);
-    let mode = u32(u.params.x);
     // PS1 convention: 0x80 = 1.0, so double the 0..1 value.
-    if (mode == 1u) { shade = i.color.yzw * 2.0; }
-    if (mode == 2u) { shade = i.color.wzy * 2.0; }
+    var shade = i.color.yzw * 2.0;
     // w: the level's colours (0x54DD6C, 1.0 = normal); 0 leaves them alone (the HUD).
     if (u.params.w > 0.0) { shade = shade * u.params.w; }
     // The gamma option (0x4B3740): a straight gain on the colours, 1.0 at the default.
@@ -615,6 +611,9 @@ struct Uniforms {
     params: [f32; 4],
     range: [f32; 4],
 }
+
+/// Creature models look along -Z: turned about to face where Buzz faces.
+const MODEL_YAW: f32 = std::f32::consts::PI;
 
 /// The original draws a level in two passes (0x4CDDD0): first the low-detail second mesh set,
 /// then, after clearing depth, the detailed first set within reach (`DETAIL`), so the detailed set
@@ -1204,7 +1203,6 @@ struct Viewer {
     /// Deviation (mod): `[skate]`.
     skate: Option<SkateState>,
     audio: Option<AudioOut>,
-    player_yaw_offset: f32,
     jump_pressed: bool,
     collision_batch: Option<scene::Batch>,
     random_table: Option<Vec<u8>>,
@@ -1217,7 +1215,6 @@ struct Viewer {
     anim_idx: usize,
     anim_time: f32,
     speed: f32,
-    color_mode: u32,
     alpha_test: bool,
     /// Coins, tokens, batteries and power-ups (level.dat list 63 + special objects).
     pickups: Option<ts2::pickups::Pickups>,
@@ -2076,7 +2073,7 @@ impl Gfx {
         let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
         let hud = Uniforms {
             view_proj: Mat4::from_cols(glam::Vec4::new(2.0, 0.0, 0.0, 0.0), glam::Vec4::new(0.0, 2.0, 0.0, 0.0), glam::Vec4::ZERO, glam::Vec4::new(-1.0, 1.0, 0.5, 1.0)).to_cols_array_2d(),
-            params: [1.0, 0.0, 1.0, 0.0],
+            params: [0.0, 0.0, 1.0, 0.0],
             range: [0.0, f32::MAX, 0.0, 1.0],
         };
         self.queue.write_buffer(&self.uniform_bufs[3], 0, bytemuck::bytes_of(&hud));
@@ -2144,7 +2141,7 @@ impl Gfx {
         // The HUD: screen (x, y) in 0..1, y down, straight to clip space (the shader negates y).
         let hud = Uniforms {
             view_proj: Mat4::from_cols(glam::Vec4::new(2.0, 0.0, 0.0, 0.0), glam::Vec4::new(0.0, 2.0, 0.0, 0.0), glam::Vec4::ZERO, glam::Vec4::new(-1.0, 1.0, 0.5, 1.0)).to_cols_array_2d(),
-            params: [1.0, 0.0, 1.0, 0.0],
+            params: [0.0, 0.0, 1.0, 0.0],
             range: [0.0, f32::MAX, 0.0, uniforms.range[3]],
         };
         self.queue.write_buffer(&self.uniform_bufs[3], 0, bytemuck::bytes_of(&hud));
@@ -2212,13 +2209,12 @@ impl Viewer {
         let Some(c) = self.creature() else { return };
         let anim = self.anims[self.creature_idx].get(self.anim_idx);
         println!(
-            "creature {} (id {})  anim {}/{}  frames {}  colour mode {}  alpha test {}",
+            "creature {} (id {})  anim {}/{}  frames {}  alpha test {}",
             c.name,
             c.id,
             self.anim_idx,
             self.anims[self.creature_idx].len(),
             anim.map_or(0, |a| a.frame_count),
-            self.color_mode,
             self.alpha_test
         );
     }
@@ -3969,7 +3965,7 @@ impl Viewer {
                         let anim = self.anims[ci].get(c.anim as usize);
                         let t = anim.map_or(0.0, |a| (c.time as f32 / 65536.0).min((a.frame_count.max(1) - 1) as f32));
                         let r = |a: i32| a as f32 / 4096.0 * std::f32::consts::TAU;
-                        let angles = [r(c.angles[0]), r(c.angles[1]) + self.player_yaw_offset, r(c.angles[2])];
+                        let angles = [r(c.angles[0]), r(c.angles[1]) + MODEL_YAW, r(c.angles[2])];
                         let s = c.scale as f32 / 4096.0 * c.size;
                         let mut cb = match c.scale_y {
                             Some(y) => scene::creature_batches_scaled_xyz(&self.ngn, &self.ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
@@ -3993,7 +3989,7 @@ impl Viewer {
             }
         }
         if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| p.first_person < 3 || p.first_person == 5), self.player_creature) {
-            let yaw = self.interp.facing(p.facing) + self.player_yaw_offset;
+            let yaw = self.interp.facing(p.facing) + MODEL_YAW;
             match (self.anim_preview, p.anim.as_ref().and_then(|a| a.pose())) {
                 // Real move table: base layer + overlay at the frame its frame list gives.
                 // Blinking while invulnerable after a hit.
@@ -4083,7 +4079,7 @@ impl Viewer {
                 let matrices = || scene::layered_matrices(c.nodes.len(), layer(pose.base), layer(overlay));
                 let at = if q.before.distance(p.pos) < 256.0 { q.before.lerp(p.pos, alpha) } else { p.pos };
                 let d = ((p.facing - q.facing_before + 0x800) & 0xFFF) - 0x800;
-                let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + self.player_yaw_offset;
+                let yaw = (q.facing_before as f32 + d as f32 * alpha) / 4096.0 * std::f32::consts::TAU + MODEL_YAW;
                 match self.partner_looks.get(n).and_then(Option::as_ref) {
                     Some(pa) => play_as_batches(&self.ngn, pa, p, at.to_array(), yaw, matrices, &mut batches),
                     None => scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, at.to_array(), yaw, 1.0, &matrices())),
@@ -4096,7 +4092,7 @@ impl Viewer {
         {
             let eye = self.interp.fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
             let rad = |a: i32| (((a & 0xFFF) + 0x800) & 0xFFF) as f32 / 4096.0 * std::f32::consts::TAU - std::f32::consts::PI;
-            let yaw = rad(self.look.cam_yaw) + self.player_yaw_offset;
+            let yaw = rad(self.look.cam_yaw) + MODEL_YAW;
             let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(self.look.cam_pitch));
             if let Some(c) = &w.view_arm {
                 let ms = vec![Some(arm); c.nodes.len()];
@@ -4527,10 +4523,6 @@ impl Viewer {
                 self.anim_preview = None;
                 println!("Buzz animations from the original move table");
             }
-            KeyCode::KeyR if self.player.is_some() => {
-                self.player_yaw_offset = (self.player_yaw_offset + std::f32::consts::FRAC_PI_2) % std::f32::consts::TAU;
-                println!("player model turned to {:.0} degrees", self.player_yaw_offset.to_degrees());
-            }
             KeyCode::KeyM => {
                 if let Some(music) = self.audio.as_ref().and_then(|a| a.music.as_ref()) {
                     let muted = music.volume() > 0.0;
@@ -4566,10 +4558,6 @@ impl Viewer {
             }
             KeyCode::Period => self.speed = (self.speed * 2.0).min(8.0),
             KeyCode::Comma => self.speed = (self.speed / 2.0).max(0.125),
-            KeyCode::KeyC => {
-                self.color_mode = (self.color_mode + 1) % 3;
-                self.status();
-            }
             KeyCode::KeyT => {
                 self.alpha_test = !self.alpha_test;
                 self.status();
@@ -5143,7 +5131,7 @@ impl Viewer {
         g.sky = self.backdrop.map_or_else(Vec::new, |b| upload(&g.device, &sky_batch(&b, proj * self.cam.view(), self.cam.forward(), self.backdrop_image.as_ref().map(|_| self.ngn.textures.len()), aspect), g.texture_bgs.len() - 1));
         let u = Uniforms {
             view_proj: (proj * self.cam.view()).to_cols_array_2d(),
-            params: [self.color_mode as f32, if self.alpha_test { 1.0 } else { 0.0 }, WORLD_SCALE, self.script.as_ref().and_then(|l| l.ambient).map_or(1.0, |a| a as f32 / 128.0)],
+            params: [0.0, if self.alpha_test { 1.0 } else { 0.0 }, WORLD_SCALE, self.script.as_ref().and_then(|l| l.ambient).map_or(1.0, |a| a as f32 / 128.0)],
             range: [0.0, DETAIL[self.detail.clamp(0, 2) as usize].0, 0.0, 1.0 + self.gamma as f32 * 0.25],
         };
         Some(u)
@@ -6452,7 +6440,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
             Vec::new()
         }
     };
-    println!("right-drag look, WASD move, N spawns, P place creature, Tab next creature, [ ] animation, C colour mode, T transparency");
+    println!("right-drag look, WASD move, N spawns, P place creature, Tab next creature, [ ] animation, T transparency");
 
     let n_creatures = ngn.creatures.len();
     let level_path = std::path::Path::new(path);
@@ -6673,7 +6661,6 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         buzz,
         audio,
         // Buzz's model faces -Z in game space; confirmed in play testing (two R presses).
-        player_yaw_offset: std::f32::consts::PI,
         anim_preview: None,
         jump_pressed: false,
         collision_batch,
@@ -6714,7 +6701,6 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         anim_idx: 0,
         anim_time: 0.0,
         speed: 1.0,
-        color_mode: 1,
         alpha_test: true,
         pickups,
         specials,
