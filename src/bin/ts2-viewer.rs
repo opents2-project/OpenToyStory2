@@ -3455,6 +3455,13 @@ impl Viewer {
                 self.particles.clear();
                 if let Some(c) = self.course.as_mut() {
                     c.restart(player);
+                    // Everything as it was, for another go.
+                    player.slide_speed = 1.0;
+                    self.moving.iter_mut().for_each(|m| m.reset());
+                    self.triggers = ts2::command::Triggers::new(std::mem::take(&mut self.triggers.list));
+                    if let Some(o) = self.own.as_mut() {
+                        o.time = 0;
+                    }
                 }
                 println!("Buzz lost a life: {} left", player.lives);
             }
@@ -4231,10 +4238,13 @@ impl Viewer {
         }
         // Deviation (mod): a mod's level's own moving things.
         if !gfx.isolate {
-            scene::merge(&mut special_near, self.still.clone());
+            let mut all = self.still.clone();
             for m in &self.moving {
-                scene::merge(&mut special_near, m.batches(self.interp.alpha));
+                scene::merge(&mut all, m.batches(self.interp.alpha));
             }
+            // In both sets, as the rest of such a level is: the detailed one ends some way off.
+            scene::merge(&mut special_far, all.clone());
+            scene::merge(&mut special_near, all);
         }
         gfx.specials = [upload(&gfx.device, &special_near, gfx.texture_bgs.len() - 1), upload(&gfx.device, &special_far, gfx.texture_bgs.len() - 1)];
         if self.show_collision
@@ -6448,7 +6458,8 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         guests.gather(&mut ngn, game, &scenes);
     }
     // Deviation (mod): creatures that are only for show.
-    let still = ts2::scenefile::still_batches(&ngn, &ts2::scenefile::take_still(&mut scenes));
+    let (riding, still): (Vec<_>, Vec<_>) = ts2::scenefile::take_still(&mut scenes).into_iter().partition(|c| c.rides.is_some());
+    let still = ts2::scenefile::still_batches(&ngn, &still);
     // Deviation (mod): level pieces scene files add or change.
     let base_sizes = ts2::custom::sizes(&ngn);
     let (solids, warnings) = ts2::pieces::apply(&mut ngn, &scenes);
@@ -6462,6 +6473,12 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         l.built.add_to(&mut ngn);
     }
     let mut moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
+    for c in &riding {
+        match moving.iter_mut().find(|m| c.rides.as_ref().is_some_and(|r| m.called(r))) {
+            Some(m) => m.carry(ts2::scenefile::still_batches(&ngn, std::slice::from_ref(c))),
+            None => eprintln!("scene file: {} rides {:?}, but nothing that moves is called that", c.creature, c.rides),
+        }
+    }
     // Deviation (mod): a play-as creature's textures join the level's table before it is uploaded.
     let game_root = std::path::Path::new(path).ancestors().nth(3);
     let (play_as, partner_looks) = match cast {

@@ -542,6 +542,9 @@ The owner's request (Dec 2026): make it as easy as possible to add new, separate
 - `set slide speed n` (`Player::slide_speed`, 1 in the game itself) scales a slide's acceleration and top speeds; the slope makes no difference to them.
 - **Known:** hitting a moving object's corner at a slide's speed can put Buzz inside it (`World::sweep_in` misses the edge). If it's closed he stays there and is carried by its floor. Slide Race's moving blocks have no floor, so they lift off him.
 - Creatures with `still = true` in a scene file are only their shape (`scenefile::take_still`, `still_batches`): no spawn, no collision, no animation.
+  They can be up to 100 times the size, and `rides` puts them into a moving object's own pieces (`Moving::carry`). Moving objects and these are drawn in the far set as well as the detailed one, which ends some way off.
+- A `[course]` restart puts moving objects, triggers, the slide speed and the level's clock back as they were (`Moving::reset`).
+- `examples/dream_run.py` makes Dream Run, `level.glb` and `level.toml` both; `examples/blender_kit.py` is what it shares with `slide_race.py`. `tests/dream_run.rs`: a bot finishes it unhurt with six timings of its jumps, and again after a fall. A level can be 1172 m across, so the sky is a dome 580 m from the middle.
 - **Slides fixed (all levels):** the stick-down sweep set the floor's surface but not its normal, so on a gentle slide "downhill" stayed as it was before the last bend, and Buzz slowed to a stop there. Only slides read it.
 
 ### Level editor progress

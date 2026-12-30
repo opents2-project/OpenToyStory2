@@ -24,7 +24,8 @@
 //! like = 17               # optional: copy this original spawn's settings
 //! from = 4                # optional: the launcher level it comes from (`guests`); `like` is then a spawn of that level
 //! size = 0.5              # optional
-//! still = true            # optional: only its shape, standing there: it does nothing, and is walked through
+//! still = true            # optional: only its shape, standing there: it does nothing, and is walked through (size up to 100)
+//! rides = "ghost cloud"   # optional, with still: goes along with that moving object of the level's .glb
 //! [[new_pickup]]     # an added pickup
 //! id = 16                 # as [[pickup]]
 //! pos = [0, 0, 0]
@@ -256,6 +257,9 @@ pub struct NewCreature {
     /// Only its shape, for show: it does nothing, and is walked through.
     #[serde(default, skip_serializing_if = "is_false")]
     pub still: bool,
+    /// One that's only for show goes along with this moving object, from where that starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rides: Option<String>,
 }
 
 /// Takes the creatures that are only for show out of `scenes`, before their spawns are made.
@@ -273,10 +277,13 @@ pub fn still_batches(ngn: &crate::formats::ngn::Ngn, still: &[NewCreature]) -> V
         };
         // Models face −z; facing 0 looks along +z.
         let yaw = c.facing.to_radians() + std::f32::consts::PI;
-        crate::scene::merge(&mut out, crate::scene::creature_batches_scaled(ngn, model, c.pos.map(|v| v as f32), [0.0, yaw, 0.0], fit(c.size.unwrap_or(1.0)), None));
+        crate::scene::merge(&mut out, crate::scene::creature_batches_scaled(ngn, model, c.pos.map(|v| v as f32), [0.0, yaw, 0.0], c.size.unwrap_or(1.0).clamp(*SIZES.start(), STILL_MOST), None));
     }
     out
 }
+
+/// The biggest one that's only for show can be.
+const STILL_MOST: f32 = 100.0;
 
 /// The sizes a creature can have.
 pub const SIZES: std::ops::RangeInclusive<f32> = 0.25..=5.0;
@@ -726,7 +733,7 @@ mod tests {
 
     #[test]
     fn creatures_for_show_have_no_spawns() {
-        let still = NewCreature { creature: "HOOLA".into(), from: Some(7), still: true, ..Default::default() };
+        let still = NewCreature { creature: "HOOLA".into(), from: Some(7), still: true, rides: Some("cloud".into()), ..Default::default() };
         let mut scenes = [Scene { creatures: vec![still.clone(), NewCreature::default(), still.clone()], ..Default::default() }];
         assert_eq!(Scene::parse(&scenes[0].to_toml()).unwrap(), scenes[0]);
         assert_eq!((take_still(&mut scenes), scenes[0].creatures.len()), (vec![still.clone(), still], 1));

@@ -11,6 +11,7 @@ Each folder is a mod: a `mod.toml` that names assets from your own Toy Story 2 i
 | `bunnyhop` | A separate level (Custom Levels): a rocket-boot course in the sky over Andy's Neighborhood. Run into the boots, hold Space to keep hopping and steer from platform to platform. Falling puts you back at the start. The run is timed. |
 | `training-yard` | A separate level (Custom Levels) made of plain blocks: one of everything a level made in Blender can have. Find 8 coins, then climb the steps. |
 | `slide-race` | A separate level (Custom Levels): a fast, winding slide over a toy shop, with 13 hoops, speed strips and moving blocks. Step on the button to open the gate; the finish wants the coin from every hoop. An example of textures, moving things and triggers. |
+| `dream-run` | A separate level (Custom Levels): ten seconds of hard platforming through a dream that builds itself ahead of you, from a piano to a rainbow to the face of a clock. Falling starts it again. |
 | `pit` | Elevator Hop (level 10): Buzz starts on a plank over a pit of 100 enemies, from six levels. Dying puts him back on the plank. |
 
 ## Making a level
