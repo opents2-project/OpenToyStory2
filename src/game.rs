@@ -3122,6 +3122,8 @@ impl Player {
                 floor = true;
                 self.floor_mover = h.mover.map(|m| (m, h.normal));
                 self.surface = h.surface;
+                // (Which way a slide runs here, or he keeps the last bend's.)
+                self.floor_normal = Some(h.normal);
             }
         }
         // Never end a tick below a floor the body passed through on the way down: a vertical
