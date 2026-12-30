@@ -538,7 +538,9 @@ The owner's request (Dec 2026): make it as easy as possible to add new, separate
 - **Not verified:** Training Yard, the New level form and the launcher's Custom Levels page by hand, and the moment a moving object's animation starts again.
 - **Limits:** one player; no scripted missions, races, bosses or conversations in a blank level.
 - `examples/training_yard.rs` writes Training Yard's geometry.
-- `examples/slide_race.py` (run in Blender) writes Slide Race's geometry and prints the hoops, coins and triggers that go in its `level.toml`. The track is banked 0.14 in the bends and Buzz gets down it with no key held. `tests/slide_race.rs`: a bot goes through every hoop and finishes, the gate waits for its button, the pad goes back up, and letting go gets him down.
+- `examples/slide_race.py` (run in Blender) draws Slide Race's textures, writes its geometry and prints the hoops, coins and triggers that go in its `level.toml`. `tests/slide_race.rs`: a bot goes through every hoop and finishes, 45 other ways of steering all reach the bottom, the gate waits for its button, the pad goes back up, and letting go gets him down.
+- `set slide speed n` (`Player::slide_speed`, 1 in the game itself) scales a slide's acceleration and top speeds; the slope makes no difference to them.
+- **Known:** hitting a moving object's corner at a slide's speed can put Buzz inside it (`World::sweep_in` misses the edge). If it's closed he stays there and is carried by its floor. Slide Race's moving blocks have no floor, so they lift off him.
 - Creatures with `still = true` in a scene file are only their shape (`scenefile::take_still`, `still_batches`): no spawn, no collision, no animation.
 - **Slides fixed (all levels):** the stick-down sweep set the floor's surface but not its normal, so on a gentle slide "downhill" stayed as it was before the last bend, and Buzz slowed to a stop there. Only slides read it.
 

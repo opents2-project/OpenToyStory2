@@ -15,7 +15,7 @@ You need OpenToyStory2, your own copy of Toy Story 2, and [Blender](https://www.
 
 Prefer not to use Blender? In step 2 pick **A copy of that level**. You get the whole level to change in the editor: move, copy, resize and delete its pieces, creatures and pickups.
 
-The **Training Yard** example (launcher, Custom Levels) has one of everything on this page. Its `level.glb` can be imported into Blender too. **Slide Race** is an example of moving things and triggers: a gate, a door and a pad back to the top.
+The **Training Yard** example (launcher, Custom Levels) has one of everything on this page. Its `level.glb` can be imported into Blender too. **Slide Race** is an example of textures, moving things and triggers: a gate, a door, speed strips and a pad back to the top.
 
 ## Building in Blender
 
@@ -121,6 +121,7 @@ A moving object that a trigger plays waits at its first frame, plays once and st
 | `tp 0 -500 1200` | Puts Buzz there, in level units as the editor shows them (Y points **down**). `~` means where he is now: `tp ~ ~-500 ~` lifts him about 2 m |
 | `set health 14` | Buzz's health, 1 to 14 |
 | `set lives 5` | His lives, 0 to 99 |
+| `set slide speed 1.5` | How fast he goes down slides from then on, 1 (the usual) to 3. Put one across a slide for a speed strip |
 | `get health` | Shows it. Also `get lives`, `get position`, `get coins`, `get time`, or just `get` for all of them |
 
 **You can type these while trying a level out**: press `/`, type a command and press Enter. That works in the launcher's Level Tester and when you press Play in the editor, not in the normal game or from the Custom Levels page (triggers work everywhere). Escape closes it and the up arrow brings the last one back. The game carries on meanwhile. `get position` is handy for finding where to put things.
