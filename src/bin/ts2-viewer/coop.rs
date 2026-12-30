@@ -3,23 +3,24 @@
 //! turns their keys into its buttons.
 //!
 //! Player 2 plays on their own keys (by default the arrows to move, Numpad0 to jump, Numpad1 to
-//! spin or stomp, Numpad2 to fire, Numpad3 held to warp to player 1; `coop-keys.txt` beside the
-//! saves rebinds them) or the controller they claimed. Level scripts are lent them
+//! spin or stomp, Numpad2 to fire, Numpad3 held to warp to player 1, Numpad4 for first
+//! person and Numpad6 to lock on in it; `coop-keys.txt` beside the saves rebinds them) or the controller they claimed. Level scripts are lent them
 //! while they run (`with_mates`).
 
 use std::collections::HashSet;
 use ts2::coop::{Buttons, Partner};
+use ts2::look::FirstPerson;
 use winit::keyboard::KeyCode;
 
 /// Player 2's keys (raw: player 1's bindings don't apply to them).
-pub const P2_KEYS: [KeyCode; 8] =
-    [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Numpad0, KeyCode::Numpad1, KeyCode::Numpad2, KeyCode::Numpad3];
+pub const P2_KEYS: [KeyCode; 10] =
+    [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Numpad0, KeyCode::Numpad1, KeyCode::Numpad2, KeyCode::Numpad3, KeyCode::Numpad4, KeyCode::Numpad6];
 
 /// Player 2's key bindings: `coop-keys.txt` beside the saves, one key name a line in the order
-/// of [`P2_KEYS`] (up, down, left, right, jump, spin, fire, warp). Written with the defaults the
-/// first time co-op starts, so it can be found and edited; a file from before warp keeps its
-/// seven rows and warp is on its default key.
-pub fn load_binds() -> [KeyCode; 8] {
+/// of [`P2_KEYS`] (up, down, left, right, jump, spin, fire, warp, look, lock). Written with the
+/// defaults the first time co-op starts, so it can be found and edited; an older, shorter file
+/// keeps its rows, and the rest are on their default keys (or a free one, if a row has that).
+pub fn load_binds() -> [KeyCode; 10] {
     let path = ts2::save::dir().join("coop-keys.txt");
     let Ok(text) = std::fs::read_to_string(&path) else {
         let names: Vec<String> = P2_KEYS.iter().map(|k| format!("{k:?}")).collect();
@@ -27,10 +28,22 @@ pub fn load_binds() -> [KeyCode; 8] {
         let _ = std::fs::write(&path, names.join("\n") + "\n");
         return P2_KEYS;
     };
+    read_binds(&text)
+}
+
+fn read_binds(text: &str) -> [KeyCode; 10] {
     let mut b = P2_KEYS;
+    let mut rows = 0;
     for (k, line) in text.lines().enumerate().take(b.len()) {
+        rows = k + 1;
         if let Some(code) = super::capture::key_code(line.trim()) {
             b[k] = code;
+        }
+    }
+    for k in rows..b.len() {
+        if b[..k].contains(&b[k]) {
+            let spare = [KeyCode::Numpad5, KeyCode::Numpad7, KeyCode::Numpad8, KeyCode::Numpad9, KeyCode::Numpad4, KeyCode::Numpad6];
+            b[k] = spare.into_iter().find(|s| !b.contains(s)).unwrap_or(b[k]);
         }
     }
     b
@@ -55,7 +68,7 @@ fn key_label(k: KeyCode) -> String {
 pub struct Coop {
     pub partners: Vec<Partner>,
     /// Player 2's keys, as bound: row k acts as `P2_KEYS[k]`.
-    pub binds: [KeyCode; 8],
+    pub binds: [KeyCode; 10],
     /// Player 2's controller (the second connected), after the last read.
     pub pad: super::gamepad::State,
     /// Player 2's keys held.
@@ -79,6 +92,18 @@ pub struct Coop {
     /// The warp reminder of each player (player 1 first), and who has used a controller.
     pub prompts: Vec<ts2::coop::WarpPrompt>,
     pub pad_used: [bool; 2],
+    /// Each partner's first person, and their helmet and arms while they are in it: the level
+    /// has one set of those objects, which is player 1's, so theirs are swapped in for their view.
+    pub looks: Vec<FirstPerson>,
+    pub arms: Vec<Vec<(u16, ts2::specials::Special)>>,
+}
+
+/// What [`Coop::look`] works on.
+pub struct LookWorld<'a> {
+    pub creatures: &'a mut ts2::creatures::Creatures,
+    pub particles: &'a mut ts2::particles::Particles,
+    pub specials: &'a mut ts2::specials::Specials,
+    pub world: &'a ts2::game::World,
 }
 
 /// See [`Coop::pressed`].
@@ -88,6 +113,9 @@ pub struct Pressed {
     pub fire: bool,
     pub up: bool,
     pub down: bool,
+    pub attack: bool,
+    pub look: bool,
+    pub lock: bool,
 }
 
 impl Coop {
@@ -102,8 +130,10 @@ impl Coop {
             })
             .collect();
         let rockets = vec![false; partners.len()];
+        let looks = vec![FirstPerson::default(); partners.len()];
+        let arms = vec![Vec::new(); partners.len()];
         let prompts = vec![Default::default(); 1 + partners.len()];
-        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets, prompts, pad_used: [false; 2] }
+        Coop { partners, binds: load_binds(), pad: Default::default(), keys: HashSet::new(), huds, views, p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets, prompts, pad_used: [false; 2], looks, arms }
     }
 
     /// The warp reminder for player `n` (0: player 1), as two lines, if it's to show.
@@ -142,6 +172,8 @@ impl Coop {
             fire: k(KeyCode::Numpad2) || p(bit::SQUARE),
             stick: self.pad.left,
             warp: k(KeyCode::Numpad3) || p(bit::SELECT),
+            look: k(KeyCode::Numpad4) || p(bit::L1),
+            lock: k(KeyCode::Numpad6) || p(bit::R1),
         }
     }
 
@@ -156,7 +188,7 @@ impl Coop {
         before: &mut dyn FnMut(usize, &mut ts2::game::Player, &ts2::game::World),
         after: &mut dyn FnMut(&mut ts2::game::Player),
     ) -> Vec<usize> {
-        let b = self.buttons();
+        let mut b = self.buttons();
         if std::mem::take(&mut self.fresh) {
             self.pressed = Pressed::default();
         }
@@ -165,7 +197,15 @@ impl Coop {
         self.pressed.fire |= b.fire && !was.fire;
         self.pressed.up |= up(&b).0 && !up(&was).0;
         self.pressed.down |= up(&b).1 && !up(&was).1;
+        self.pressed.attack |= b.attack && !was.attack;
+        self.pressed.look |= b.look && !was.look;
+        self.pressed.lock |= b.lock && !was.lock;
         self.fresh = ticks > 0;
+        // (A tap that was over before this tick still counts as one.)
+        b.jump |= self.pressed.jump;
+        b.fire |= self.pressed.fire;
+        b.attack |= self.pressed.attack;
+        b.look |= self.pressed.look;
         let mut warps = Vec::new();
         for (n, (p, v)) in self.partners.iter_mut().zip(&mut self.views).enumerate() {
             if p.step_scene(world, b, ticks, busy(n), &mut |p, w| before(n, p, w), after) {
@@ -176,6 +216,71 @@ impl Coop {
             }
         }
         warps
+    }
+
+    /// First person for the others (0x4038E0), after `ticks` ticks of theirs, as the viewer runs it
+    /// for player 1: either stick or the directions aim. `away(n)`: a scene has partner n's
+    /// camera, which ends it; `busy(n)`: they are in a conversation; `helmet(n)`: they are Buzz.
+    pub fn look(&mut self, ticks: u32, w: LookWorld, away: &dyn Fn(usize) -> bool, busy: &dyn Fn(usize) -> bool, helmet: &dyn Fn(usize) -> bool) {
+        let b = self.last;
+        let aim = [[self.pad.right[0], -self.pad.right[1]], self.pad.left].into_iter().find(|s| ts2::game::stick_bits(*s) != 0);
+        for (n, q) in self.partners.iter_mut().enumerate() {
+            let (look, arms) = (&mut self.looks[n], &mut self.arms[n]);
+            if q.player.first_person == 0 {
+                // Over some other way (coming back after a fall).
+                if !arms.is_empty() || look.sights() != [None; 2] {
+                    look.drop_sights(w.particles);
+                    arms.clear();
+                    q.placed();
+                    self.views[n] = (super::follow_view(&q.camera), super::follow_view(&q.camera));
+                }
+                continue;
+            }
+            if ticks == 0 {
+                continue;
+            }
+            let model = || ts2::look::MODEL.map(|id| id as u16);
+            let own: Vec<_> = model().iter().filter_map(|id| Some((*id, w.specials.objects.get(id)?.clone()))).collect();
+            let leaving = self.pressed.look && q.player.first_person == 4;
+            for t in 0..ticks {
+                let idle = busy(n);
+                let pad = ts2::look::Pad {
+                    dpad: if idle { 0 } else { b.dpad() | aim.map_or(0, ts2::game::stick_bits) },
+                    stick: aim.filter(|_| !idle),
+                    r1: b.lock && !idle,
+                    r1_pressed: self.pressed.lock && t == 0 && !idle,
+                    l1_pressed: leaving && t == 0 && !idle,
+                    mouse: [0; 2],
+                };
+                if q.player.first_person != 0 {
+                    look.no_breath = !helmet(n);
+                    look.tick(&mut q.player, w.creatures, w.particles, w.specials, w.world, pad);
+                }
+            }
+            if q.player.first_person != 0 && away(n) {
+                look.cancel(&mut q.player, w.particles, w.specials);
+            }
+            *arms = if q.player.first_person != 0 && helmet(n) { model().iter().filter_map(|id| Some((*id, w.specials.objects.get(id)?.clone()))).collect() } else { Vec::new() };
+            for (id, s) in own {
+                w.specials.objects.insert(id, s);
+            }
+            self.views[n] = if q.player.first_person == 0 {
+                // Back behind them.
+                q.placed();
+                (super::follow_view(&q.camera), super::follow_view(&q.camera))
+            } else {
+                let v = super::look_view(FirstPerson::eye(&q.player).map(|v| v as f32 / 32.0), look);
+                (v, v)
+            };
+        }
+    }
+
+    /// Partner `n`'s eyes (level units), `alpha` of the way through the tick, while they are in
+    /// first person.
+    pub fn eyes(&self, n: usize, alpha: f32) -> Option<[f32; 3]> {
+        let q = self.partners.get(n).filter(|q| q.player.first_person != 0)?;
+        let at = if q.before.distance(q.player.pos) < 256.0 { q.before.lerp(q.player.pos, alpha) } else { q.player.pos };
+        Some([at.x, at.y - ts2::look::EYE as f32 / 32.0, at.z])
     }
 
     /// After player 1's HUD ticked with `status`: each partner's, with their own numbers.
@@ -256,10 +361,10 @@ pub fn lobby_buttons(before: &super::gamepad::State, now: &super::gamepad::State
 /// The character select's device and button for physical key `raw`: player 2's keys (as
 /// bound: left, right, jump, spin) are theirs; A, D, Space or Enter, and Backspace or Escape
 /// are player 1's.
-pub fn lobby_key(binds: &[KeyCode; 8], raw: KeyCode) -> Option<(ts2::coop::Device, ts2::coop::LobbyButton)> {
+pub fn lobby_key(binds: &[KeyCode; 10], raw: KeyCode) -> Option<(ts2::coop::Device, ts2::coop::LobbyButton)> {
     use ts2::coop::{LobbyButton::*, KEYS_1, KEYS_2};
     if let Some(row) = binds.iter().position(|b| *b == raw) {
-        return [Some(Split), Some(Split), Some(Left), Some(Right), Some(Join), Some(Back), None, None][row].map(|b| (KEYS_2, b));
+        return [Some(Split), Some(Split), Some(Left), Some(Right), Some(Join), Some(Back), None, None, None, None][row].map(|b| (KEYS_2, b));
     }
     let b = match raw {
         KeyCode::KeyA | KeyCode::ArrowLeft => Left,
@@ -304,7 +409,17 @@ mod tests {
     use super::*;
 
     fn coop() -> Coop {
-        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets: Vec::new(), prompts: Vec::new(), pad_used: [false; 2] }
+        Coop { partners: Vec::new(), binds: P2_KEYS, pad: Default::default(), keys: HashSet::new(), huds: Vec::new(), views: Vec::new(), p2_pad: Some(1), last: Default::default(), pressed: Default::default(), fresh: false, shield: 0, rockets: Vec::new(), prompts: Vec::new(), pad_used: [false; 2], looks: Vec::new(), arms: Vec::new() }
+    }
+
+    /// An older key file keeps its keys; the new rows take their defaults, or a free key.
+    #[test]
+    fn an_older_key_file_gets_the_new_rows() {
+        let old = "KeyI\nKeyK\nKeyJ\nKeyL\nNumpad4\nKeyO\nKeyP\n";
+        let b = read_binds(old);
+        assert_eq!((b[0], b[4], b[7]), (KeyCode::KeyI, KeyCode::Numpad4, KeyCode::Numpad3));
+        assert_eq!((b[8], b[9]), (KeyCode::Numpad5, KeyCode::Numpad6), "Numpad4 is taken");
+        assert_eq!(read_binds(""), P2_KEYS);
     }
 
     /// Keys are named in letters the menu font has.

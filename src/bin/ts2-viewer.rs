@@ -618,6 +618,13 @@ struct Uniforms {
     range: [f32; 4],
 }
 
+/// The first-person view from `eye` (level units).
+fn look_view(eye: [f32; 3], look: &ts2::look::FirstPerson) -> Camera {
+    let g = look.forward();
+    let w = Vec3::new(g.x, -g.y, -g.z).normalize_or_zero();
+    Camera { pos: game_to_world(eye), yaw: w.x.atan2(-w.z), pitch: w.y.clamp(-1.0, 1.0).asin() }
+}
+
 /// Creature models look along -Z: turned about to face where Buzz faces.
 const MODEL_YAW: f32 = std::f32::consts::PI;
 
@@ -2361,6 +2368,16 @@ impl Viewer {
         }
     }
 
+    /// Co-op: which players this view leaves out, because it is another player's in first person
+    /// who stands inside them (as at a level's start): all they'd see is the inside of them.
+    fn inside(&self) -> Vec<bool> {
+        let all: Vec<&game::Player> = self.player.iter().chain(self.coop.iter().flat_map(|c| &c.partners).map(|q| &q.player)).collect();
+        let me = all.get(self.view_index).filter(|p| p.first_person == 4);
+        let mut out: Vec<bool> = all.iter().enumerate().map(|(k, p)| k != self.view_index && me.is_some_and(|me| me.pos.distance(p.pos) < 160.0)).collect();
+        out.resize(out.len().max(1), false);
+        out
+    }
+
     /// What the controller's buttons mean now.
     fn pad_context(&self) -> gamepad::Context {
         use gamepad::Context::*;
@@ -2737,7 +2754,7 @@ impl Viewer {
                             println!("co-op: player {} is back beside player 1: {} lives left", n + 2, player.lives);
                         }
                         back.is_some()
-                    } else if warps.contains(&n) && !barred(q.player.pos, player.pos) && q.player.health >= 0 && q.player.dying == 0 {
+                    } else if warps.contains(&n) && !barred(q.player.pos, player.pos) && q.player.first_person == 0 && q.player.health >= 0 && q.player.dying == 0 {
                         let to = ts2::coop::landing(player);
                         if let Some((at, facing)) = to {
                             ts2::coop::put(&mut q.player, at, facing);
@@ -2846,8 +2863,17 @@ impl Viewer {
                 // Back behind him (state 5 resets the follow camera).
                 self.orig_cam = Some(ts2::camera::Camera::new(player));
             }
+            // Co-op: the others' first person, in their own views.
+            if let (Some(c), Some(cr)) = (self.coop.as_mut(), self.creatures.as_mut()) {
+                let l = self.script.as_deref();
+                let (looks, w) = (&self.partner_looks, coop::LookWorld { creatures: cr, particles: &mut self.particles, specials: &mut self.specials, world: &self.world });
+                let away = |n| l.is_some_and(|l| l.look.is_some() && l.looker == n + 1);
+                c.look(ticks, w, &away, &|n| l.is_some_and(|l| l.busy(n + 1)), &|n| looks.get(n).is_none_or(Option::is_none));
+            }
+            let partner_looks = self.coop.iter_mut().flat_map(|c| &mut c.looks).flat_map(|l| l.sounds.drain(..));
+            let sounds: Vec<u16> = self.look.sounds.drain(..).chain(partner_looks).collect();
             if let Some(a) = self.audio.as_mut() {
-                for id in self.look.sounds.drain(..) {
+                for id in sounds {
                     a.play_flat(id);
                 }
             }
@@ -2913,12 +2939,7 @@ impl Viewer {
             {
                 _ if let Some(c) = scene_camera(self.script.as_deref(), 0) => self.cam = c,
                 _ if player.first_person != 0 => {
-                    let e = ts2::look::FirstPerson::eye(player);
-                    self.cam.pos = game_to_world(e.map(|v| v as f32 / 32.0));
-                    let g = self.look.forward();
-                    let w = Vec3::new(g.x, -g.y, -g.z).normalize_or_zero();
-                    self.cam.yaw = w.x.atan2(-w.z);
-                    self.cam.pitch = w.y.clamp(-1.0, 1.0).asin();
+                    self.cam = look_view(ts2::look::FirstPerson::eye(player).map(|v| v as f32 / 32.0), &self.look);
                 }
                 Some(c) => self.cam = follow_view(c),
                 None => self.cam.pos = target - fwd * 4.5,
@@ -2930,6 +2951,7 @@ impl Viewer {
             // (Co-op: each player's, seen from their own camera.)
             let players = 1 + self.coop.as_ref().map_or(0, |c| c.partners.len());
             for who in 0..players {
+                let aimed = who.checked_sub(1).and_then(|n| self.coop.as_ref()?.looks.get(n)).unwrap_or(&self.look).target;
                 let (shooter, cam, look_as, burning) = match (who.checked_sub(1), self.coop.as_mut()) {
                     (Some(n), Some(c)) => (&mut c.partners[n].player, c.views[n].1, self.partner_looks.get(n).and_then(Option::as_ref), &mut c.rockets[n]),
                     _ => (&mut *player, self.cam, self.play_as.as_ref(), &mut self.rocket_on),
@@ -2998,7 +3020,7 @@ impl Viewer {
                             shot.origin[2] + (a.cos() * 90.0 * 32.0) as i32,
                         ];
                         let target = if shot.first_person {
-                            self.look.target
+                            aimed
                         } else {
                             // On screen, and in a room that is (0x447BD0).
                             cr.disc_target(shooter.pos_obj(), &|at, r| {
@@ -3231,7 +3253,7 @@ impl Viewer {
                         .map(|(start, end, color, width)| ts2::laser::Beam { start, end, step: [0; 3], life: 0x20, steps: 1, color, width })
                         .collect();
                     // The grappling hook's rope (0x44E100 type 0x22: brown, 0x1E wide).
-                    if let Some((start, end)) = player.rope {
+                    for (start, end) in std::iter::once(&*player).chain(self.coop.iter().flat_map(|c| &c.partners).map(|q| &q.player)).filter_map(|p| p.rope) {
                         self.lasers.ribbons.push(ts2::laser::Beam { start, end, step: [0; 3], life: 0x20, steps: 1, color: [0x80, 0x60, 0x20], width: 0x1E });
                     }
                 }
@@ -3634,18 +3656,17 @@ impl Viewer {
                     // Health is each player's own: what a partner picks up heals them.
                     let mut evs: Vec<(Option<usize>, ts2::pickups::Event)> = evs.into_iter().map(|e| (None, e)).collect();
                     if let Some(c) = self.coop.as_mut() {
-                        let (mine, discs) = (pk.health, pk.ammo_b);
+                        let (mine, hooks, discs) = (pk.health, pk.ammo_a, pk.ammo_b);
                         for (n, p) in c.partners.iter_mut().enumerate().filter(|(_, p)| p.player.health >= 0) {
-                            (pk.health, pk.ammo_b) = (p.player.health, p.player.disc_ammo);
+                            (pk.health, pk.ammo_a, pk.ammo_b) = (p.player.health, p.player.hook_ammo, p.player.disc_ammo);
                             evs.extend(pk.collect_at(p.player.pos.to_array()).into_iter().map(|e| (Some(n), e)));
                             if p.player.dying == 0 {
                                 p.player.health = pk.health;
                             }
-                            // Discs are whoever's took them. (Hooks are player 1's: they are
-                            // thrown in first person, which only player 1 has.)
-                            p.player.disc_ammo = pk.ammo_b;
+                            // Hooks and discs are whoever's took them.
+                            (p.player.hook_ammo, p.player.disc_ammo) = (pk.ammo_a, pk.ammo_b);
                         }
-                        (pk.health, pk.ammo_b) = (mine, discs);
+                        (pk.health, pk.ammo_a, pk.ammo_b) = (mine, hooks, discs);
                         // A shield is too, and the ball goes with the last one taken.
                         let took = evs.iter().rev().find(|(_, e)| matches!(e, ts2::pickups::Event::Collected { kind: ts2::pickups::Kind::Shield, .. })).map(|(n, _)| n.map_or(0, |n| n + 1));
                         c.shield = took.unwrap_or(holder);
@@ -4065,6 +4086,7 @@ impl Viewer {
     /// screen `draw` runs it once per view (`view_index`).
     fn build_frame(&mut self) {
         let aspect = self.gfx.as_ref().map_or(1.0, |g| self.view_aspect(g));
+        let inside = self.inside();
         let Some(gfx) = self.gfx.as_mut() else { return };
         // (creature index, position, yaw, animation)
         let mut placed: Vec<(usize, [f32; 3], f32, usize)> =
@@ -4157,7 +4179,7 @@ impl Viewer {
                 _ => placed.extend(self.spawns.iter().map(|&(ci, p)| (ci, p, 0.0, self.creature_anim[ci]))),
             }
         }
-        if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| p.first_person < 3 || p.first_person == 5 || self.view_index > 0), self.player_creature) {
+        if let (Some(p), Some(ci)) = (self.player.as_ref().filter(|p| (p.first_person < 3 || p.first_person == 5 || self.view_index > 0) && !inside[0]), self.player_creature) {
             let yaw = self.interp.facing(p.facing) + MODEL_YAW;
             match (self.anim_preview, p.anim.as_ref().and_then(|a| a.pose())) {
                 // Real move table: base layer + overlay at the frame its frame list gives.
@@ -4229,6 +4251,10 @@ impl Viewer {
             let alpha = self.interp.alpha;
             for (n, q) in co.partners.iter().enumerate() {
                 let p = &q.player;
+                // Not over their own eyes.
+                if (self.view_index == n + 1 && matches!(p.first_person, 3 | 4)) || inside[n + 1] {
+                    continue;
+                }
                 let Some(pose) = p.anim.as_ref().and_then(|a| a.pose()) else { continue };
                 // Blinking while invulnerable after a hit.
                 if p.hurt_timer > 0 && p.hurt_timer < 0x44 && (p.hurt_timer >> 2) & 1 == 1 {
@@ -4257,13 +4283,18 @@ impl Viewer {
             }
         }
         // Deviation (mod): first person with a weapon: the arm and the gun in view.
-        if let (Some(p), Some(pa)) = (self.player.as_ref().filter(|p| p.first_person == 4), self.play_as.as_ref())
+        // (Co-op: whoever's view this is.)
+        let viewer = match self.view_index.checked_sub(1) {
+            None => self.player.as_ref().map(|p| (p, self.play_as.as_ref(), &self.look, self.interp.fp_eye)),
+            Some(n) => self.coop.as_ref().and_then(|c| Some((&c.partners.get(n)?.player, self.partner_looks.get(n)?.as_ref(), c.looks.get(n)?, c.eyes(n, self.interp.alpha)))),
+        };
+        if let Some((p, Some(pa), look, fp_eye)) = viewer.filter(|(p, ..)| p.first_person == 4)
             && let Some(w) = &pa.weapon
         {
-            let eye = self.interp.fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
+            let eye = fp_eye.unwrap_or_else(|| ts2::look::FirstPerson::eye(p).map(|v| v as f32 / 32.0));
             let rad = |a: i32| (((a & 0xFFF) + 0x800) & 0xFFF) as f32 / 4096.0 * std::f32::consts::TAU - std::f32::consts::PI;
-            let yaw = rad(self.look.cam_yaw) + MODEL_YAW;
-            let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(self.look.cam_pitch));
+            let yaw = rad(look.cam_yaw) + MODEL_YAW;
+            let (arm, held) = w.spec.view_matrices(w.hand_centre, rad(look.cam_pitch));
             if let Some(c) = &w.view_arm {
                 let ms = vec![Some(arm); c.nodes.len()];
                 scene::merge(&mut batches, scene::creature_batches_matrices(&self.ngn, c, eye, yaw, pa.scale, &ms));
@@ -4634,6 +4665,7 @@ impl Viewer {
                 })
                 .collect();
             let mut c = coop::Coop::new(partners);
+            c.looks.iter_mut().for_each(|l| l.hooks.clone_from(&self.look.hooks));
             // Player 2's controller, if they claimed one at the character select.
             if let Some(f) = self.front.as_ref() {
                 c.p2_pad = f.devices[1].checked_sub(ts2::coop::controller(0)).map(usize::from);
@@ -5336,16 +5368,44 @@ impl Viewer {
             {
                 self.cam = c;
             }
-            // Player 1's helmet and arms are in player 1's view only.
-            let model = ts2::look::MODEL.map(|id| self.specials.objects.get(&(id as u16)).map(|s| s.scale));
+            // Helmets and arms are in their player's view only: the level's own set is player
+            // 1's, and another player's stand in for it while their view is built.
+            let model = ts2::look::MODEL.map(|id| (id as u16, self.specials.objects.get(&(id as u16)).cloned(), self.interp.specials_prev.get(&(id as u16)).copied()));
             if v > 0 {
                 ts2::look::MODEL.iter().for_each(|&id| self.specials.set_scale(id, [0; 3]));
-            }
-            self.build_frame();
-            for (id, scale) in ts2::look::MODEL.iter().zip(model) {
-                if let (Some(s), Some(scale)) = (self.specials.objects.get_mut(&(*id as u16)), scale) {
-                    s.scale = scale;
+                if scene_camera(self.script.as_deref(), v).is_none()
+                    && let Some((c, e)) = self.coop.as_ref().and_then(|c| Some((c, c.eyes(v - 1, self.interp.alpha)?)))
+                {
+                    self.cam.pos = game_to_world(e);
+                    for (id, s) in &c.arms[v - 1] {
+                        let mut s = s.clone();
+                        s.pos = e;
+                        self.specials.objects.insert(*id, s);
+                        self.interp.specials_prev.insert(*id, e);
+                    }
                 }
+            }
+            // So are the target's marker and the dot where the view meets something.
+            let looks = std::iter::once(&self.look).chain(self.coop.iter().flat_map(|c| &c.looks));
+            let hidden: Vec<(usize, i32)> = looks
+                .enumerate()
+                .filter(|(k, _)| *k != v)
+                .flat_map(|(_, l)| l.sights())
+                .flatten()
+                .filter(|&k| matches!(self.particles.slots[k].typ, 8 | 0x30))
+                .map(|k| (k, self.particles.slots[k].life))
+                .collect();
+            hidden.iter().for_each(|&(k, _)| self.particles.slots[k].life = 0);
+            self.build_frame();
+            hidden.into_iter().for_each(|(k, life)| self.particles.slots[k].life = life);
+            for (id, s, prev) in model {
+                if let Some(s) = s {
+                    self.specials.objects.insert(id, s);
+                }
+                match prev {
+                    Some(p) => self.interp.specials_prev.insert(id, p),
+                    None => self.interp.specials_prev.remove(&id),
+                };
             }
             let Some(u) = self.view_uniforms(r[2] as f32 / r[3].max(1) as f32) else { break };
             if let Some(g) = self.gfx.as_mut() {

@@ -126,7 +126,7 @@ You can change the buttons, and the keyboard keys, under Options, Configure Cont
 
 ### Co-op (beta):
 
-Two players can share the screen on one PC. This is new and still being tested, and not every gadget in the levels works for player 2 yet.
+Two players can share the screen on one PC. This is new and still being tested.
 
 Pick **co op** in the main menu. Each player presses jump to join, left or right to choose a character (Buzz, or Woody if you have the Play as Woody mod), and jump again when ready. Up or down switches how the screen is split. You share coins and lives, and have your own health.
 
@@ -137,6 +137,8 @@ Pick **co op** in the main menu. Each player presses jump to join, left or right
 | Numpad 1 | Spin attack; in the air, stomp |
 | Numpad 2 | Fire the wrist laser |
 | Hold Numpad 3 | Warp to the other player |
+| Numpad 4 | First person, and back; the arrow keys aim |
+| Numpad 6 | In first person: next target; hold to lock on |
 
 Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in your saves folder ([see above](#where-your-files-are-kept)); it appears the first time you play co-op. Most Mac keyboards have no numpad, so on a Mac, give player 2 other keys there or use a controller.
 

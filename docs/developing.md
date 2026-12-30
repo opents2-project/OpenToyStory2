@@ -407,11 +407,10 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
   6. Pause, the end of the level and the results in split screen.
   7. A Woody partner's look, and a real controller.
 - **Known gaps, in the order to take them:**
-  1. Player 2 has no first-person mode, so no aiming up and no grappling hook.
-  2. Shared counters drawn once across the top. A speech box is in its player's view only, squeezed to the view's shape with the split horizontal.
-  3. Player 2 on the options' controls page (today only `coop-keys.txt`).
-  4. The level creator's courses, goals and triggers still see player 1 only (moving pieces carry both).
-  5. The lap counter shows the leading player's laps in both views.
+  1. Shared counters drawn once across the top. A speech box is in its player's view only, squeezed to the view's shape with the split horizontal.
+  2. Player 2 on the options' controls page (today only `coop-keys.txt`).
+  3. The level creator's courses, goals and triggers still see player 1 only (moving pieces carry both).
+  4. The lap counter shows the leading player's laps in both views.
 - **Never verified:** real controllers (the owner has none), and how a Woody partner looks (checked by load logs and tests only, by the owner's rule).
 
 The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz or a character from an installed play-as mod, with shared collectables, pause, exits and results. Online play comes later. The design that was agreed:
@@ -529,7 +528,9 @@ The owner's brief (Dec 2026): local split-screen co-op, two players, each Buzz o
 - **Warp prompt:** each view says "hold … to warp to player n" for 5 s when the two get far apart (`coop::APART`), and "… to join player n!" all through a boss fight that player could join (`WarpPrompt`).
 - **A race or challenge won by one player is over for both** (the owner's rule); tests cover levels 1, 2, 4, 5, 7, 8, 10, 11, 13 and 14, which are all that have one.
 - **Player 1 in first person** is drawn as Buzz in player 2's view (it was the loose helmet and arms).
-- **Checks:** `coop_tests.rs` plays each thing twice, once with each player, and compares: moving things and surfaces, creatures and conversations, boxes and poles, pickups, bosses, shots, the token menu, the car races of levels 1 and 2, a second conversation, and warping into a boss fight. The random routes of level 4's cranes and lifts are left out of the comparison, and nothing was in reach to shoot in the shooting test on campaign levels 3 and 12. `cargo test --release --workspace` with `TS2_GAME_DIR` set: 517 passed, 0 failed, 1 ignored (the disc-image test). A scripted single-player tour of all 15 levels matches the build before the change tick for tick. Player 2 reading Rex's hint in level 1 was checked by eye in both splits. Not hand-tested, and no level was played through in co-op.
+- **First person for player 2:** the same view, aiming, targets and grappling hook, with Numpad4 (L1) and Numpad6 (R1), rows nine and ten of `coop-keys.txt`. Each partner has their own `look::FirstPerson` (`Coop::looks`, run by `Coop::look`), which exists only in co-op; single-player runs the code it always did. The level has one helmet and pair of arms, so a partner's are kept in `Coop::arms` and swapped in while their view is built; the aiming dot and the target's marker show only to whoever is aiming. Hooks now belong to whoever picked them up, as discs do. A play-as character without the laser stays out of it, as in single-player.
+- **Presses on fast screens:** a press of player 2's in a frame that ran no game tick (more than 60 frames a second) was lost; it now waits for the next tick.
+- **Checks:** `coop_tests.rs` plays each thing twice, once with each player, and compares: moving things and surfaces, creatures and conversations, boxes and poles, pickups, bosses, shots, the token menu, the car races of levels 1 and 2, a second conversation, warping into a boss fight, first person in every level, and a throw at the hook points that could be locked on from nearby (14, in levels 5 and 10). The random routes of level 4's cranes and lifts are left out of the comparison, and nothing was in reach to shoot in the shooting test on campaign levels 3 and 12. `cargo test --release --workspace` with `TS2_GAME_DIR` set: 520 passed, 0 failed, 1 ignored (the disc-image test). A scripted single-player tour of all 15 levels matches the build before the change tick for tick. Player 2 reading Rex's hint, and player 2 (and both at once) in first person, were checked by eye in level 1. Not hand-tested, and no level was played through in co-op.
 
 **Resume:** the hand test in "Where it stands" above, then its known gaps, in order.
 

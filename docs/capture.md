@@ -65,7 +65,7 @@ The script words:
 | `cmd:get+health` | Types a command in the console, `+` for a space. |
 | `?` | Prints Buzz's position (and, in co-op, the other players'). |
 | `digest:file.txt` | From here on, writes a hash of the game state for every game tick, so two builds can be compared tick for tick (see "Co-op progress" in developing.md). |
-| `+p2:Key` / `-p2:Key` | Co-op (`--players 2`): presses or lets go of one of player 2's keys (`ArrowUp`, `Numpad0`, `Numpad3` held for warp, …). Player 1's warp is `+KeyG` held. |
+| `+p2:Key` / `-p2:Key` | Co-op (`--players 2`): presses or lets go of one of player 2's keys (`ArrowUp`, `Numpad0`, `Numpad3` held for warp, `Numpad4` first person, `Numpad6` lock on, …). Player 1's warp is `+KeyG` held. |
 
 Co-op options for a level opened directly: `--players 2` plays it with two players, split as the graphics page says (one above the other by default), and `--split side` or `--split stacked` overrides that for the run. From the front end, "co op" in the main menu opens the character select, then does the same.
 | `victory` | Starts the level exit's "To infinity, and beyond!" where Buzz stands: the stance, then the flight. |

@@ -742,3 +742,171 @@ fn the_warp_prompt_tells_whoever_could_warp() {
     assert_eq!(one, None, "at the boss");
     assert!(two.unwrap().ends_with("to join player 1!"));
 }
+
+/// First person's own buttons for player `two`: L1 (look), R1 (lock) or the laser.
+fn sight(v: &mut Viewer, two: bool, b: char, down: bool) {
+    if two {
+        v.coop_key(match b { 'l' => KeyCode::Numpad4, 'r' => KeyCode::Numpad6, _ => KeyCode::Numpad2 }, down);
+        return;
+    }
+    match b {
+        'l' => v.look_pressed |= down,
+        'r' => {
+            v.r1_pressed |= down;
+            if down { v.keys.insert(KeyCode::KeyX) } else { v.keys.remove(&KeyCode::KeyX) };
+        }
+        _ => {
+            v.fire_held = down;
+            v.fire_pressed |= down;
+        }
+    }
+}
+
+fn aim(v: &mut Viewer, two: bool, dir: usize, down: bool) {
+    let k = [[KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD], [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight]][two as usize][dir];
+    if two {
+        v.coop_key(k, down);
+    } else if down {
+        v.keys.insert(k);
+    } else {
+        v.keys.remove(&k);
+    }
+}
+
+fn ticks(v: &mut Viewer, n: usize) {
+    (0..n).for_each(|_| v.update(TICK));
+}
+
+/// Into first person, looking about, locking on, shooting and out again: the same for either
+/// player in every level, and nothing of the other's changes.
+#[test]
+fn first_person_is_the_same_for_player_two() {
+    let bad = each_level(|n| {
+        let run = |two: bool| -> Option<(Vec<String>, Vec<String>)> {
+            let mut v = level(n)?;
+            // The other one out of the way of nothing in particular: beside, as they started.
+            let at = who(&v, false).pos;
+            place(&mut v, two, at, 0x300);
+            ticks(&mut v, 30);
+            let (mut seen, mut bad) = (Vec::new(), Vec::new());
+            let state = |v: &Viewer| {
+                let p = who(v, two);
+                let look = if two { &v.coop.as_ref().unwrap().looks[0] } else { &v.look };
+                // (To the nearest few of 4096: level 13's belts carry them as they aim.)
+                format!("fp {} at {:.0?} facing {} look {:?} target {:?} sights {:?}", p.first_person, p.pos, (p.facing + 4) >> 3, p.look.map(|a| (a + 4) >> 3), look.target, look.sights().map(|s| s.map(|k| v.particles.slots[k].typ)))
+            };
+            let other = who(&v, !two).pos;
+            let arms = |v: &Viewer| v.specials.objects.get(&(ts2::look::MODEL[0] as u16)).map(|s| (s.hidden, s.scale, s.pos));
+            let rest = arms(&v);
+            sight(&mut v, two, 'l', true);
+            ticks(&mut v, 2);
+            sight(&mut v, two, 'l', false);
+            seen.push(state(&v));
+            if who(&v, two).first_person != 4 {
+                bad.push(format!("not in first person: {}", state(&v)));
+            }
+            for (dir, len) in [(0, 40), (3, 30), (1, 25), (2, 50)] {
+                aim(&mut v, two, dir, true);
+                ticks(&mut v, len);
+                aim(&mut v, two, dir, false);
+                ticks(&mut v, 5);
+                seen.push(state(&v));
+            }
+            if two && arms(&v) != rest {
+                bad.push(format!("player 1 got the helmet: {:?}", arms(&v)));
+            }
+            if two && arms(&v).is_some() && v.coop.as_ref().unwrap().arms[0].len() != 3 {
+                bad.push("player 2 has no helmet and arms".into());
+            }
+            sight(&mut v, two, 'r', true);
+            ticks(&mut v, 12);
+            sight(&mut v, two, 'r', false);
+            seen.push(state(&v));
+            sight(&mut v, two, 'f', true);
+            ticks(&mut v, 3);
+            sight(&mut v, two, 'f', false);
+            seen.push(format!("beams {}", v.lasers.beams.iter().filter(|b| b.life > 0).count()));
+            if who(&v, !two).first_person != 0 || (n != 13 && who(&v, !two).pos.distance(other) > 200.0) {
+                bad.push("the other player was moved or sent into first person".into());
+            }
+            sight(&mut v, two, 'l', true);
+            ticks(&mut v, 2);
+            sight(&mut v, two, 'l', false);
+            seen.push(state(&v));
+            if who(&v, two).first_person != 0 {
+                bad.push("can't get out".into());
+            }
+            Some((seen, bad))
+        };
+        let (Some(one), Some(two)) = (run(false), run(true)) else { return Vec::new() };
+        let mut bad = one.1.iter().map(|b| format!("player 1: {b}")).chain(two.1).collect::<Vec<_>>();
+        bad.extend(one.0.iter().zip(&two.0).filter(|(a, b)| a != b).map(|(a, b)| format!("{a}\n      / {b}")));
+        bad
+    });
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Every grappling hook point: locked on and thrown at by either player from the same place, it
+/// takes them to the same place.
+#[test]
+fn the_grappling_hook_works_the_same_for_player_two() {
+    let tried = std::sync::atomic::AtomicUsize::new(0);
+    let bad = each_level(|n| {
+        let Some(v) = level(n) else { return Vec::new() };
+        let hooks = v.look.hooks.clone();
+        let mut bad = Vec::new();
+        for (k, h) in hooks.iter().enumerate() {
+            let top = Vec3::from(h.map(|c| c as f32));
+            // Somewhere below or level with it, in sight, facing it.
+            let spot = (0..48).find_map(|i| {
+                let a = (i % 16) as f32 / 16.0 * std::f32::consts::TAU;
+                let r = 900.0 + 900.0 * (i / 16) as f32;
+                let (x, z) = (top.x + a.sin() * r, top.z + a.cos() * r);
+                let y = v.world.floor_below(x, z, top.y - 100.0)?;
+                let eye = Vec3::new(x, y - 384.0, z);
+                let to = top - Vec3::Y * 208.0 - eye;
+                (to.length() < 5000.0 && v.world.sweep(eye, to * 0.9, 1.0).is_none()).then(|| (Vec3::new(x, y, z), ts2::boxes::angle12(top.x - x, top.z - z)))
+            });
+            let Some((from, facing)) = spot else { continue };
+            let throw = |two: bool| {
+                let mut v = level(n).unwrap();
+                v.creatures.as_mut().unwrap().slots.iter_mut().for_each(|c| c.id = 0);
+                place(&mut v, two, from, facing);
+                ticks(&mut v, 20);
+                if two { v.coop.as_mut().unwrap().partners[0].player.hook_ammo = 5 } else { v.player.as_mut().unwrap().hook_ammo = 5 }
+                sight(&mut v, two, 'l', true);
+                ticks(&mut v, 2);
+                sight(&mut v, two, 'l', false);
+                // Up to it, and lock.
+                aim(&mut v, two, 0, true);
+                ticks(&mut v, 10);
+                aim(&mut v, two, 0, false);
+                sight(&mut v, two, 'r', true);
+                ticks(&mut v, 40);
+                let locked = who(&v, two).hook_target;
+                sight(&mut v, two, 'f', true);
+                ticks(&mut v, 3);
+                sight(&mut v, two, 'f', false);
+                let rope = who(&v, two).rope.is_some();
+                let mut roped = 0;
+                for _ in 0..200 {
+                    v.update(TICK);
+                    roped += !v.lasers.ribbons.is_empty() as usize;
+                }
+                let p = who(&v, two);
+                (locked, rope, p.hook_ammo, p.pos.round(), roped > 0)
+            };
+            let (one, two) = (throw(false), throw(true));
+            tried.fetch_add((one.0.is_some() && one.2 == 4) as usize, std::sync::atomic::Ordering::Relaxed);
+            println!("P level {n} hook {k}: {one:?} / {two:?}");
+            if one.0 != two.0 || one.1 != two.1 || one.2 != two.2 || one.3.distance(two.3) > 2.0 || one.4 != two.4 {
+                bad.push(format!("hook {k}: {one:?} / {two:?}"));
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    if std::env::var_os("TS2_GAME_DIR").is_some() {
+        assert!(tried.into_inner() > 0, "a hook was thrown");
+    }
+}
