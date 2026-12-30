@@ -1440,6 +1440,8 @@ pub struct Player {
     /// 0x53C814 the slide's direction (downhill on the floor under him); this tick's push
     /// along the facing (1, or -1 facing uphill) and turn cap (0x4346C0's +0x18).
     pub slip: u8,
+    /// Deviation (mod): how fast slides go, against the original's 1 (`set slide speed`).
+    pub slide_speed: f32,
     slide_dir: i32,
     slide: i32,
     turn_cap: i32,
@@ -1602,6 +1604,7 @@ impl Player {
             launched: false,
             rocket_lit: false,
             slip: 0,
+            slide_speed: 1.0,
             slide_dir: 0,
             slide: 0,
             turn_cap: TURN_CAP,
@@ -3031,6 +3034,13 @@ impl Player {
             (side_decel, friction, max, MAX_FORWARD)
         };
         let accel = if self.rocket > 0 { 0xA0 } else { self.accel_now };
+        // Deviation (mod): a faster slide.
+        let (max, fwd_max, accel) = if self.slip != 0 && self.slide_speed != 1.0 {
+            let by = |v: i32| (v as f32 * self.slide_speed) as i32;
+            (by(max), by(fwd_max), by(accel))
+        } else {
+            (max, fwd_max, accel)
+        };
         let (s, c) = (sin12(self.facing), cos12(self.facing));
         let [vx, _, vz] = self.vel;
         let toward_zero = |v: i32, by: i32| if v < 0 { (v + by).min(0) } else { (v - by).max(0) };

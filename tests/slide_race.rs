@@ -11,10 +11,6 @@ use ts2::game::{Input, Player, World};
 use ts2::pickups::{Event, Kind, Pickups};
 use ts2::scenefile;
 
-/// How hard the bot leans: to a level unit off its line, and to an object unit a tick of drift.
-const LEAN: f32 = 0.003;
-const EASE: f32 = 0.002;
-
 struct Race {
     world: World,
     moving: Vec<Moving>,
@@ -37,7 +33,7 @@ fn race() -> Option<(Race, Vec<Vec3>)> {
     let (raw, dat) = (read("raw"), read("dat"));
     let level = custom::load(&entry, &dat).unwrap();
     let mut scenes = level.scenes(&raw, &dat);
-    assert_eq!(scenefile::take_still(&mut scenes).iter().filter(|c| c.creature == "HOOLA").count(), 8);
+    assert_eq!(scenefile::take_still(&mut scenes).iter().filter(|c| c.creature == "HOOLA").count(), 13);
     let (mut pickups, listed) = scenefile::pickups(ts2::formats::exe::level_number(&base).unwrap(), &dat, None, &scenes).unwrap();
     custom::blank_pickups(&mut pickups, listed);
     let mut ngn = ngn::parse(&std::fs::read(&base).unwrap()).unwrap();
@@ -85,7 +81,7 @@ fn metres(p: Vec3) -> Vec3 {
 /// way down (radians, 0 along +z).
 fn track() -> Vec<(Vec3, f32)> {
     let (mut at, mut heading, mut out) = (Vec3::ZERO, 0.0f32, Vec::new());
-    for (metres, bend) in [(22, 0.0), (41, 90.0), (14, 0.0), (82, -180.0), (14, 0.0), (41, 90.0), (24, 0.0)] {
+    for (metres, bend) in [(22, 0.0), (41, 90.0), (14, 0.0), (82, -180.0), (14, 0.0), (41, 90.0), (30, 0.0), (35, -90.0), (16, 0.0), (69, 180.0), (36, 0.0), (35, -90.0), (30, 0.0)] {
         for _ in 0..metres {
             heading -= f32::to_radians(bend) / metres as f32;
             at += Vec3::new(heading.sin(), 0.0, heading.cos()) * custom::SCALE;
@@ -103,35 +99,59 @@ fn along(track: &[(Vec3, f32)], p: Vec3) -> (usize, f32, f32) {
     (s, (p - at).dot(Vec3::new(way.cos(), 0.0, -way.sin())), way)
 }
 
-#[test]
-fn a_bot_goes_through_every_hoop() {
-    let Some((mut r, coins)) = race() else { return };
+/// How a bot steers: how far ahead it looks (metres), and how hard it leans to a level unit off its
+/// line and to an object unit a tick of drift.
+#[derive(Debug, Clone, Copy)]
+struct Style(usize, f32, f32);
+
+/// Gets every hoop.
+const GOOD: Style = Style(11, 0.004, 0.0015);
+
+/// Rides down to the bottom; the coins it got, and the race.
+fn ride(style: Style) -> Option<(i32, Race)> {
+    let (mut r, coins) = race()?;
     let track = track();
     let hoops: Vec<(usize, f32)> = coins.iter().map(|c| along(&track, *c)).map(|(s, side, _)| (s, side)).collect();
-    let goal = Vec3::from(r.run.goal.unwrap().reach.unwrap());
-    let mut missed = Vec::new();
     loop {
         let (s, side, way) = along(&track, r.player.pos);
-        let done = if s + 1 < track.len() {
-            // Down the slide, leaning towards the next hoop's place and against his drift.
-            let want = hoops.iter().find(|h| h.0 >= s).map_or(0.0, |h| h.1);
-            let v = r.player.vel;
-            let drift = v[0] as f32 * way.cos() - v[2] as f32 * way.sin();
-            let lean = ((want - side) * LEAN - drift * EASE).clamp(-0.6, 0.6);
-            r.step([(way + lean).sin(), (way + lean).cos()])
-        } else {
-            r.towards(goal)
-        };
-        if let Some(k) = hoops.iter().rposition(|h| h.0 + 2 < s).filter(|&k| r.coins + (missed.len() as i32) <= k as i32) {
-            missed.push((k, side / custom::SCALE));
+        if s + 1 == track.len() {
+            return Some((r.coins, r));
         }
-        if done == Step::Finished {
-            break;
-        }
-        assert!(r.player.health >= 0 && r.ticks < 60 * 60, "at {:?}, {s} m along, {} coins, missed (hoop, metres right) {missed:?}", metres(r.player.pos), r.coins);
+        let ahead = track[(s + style.0).min(track.len() - 1)].1;
+        let want = hoops.iter().find(|h| h.0 >= s).map_or(0.0, |h| h.1);
+        let v = r.player.vel;
+        let drift = v[0] as f32 * way.cos() - v[2] as f32 * way.sin();
+        let lean = ((want - side) * style.1 - drift * style.2).clamp(-0.9, 0.9);
+        r.step([(ahead + lean).sin(), (ahead + lean).cos()]);
+        // (The slide drops 0.38 m to the metre from 95 m up.)
+        let over = metres(r.player.pos).z - (95.0 - 0.38 * s as f32);
+        assert!(over > -4.0 && r.player.health >= 0, "{style:?} fell off at {s} m");
+        assert!(r.ticks < 60 * 60, "{style:?} stopped at {s} m");
     }
-    println!("finished in {}", custom::clock(r.run.time));
-    assert_eq!(r.coins, 8);
+}
+
+#[test]
+fn a_bot_goes_through_every_hoop() {
+    let Some((coins, mut r)) = ride(GOOD) else { return };
+    assert_eq!(coins, 13);
+    let goal = Vec3::from(r.run.goal.unwrap().reach.unwrap());
+    while r.towards(goal) != Step::Finished {
+        assert!(r.ticks < 60 * 60, "not finished");
+    }
+}
+
+/// However he's steered, nothing on the way keeps him or takes him off the slide.
+#[test]
+fn every_way_down_gets_to_the_bottom() {
+    for ahead in [6, 8, 10, 12, 14] {
+        for lean in [0.0015, 0.003, 0.004] {
+            for ease in [0.0005, 0.001, 0.002] {
+                if ride(Style(ahead, lean, ease)).is_none() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -146,7 +166,7 @@ fn the_gate_waits_for_the_button_and_the_pad_goes_back_up() {
         r.step([0.0, 1.0]);
     }
     assert!(metres(r.player.pos).y < 0.0 && r.console.text().is_empty(), "{:?}", metres(r.player.pos));
-    let pad = Vec3::from(r.triggers.list[3].pos);
+    let pad = Vec3::from(r.triggers.list.last().unwrap().pos);
     r.player.teleport(pad + Vec3::Y * 200.0);
     for _ in 0..30 {
         r.step([0.0; 2]);
@@ -170,5 +190,5 @@ fn letting_go_gets_him_down() {
         slow += (v < 300.0) as i32;
         assert!(r.player.health >= 0 && r.ticks - from < 60 * 90, "stopped at {:?}", metres(r.player.pos));
     }
-    assert!(slow == 0 && r.ticks - from < 60 * 35, "down in {} ticks, {slow} of them slow", r.ticks - from);
+    assert!(slow == 0 && r.ticks - from < 60 * 38, "down in {} ticks, {slow} of them slow", r.ticks - from);
 }

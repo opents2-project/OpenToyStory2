@@ -5,6 +5,7 @@
 //!   where he is, `~-200` is 200 less.
 //! - `get [health|lives|position|coins|time]`: says what it is; without a word, all of them.
 //! - `set health n`, `set lives n`.
+//! - `set slide speed n`: how fast slides go from now on, 1 to 3 times the usual.
 //! - `play <object>`: a moving object of the level's `.glb` plays its animation once.
 //! - `say <text>`
 //! - `help`
@@ -47,6 +48,7 @@ pub enum Command {
     Get(Vec<What>),
     SetHealth(i32),
     SetLives(i32),
+    SetSlideSpeed(f32),
     Play(String),
     Say(String),
     Help,
@@ -96,7 +98,11 @@ impl Command {
             "set" => match words.first() {
                 Some(&"health") => whole("health", 1, 14).map(Command::SetHealth),
                 Some(&"lives") => whole("lives", 0, 99).map(Command::SetLives),
-                _ => Err("set health or set lives, and a number".into()),
+                Some(&"slide") => match words[1..] {
+                    ["speed", n] => n.parse().ok().filter(|n| (1.0..=3.0).contains(n)).map(Command::SetSlideSpeed).ok_or_else(|| "slide speed is a number from 1 to 3".into()),
+                    _ => Err("set slide speed wants a number".into()),
+                },
+                _ => Err("set health, set lives or set slide speed, and a number".into()),
             },
             "play" if !rest.is_empty() => Ok(Command::Play(rest.to_owned())),
             "play" => Err("play wants the name of a moving object".into()),
@@ -143,6 +149,10 @@ impl Command {
             Command::SetLives(n) => {
                 p.lives = *n;
                 format!("lives {n}")
+            }
+            Command::SetSlideSpeed(n) => {
+                p.slide_speed = *n;
+                format!("slide speed {n}")
             }
             Command::Play(name) => {
                 let mut found = false;
@@ -364,7 +374,7 @@ mod tests {
         }
         assert_eq!(Command::parse("/get info health player"), Ok(Command::Get(vec![What::Health])));
         assert_eq!(Command::parse("play Big Door"), Ok(Command::Play("Big Door".into())));
-        for line in ["tp 1 2", "tp 1 2 x", "tp 1 2 nan", "tp 1 2 inf", "tp 1 2 1e30", "get hat", "set health 0", "set health", "play", "fly", ""] {
+        for line in ["tp 1 2", "tp 1 2 x", "tp 1 2 nan", "tp 1 2 inf", "tp 1 2 1e30", "get hat", "set health 0", "set health", "set slide speed 9", "set slide", "play", "fly", ""] {
             assert!(Command::parse(line).is_err(), "{line}");
         }
     }
@@ -376,6 +386,7 @@ mod tests {
         assert_eq!((p.pos, p.vel), (Vec3::new(100.0, -30.0, 30.0), [0; 3]));
         assert_eq!(enter(&mut c, &mut p, "set health 5"), "health 5");
         assert_eq!(enter(&mut c, &mut p, "get health"), "health 5");
+        assert_eq!((enter(&mut c, &mut p, "set slide speed 1.5"), p.slide_speed), ("slide speed 1.5".into(), 1.5));
         assert_eq!(enter(&mut c, &mut p, "get coins"), "coins 3");
         assert_eq!(enter(&mut c, &mut p, "get time"), "time 0.01.50");
         assert!(enter(&mut c, &mut p, "play door").contains("nothing"));
