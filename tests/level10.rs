@@ -184,3 +184,29 @@ fn wall_mice_crawl_up_their_walls() {
     assert_eq!(l.cr.slots[1].angles[0], 0xC00, "lying on the wall");
     assert!(walker_z > 0x2000, "slot 4 walks across its floor, {walker_z}");
 }
+
+/// Off the lip at the top of the last slide's lower half he lands on the slide or in the pit
+/// before it, not through the lip: under the slide there's nothing, and he'd leave the level.
+#[test]
+fn the_slides_lip_holds() {
+    let Some(l) = load() else { return };
+    let mut under = Vec::new();
+    for z in (3960..4130).step_by(10) {
+        for h in [1536, 1792, 2048, 2304, 2560] {
+            for wait in [0, 12, 30] {
+                let mut p = Player::new(Vec3::new(7000.0, -6700.0, z as f32));
+                let a = h as f32 / 4096.0 * std::f32::consts::TAU;
+                for t in 0..160 {
+                    let run = (wait..wait + 20).contains(&t);
+                    p.tick(&l.world, if run { [a.sin(), a.cos()] } else { [0.0; 2] }, false, false);
+                    // (The slide is the plane y = -z - 2500, from z = 4000 on down.)
+                    if (2600.0..3980.0).contains(&p.pos.z) && p.pos.y > -p.pos.z - 2500.0 + 200.0 {
+                        under.push((z, h, wait, p.pos));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    assert!(under.is_empty(), "{} of 255 go under it: {:?}", under.len(), under.first());
+}

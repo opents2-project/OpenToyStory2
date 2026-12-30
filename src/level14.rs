@@ -102,6 +102,9 @@ impl Level14 {
             specials.set_scale(off, if lit { [0; 3] } else { [4096; 3] });
             specials.set_scale(on, if lit { [4096; 3] } else { [0; 3] });
         }
+    }
+    /// 0x42DAD0: how many presses are left.
+    fn presses_left(&self, specials: &mut Specials) {
         for id in 0x36..0x3A {
             specials.set_scale(
                 id,
@@ -140,6 +143,7 @@ impl Level14 {
             specials.set_scale(id + 4, [0; 3]);
         }
         self.lamps(specials);
+        self.presses_left(specials);
     }
     fn puzzle(&mut self, specials: &mut Specials, player: &Player) {
         if near(player.pos_obj(), [-0xD2AC0, -0xF9F7, -0x98D72], 500) {
@@ -155,12 +159,29 @@ impl Level14 {
                     l.from[1] += 0x8000;
                 }
                 self.sounds.push((0xFFFB, player.pos_obj()));
+                // Deviation (owner's request): the markers over the buttons stay until it's
+                // solved. The original puts them out at the first press, for good.
+                for k in 0..4 {
+                    self.put_out.push((k, 1));
+                }
             }
-            if !self.solved {
+            if self.solved {
+                // Every lamp flashes, 43 ticks on and 21 off.
+                self.presses = (self.presses + 1) & 0x3F;
+                self.bits = if self.presses > 0x14 { 0xFF } else { 0 };
+                self.lamps(specials);
+                // The scene's camera follows the token down.
+                if let (true, Some(at)) = (self.token_drop < 300 * 128, specials.pos_obj(0x74))
+                    && let Some(l) = self.look.as_mut()
+                {
+                    l.at = at;
+                }
+            } else {
                 if self.presses <= 0 {
                     if self.presses == 0 {
                         self.bits = 0;
                         self.lamps(specials);
+                        self.presses_left(specials);
                     }
                     self.presses -= 1;
                     if self.presses < -60 {
@@ -177,10 +198,8 @@ impl Level14 {
                     self.pressed = Some((id, 12));
                     specials.set_scale(id, [0; 3]);
                     specials.set_scale(id + 4, [4096; 3]);
-                    for k in 0..4 {
-                        self.put_out.push((k, 1));
-                    }
                     self.lamps(specials);
+                    self.presses_left(specials);
                 }
             }
         }
@@ -201,15 +220,16 @@ impl Level14 {
                 let bob = sin_table(self.float_phase) / 2 + self.token_drop;
                 pos[1] += if id == 0x74 {
                     sin_table(self.float_phase) / 4 + self.token_drop - 0xA000
-                } else if id == 0x31 || id == 0x32 {
-                    bob >> 2
                 } else {
+                    // Deviation: the helicopter's low-detail copy (0x31, its rotor 0x32) moves
+                    // with it. The original moves that a quarter as far, but doesn't draw it
+                    // this near; here it's drawn behind the detailed one, and hung over it.
                     bob
                 };
                 let pos = pos.map(|v| v >> 5);
                 specials.set_pos(id, pos);
                 if id == 0x74 {
-                    self.token_moves.push((0, pos));
+                    self.token_moves.push((3, pos));
                 }
             }
         }
@@ -219,6 +239,7 @@ impl Level14 {
         self.float_phase = (self.float_phase + 33) & 0xFFF;
     }
     fn plane(&mut self, world: &World, specials: &mut Specials, player: &mut Player) {
+        player.keep_on(world, 0);
         let before = world.mover_turn(0);
         self.plane_angle = (self.plane_angle + 1) & 0xFFF;
         let a = self.plane_angle;
@@ -261,6 +282,7 @@ impl Level14 {
         if cr.slots.len() <= K {
             return;
         }
+        let near_by = cr.boss_in_reach(K);
         if self.boss_phase == 0 && near(player.pos_obj(), cr.slots[K].pos, 300) {
             self.boss_phase = 1;
             self.talk(K, 1, 0x4F46D0, None, None);
@@ -272,7 +294,11 @@ impl Level14 {
             self.health = cr.slots[K].health;
         }
         if self.boss_phase == 2 {
-            self.boss_hud = true;
+            // His own routine, 0x42D3E0, only runs with him in play.
+            if !cr.boss_in_play() {
+                return;
+            }
+            self.boss_hud = near_by;
             let c = &mut cr.slots[K];
             if c.health != self.health {
                 self.health = c.health;
@@ -375,6 +401,8 @@ impl Script for Level14 {
         cr: &mut Creatures,
         coins: i32,
     ) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         // 0x42E600 sets every creature's draw distance (+0x42, beside the flags at +0x40) to
         // 0x708 (normally 0x500, 0x406CD0). The port doesn't model draw distance; this must not
         // touch the flags: 0x708 there marked every creature touched (0x200: Hamm and the
@@ -388,8 +416,8 @@ impl Script for Level14 {
             if cr.slots[k].health == 0x66 && cr.slots[k].id == 0x3B && touched(cr, k) {
                 cr.sheep += 1;
                 let pos = cr.slots[k].pos;
-                cr.slots[k].health = 0;
-                cr.slots[k].respawn = 10000;
+                cr.sparkle_burst([pos[0], pos[1] - 0x2000, pos[2]]);
+                cr.remove_slot(k);
                 self.sounds.push((0x1F, pos));
             }
         }
@@ -426,6 +454,7 @@ impl Script for Level14 {
             c.pos[0] = pos[0];
             c.pos[2] = pos[2];
             c.home = pos;
+            cr.rides = Some((pos, c.id));
         }
         self.boss(p, cr);
     }

@@ -611,6 +611,7 @@ impl Level2 {
     /// + 0x1C); its bar is health × 54 / 10; once it's gone, 120 ticks later, token 4.
     fn kite(&mut self, player: &Player, cr: &mut Creatures) {
         let [x, y, z] = player.pos_obj();
+        cr.boss_in_reach(KITE.0);
         let b = &mut cr.boss;
         self.boss_hud = std::mem::take(&mut b.hud);
         match b.state {

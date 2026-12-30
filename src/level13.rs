@@ -53,8 +53,10 @@ impl Level13 {
         exe: Option<&Exe>,
     ) -> Self {
         let mut s = Self {
+            // 0x503A3C: level 13's missing item (5, the mouth) and gift (bit 8, the hover boots).
             common: Common {
                 given: [false, false, false, true, false],
+                item: 5,
                 show_collectables: Some(false),
                 ..Default::default()
             },
@@ -231,6 +233,7 @@ impl Level13 {
     }
     fn boss(&mut self, player: &Player, cr: &mut Creatures) {
         const SLOT: usize = 0x20;
+        let near_by = cr.boss_in_reach(SLOT);
         let Some(c) = cr.slots.get_mut(SLOT) else {
             return;
         };
@@ -253,7 +256,11 @@ impl Level13 {
             c.rec.face = 0;
         }
         if self.boss_phase == 2 {
-            self.boss_hud = true;
+            // His own routine, 0x42BE60, only runs with him in play.
+            if !cr.boss_in_play() {
+                return;
+            }
+            self.boss_hud = near_by;
             self.taunt -= 1;
             if self.taunt < 0 {
                 self.taunt = self.rand() * 2 + 400;
@@ -421,13 +428,15 @@ impl Script for Level13 {
         cr: &mut Creatures,
         coins: i32,
     ) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         self.potato(
             cr,
             8,
             0x1F,
             [0x4F4268, 0x4F42B8, 0x4F4384],
             [-1, 0xE00],
-            0x10,
+            8,
         );
         self.hamm(cr, 6, 0x1D, None, 0, coins);
         self.hint_character(cr, 0x21, 0x22);

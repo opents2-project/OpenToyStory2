@@ -755,11 +755,12 @@ impl Level11 {
     }
 
     /// 0x4282D0 and the frame script's part: the gunslinger.
-    fn boss(&mut self, player: &Player, cr: &mut Creatures) {
+    fn boss(&mut self, player: &Player, cr: &mut Creatures, room: Option<u8>) {
         if cr.slots.len() <= BOSS {
             return;
         }
         let buzz = player.pos_obj();
+        let near_by = cr.boss_in_reach(BOSS);
         if self.phase == 0 {
             let inside = buzz[0] > -0xB17CE && buzz[0] < -0xA02CE && buzz[2] > -0x3AF7C && buzz[2] < -0x2B52C;
             if inside && buzz[1] < 0x1F448 {
@@ -769,7 +770,6 @@ impl Level11 {
         } else if self.phase == 1 {
             if self.cutscene.is_none() {
                 self.phase = 2;
-                self.boss_hud = true;
                 let c = &mut cr.slots[BOSS];
                 c.set_script(0x1C / 2);
                 c.rec.face = 0;
@@ -780,6 +780,10 @@ impl Level11 {
             self.reveals.push(4);
             self.given[4] = true;
             self.phase = 200;
+        }
+        // The rest is his own routine, 0x4282D0, which only runs with him in play.
+        if !cr.boss_in_play() {
+            return;
         }
         self.blink_boss = !self.blink_boss;
         let c = &mut cr.slots[BOSS];
@@ -838,6 +842,7 @@ impl Level11 {
         let c = &mut cr.slots[BOSS];
         if self.phase == 2 {
             self.common.boss_bar = Some((c.health - 9) * 0x36 / 0x14);
+            self.common.boss_hud = near_by && room == Some(2) && buzz[1] < 0x22405;
         }
         if c.health < 10 && self.phase == 2 {
             c.set_script(0x68 / 2);
@@ -977,6 +982,8 @@ impl Script for Level11 {
     }
 
     fn step_creatures(&mut self, world: &World, specials: &mut Specials, player: &Player, cr: &mut Creatures, coins: i32) {
+        // (Asked for anew every tick of the fight: the original's 0x52C832 runs out 90 ticks after.)
+        self.boss_hud = false;
         if !std::mem::replace(&mut self.started, true) && cr.slots.len() > BOSS {
             // The gunslinger waits pushed back; his health is remembered.
             cr.slots[BOSS].pos[2] += 0x10000;
@@ -990,6 +997,6 @@ impl Script for Level11 {
         self.finder(cr, 1, 0x11, CRITTER_ASK, CRITTER_THANKS, None, 1);
         self.horses(specials, cr, room);
         self.doors(world, specials, cr);
-        self.boss(player, cr);
+        self.boss(player, cr, room);
     }
 }

@@ -798,6 +798,8 @@ impl World {
                 best = Some(h);
             }
         };
+        // Contacts with edges further round than their face's limit below: the hit and the face.
+        let mut round: Vec<(Hit, Vec3)> = Vec::new();
         for t in self.candidates(p0.min(p1) - reach, p0.max(p1) + reach) {
             if only.is_some_and(|o| o != t.obj as usize) || (skip != 0 && self.objects.get(t.obj as usize).is_some_and(|o| o.flags & skip != 0)) {
                 continue;
@@ -827,10 +829,23 @@ impl World {
                 }
                 // Edges and corners only near the plane, as the original limits them.
                 let near = (d0 < 8.0 || d1 < 8.0) && (d0 >= -8.0 - r / 2.0 || d1 >= -8.0 - r / 2.0);
+                // 0x4813B0 / 0x481D00 take any motion, but a contact must come from this
+                // face's front (−0x80000 against normals of 2^14 × 2^14).
+                let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
+                // Deviation: that limit reaches some 64° round an edge from each of its faces, so
+                // where two meet in a sharp wedge there's a gap between them that neither holds,
+                // and he sinks past the edge into both (off the lip of a slide in level 10, and
+                // out of the level). An edge both faces see from their front holds there too.
+                if !near && mover.is_none() && (d0 < 8.0 || d1 < 8.0) && d0.max(d1) >= -r {
+                    for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+                        let Some(h) = sweep_edge(p0, d, e0, e1, r, 1.0, true).filter(front) else { continue };
+                        if round.iter().any(|(g, m)| m.dot(n) < 0.0 && (g.t - h.t).abs() < 1e-3 && g.normal.dot(h.normal) > 0.9999) {
+                            keep(Some(Hit { mover, surface, ..h }));
+                        }
+                        round.push((h, n));
+                    }
+                }
                 if near {
-                    // 0x4813B0 / 0x481D00 take any motion, but a contact must come from this
-                    // face's front (−0x80000 against normals of 2^14 × 2^14).
-                    let front = |h: &Hit| h.normal.dot(n) > -0x80000 as f32 / (1u32 << 28) as f32;
                     for (e0, e1) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
                         keep(sweep_edge(p0, d, e0, e1, r, 1.0, mover.is_none()).filter(front).map(|h| Hit { mover, surface, ..h }));
                     }
@@ -877,7 +892,7 @@ impl World {
     /// front of and ended behind puts it back at the wall's limit. Being pushed off a wall, backing
     /// out of what he has got into and keeping clear of slopes shift him without a sweep, and
     /// these walls hold only from the front: a unit behind one and he could walk out of the level.
-    /// So does a mover that drifts under him.
+    /// So does what carries him.
     /// (The original adds the push off a wall, 0x483491, to the motion its next pass sweeps.)
     fn within_boundary(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
         for &[a, b] in &self.bounds {
@@ -885,6 +900,38 @@ impl World {
             let behind = r - n.dot(glam::Vec2::new(to.x - a[0], to.z - a[1]));
             if behind > 0.0 && sweep_face(from, to - from, a, b, r).is_some() {
                 to += Vec3::new(n.x, 0.0, n.y) * behind;
+            }
+            // Its first point holds him on its own (`sweep_boundary`), where two walls meet in a
+            // corner: once too near that, neither wall would.
+            let off = |p: Vec3| glam::Vec2::new(p.x - a[0], p.z - a[1]);
+            if off(from).length() > r - 1.0 / 32.0 && off(to).length() < r {
+                let mut out = off(to).try_normalize().unwrap_or(n) * r;
+                // (Past it along the wall already: right up to where that holds him.)
+                if out.dot(glam::Vec2::new(b[0] - a[0], b[1] - a[1])) > 0.0 && out.dot(n) > 0.0 {
+                    out += n * (r - out.dot(n));
+                }
+                (to.x, to.z) = (a[0] + out.x, a[1] + out.y);
+            }
+        }
+        to
+    }
+
+    /// Where a centre that a tick took from `from` to `to` ends, held by the level's own walls: one
+    /// that was still holding him isn't let go of because something else pushed him on into it.
+    /// Deviation: the original has no such check. Here being pushed off one thing isn't swept
+    /// against the next, so wedged between a wall and what leans on it (the lamp in level 11's
+    /// living room) he crept into the wall until it no longer held, and out of the level.
+    fn within_walls(&self, from: Vec3, mut to: Vec3, r: f32) -> Vec3 {
+        let reach = Vec3::splat(r + 2.0);
+        for t in self.candidates(from.min(to) - reach, from.max(to) + reach) {
+            if t.n.y.abs() >= 0.5 || self.mover_of(&t).is_some() {
+                continue;
+            }
+            for n in if t.two_sided { [t.n, -t.n].to_vec() } else { vec![t.n] } {
+                let (d0, d1) = (n.dot(from - t.a) - r, n.dot(to - t.a) - r);
+                if d0 >= -PENETRATION && d1 < -PENETRATION && inside(to - n * (r + d1), t.a, t.b, t.c, n) {
+                    to += n * (d0.min(0.0) - d1);
+                }
             }
         }
         to
@@ -1215,6 +1262,8 @@ pub struct Player {
     /// bit 1 and the contact data 0x4885A0 reads), and the mover he stands on (bit 2).
     pub wall_mover: Option<(i32, Vec3)>,
     pub floor_mover: Option<(i32, Vec3)>,
+    /// On that mover by `keep_on`, for this tick's carry.
+    kept: bool,
     /// The stick is pushed this tick (pad & 0xF0).
     pub stick_pushed: bool,
     /// 0x53C5DC.
@@ -1325,6 +1374,10 @@ pub struct Player {
     turn_cap: i32,
     /// The normal of the floor he last stood on.
     floor_normal: Option<Vec3>,
+    /// 0x52F34C: where he last stood on safe ground, and the way he faced (`mark_safe`); and
+    /// the same on ground that stays put.
+    safe: Option<(Vec3, i32)>,
+    safe_fixed: Option<(Vec3, i32)>,
     /// 0x53C5E0: rocket boots ticks left (250 from the pickup, 0x4A4D60). He charges forward
     /// on his own at up to 0x800, steering without skids, and jumps at −0x640.
     pub rocket: i32,
@@ -1429,6 +1482,7 @@ impl Player {
             sounds_at: Vec::new(),
             wall_mover: None,
             floor_mover: None,
+            kept: false,
             stick_pushed: false,
             push_lock: 0,
             health: 14,
@@ -1481,6 +1535,8 @@ impl Player {
             slide: 0,
             turn_cap: TURN_CAP,
             floor_normal: None,
+            safe: None,
+            safe_fixed: None,
             water: (0, 0),
             in_water: false,
             floating: false,
@@ -1596,6 +1652,21 @@ impl Player {
     /// Standing on a low-grip floor: surface types 4–7 (0x436220), level 13's oil.
     pub fn slick(&self) -> bool {
         self.on_floor && self.surface.is_some_and(|s| s & 0xFC == 4)
+    }
+
+    /// Whether mover `id` is what's under him, as the original tells who rides on a mover
+    /// (0x4863A0): its floor from 32 above his feet to 16 below. Running up a slope his feet
+    /// leave it every other tick; on one that moves off meanwhile (level 14's plane) that would
+    /// lose him. Then he's on it all the same.
+    pub fn keep_on(&mut self, world: &World, id: i32) {
+        if self.floor_mover.is_none()
+            && let Some((y, Some(m), _, n)) = world.floor_below_full(self.pos.x, self.pos.z, self.pos.y - 32.0)
+            && m == id
+            && y - self.pos.y < 16.0
+        {
+            self.floor_mover = Some((m, n));
+            self.kept = true;
+        }
     }
 
     /// 0x48B640: Buzz touches mover `m`: it is the floor under him (0x4863A0 sets its flags
@@ -1899,7 +1970,9 @@ impl Player {
     fn hover_step(&mut self, world: &World, jump_held: bool) {
         self.fall_timer = 0;
         let y = self.y_obj();
-        let floor = world.floor_below(self.pos.x, self.pos.z, self.pos.y).map_or(y, |f| (f * 32.0) as i32);
+        // (His floor, 0x4863A0, is looked for from 0x400 above him: standing, his feet are a
+        // little under it.)
+        let floor = world.floor_below(self.pos.x, self.pos.z, self.pos.y - 32.0).map_or(y, |f| (f * 32.0) as i32);
         let vy = &mut self.vel[1];
         *vy = if y < floor - self.hover_height { (*vy + 0x20).min(0x180) } else { (*vy - 0x20).max(-0x180) };
         let mut jet = if jump_held {
@@ -2364,7 +2437,7 @@ impl Player {
         pre_move(self, world);
         // Standing on a mover that moved since the last tick (this tick's script, or the
         // creature-side scripts after the last one): carried with it (0x488E10).
-        if self.on_floor
+        if (std::mem::take(&mut self.kept) || self.on_floor)
             && let Some((m, _)) = self.floor_mover
         {
             let by = world.mover_motion(m);
@@ -2374,10 +2447,9 @@ impl Player {
             let mut to = self.pos + world.carry_by(m, self.pos - Vec3::Y * BODY_LIFT, by, BODY_RADIUS);
             // Deviation: the original adds this without a sweep, so a box that drifts a little
             // as it rises (level 7's stockroom) could take him behind a boundary wall he leans
-            // on. One that really goes somewhere still takes him along.
-            if by.with_y(0.0).length() < 1.0 {
-                to = world.within_boundary(self.pos, to, BODY_RADIUS);
-            }
+            // on, and level 13's suitcases, which leave through the wall at a belt's end, took
+            // him out of the level with them. The wall holds him.
+            to = world.within_boundary(self.pos, to, BODY_RADIUS);
             self.pos = to;
         }
         let motions = world.motions();
@@ -2415,6 +2487,7 @@ impl Player {
             self.slide_dir = crate::boxes::angle12(n.x, n.z);
         }
         self.fall_bookkeeping();
+        self.mark_safe(world);
 
         self.voice_timer = (self.voice_timer - 1).max(0);
         // Animation state, then the frame list. A list's 0xFE end code returns Buzz to state 0
@@ -2455,7 +2528,8 @@ impl Player {
     /// 0x4354E0: grab, climb, slide down and leave poles. Returns 0 when not on a pole, 1 on
     /// the tick Buzz lets go, 2 while climbing.
     fn climb_tick(&mut self, dpad: u8, stick: [f32; 2], jump_pressed: bool) -> i32 {
-        if self.poles.is_empty() || self.stomp != 0 || self.fall_timer < 0 || self.fall_timer == FALL_PANIC {
+        // (Climbing onto a ledge or hanging from it, among others: a pole beside it waits.)
+        if self.poles.is_empty() || self.state_bits() & 0xF_FF6E != 0 {
             return 0;
         }
         let was_sliding = self.climb > 0 && self.climb & 4 != 0;
@@ -3092,12 +3166,13 @@ impl Player {
         if floor && v.y > 0.0 {
             v.y = 0.0;
         }
+        c = world.within_walls(start - lift, c, BODY_RADIUS);
         c = world.within_boundary(start - lift, c, BODY_RADIUS);
         self.pos = c + lift;
         self.on_floor = floor;
         self.vel = [v.x.round() as i32, v.y.round() as i32, v.z.round() as i32];
         // Surfaces (0x434550): types 0-3 hurt, 16-19 kill (Buzz is put back where he was).
-        let harmful = |s: &u8| matches!(s >> 2, 0 | 4);
+        let harmful = |s: &u8| Self::does_harm(Some(*s));
         if let Some(s) = self.surface.filter(harmful).or(side_surface.filter(harmful))
             && self.dying == 0
         {
@@ -3391,8 +3466,42 @@ impl Player {
         self.health = -1;
     }
 
+    /// 0x4A28F0: standing on ground that's about level (its normal within 18° of up) and does
+    /// no harm (not surface 0 to 3, nor a deadly one), here is where he comes back to.
+    fn mark_safe(&mut self, world: &World) {
+        if !self.on_floor || self.dying > 0 || self.health < 0 {
+            return;
+        }
+        // (The floor under his middle, so not a rim he's about to slip off.)
+        let Some((y, mover, surface, n)) = world.floor_below_full(self.pos.x, self.pos.z, self.pos.y - 32.0) else { return };
+        if y - self.pos.y > 16.0 || n.y >= -3900.0 / 4096.0 || Self::does_harm(surface) || Self::does_harm(self.surface) {
+            return;
+        }
+        self.safe = Some((self.pos, self.facing));
+        if mover.is_none() {
+            self.safe_fixed = self.safe;
+        }
+    }
+
+    /// Surfaces 0 to 3 hurt and 16 to 19 kill (0x434550).
+    fn does_harm(surface: Option<u8>) -> bool {
+        surface.is_some_and(|s| matches!(s >> 2, 0 | 4))
+    }
+
+    /// Where he comes back after dying: the last safe ground he stood on (0x414110), or None if
+    /// he hasn't yet. Deviation: when that was on something that has moved off since, the last
+    /// ground that stays put; the original puts him in the air there, over whatever is below.
+    pub fn respawn_point(&self, world: &World) -> Option<(Vec3, i32)> {
+        let still_there = |&(at, _): &(Vec3, i32)| {
+            world.floor_below_full(at.x, at.z, at.y - 32.0).is_some_and(|(y, _, surface, _)| y - at.y < 100.0 && !Self::does_harm(surface))
+        };
+        self.safe.filter(still_there).or(self.safe_fixed)
+    }
+
     /// After the death countdown: one life fewer, full health, back at the respawn point.
     pub fn respawn(&mut self, at: Vec3, facing: i32) {
+        // 0x433ED0.
+        self.clear_moves();
         self.lives -= 1;
         self.health = 14;
         self.dying = 0;
@@ -3807,6 +3916,46 @@ mod tests {
         assert!(sweep(-6640.0, [0.0, -6.0]).is_none(), "from behind it isn't there, as in the original");
     }
 
+    /// The edge where two faces meet in a sharp wedge (a slide's lip over a wall) holds him all
+    /// the way round: dropped anywhere beside it he never gets into the wedge.
+    #[test]
+    fn a_sharp_edge_holds_all_the_way_round() {
+        // The top slopes down towards -z at 45°, the wall under its lip faces +z.
+        let (l, r) = (Vec3::X * -2000.0, Vec3::X * 2000.0);
+        let (foot, base) = (Vec3::new(0.0, 3000.0, -3000.0), Vec3::Y * 3000.0);
+        let mut tris = vec![[l, foot + r, r], [l, foot + l, foot + r], [l, r, base + r], [l, base + r, base + l]];
+        for t in &mut tris {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let out = if t.iter().any(|v| v.z < 0.0) { Vec3::new(0.0, -1.0, -1.0) } else { Vec3::Z };
+            if n.dot(out) < 0.0 {
+                t.swap(1, 2);
+            }
+        }
+        // (Whichever way round the engine winds them.)
+        let flipped = World::from_triangles(tris.iter().map(|t| [t[0], t[2], t[1]]).collect());
+        let world = World::from_triangles(tris);
+        let world = if world.sweep(Vec3::new(0.0, 1500.0, 500.0), Vec3::Z * -1000.0, BODY_RADIUS).is_some() { world } else { flipped };
+        for z in (0..125).step_by(3) {
+            let mut c = Vec3::new(0.0, -300.0, z as f32);
+            for _ in 0..200 {
+                let d = Vec3::Y * 20.0;
+                let Some(h) = world.sweep(c, d, BODY_RADIUS) else {
+                    c += d;
+                    continue;
+                };
+                let s = (h.t - SKIN / 20.0).max(0.0);
+                c += d * s + if h.depth > 0.0 { h.normal * (h.depth + SKIN) } else { clearance(&h, s, d) };
+                let rest = d * (1.0 - s);
+                c += rest - h.normal * rest.dot(h.normal).min(0.0);
+            }
+            let slope = (c.y + c.z) * -std::f32::consts::FRAC_1_SQRT_2;
+            let clear = BODY_RADIUS - 10.0;
+            // Below the lip, clear of the wall; above it, of the slope or the edge itself.
+            let held = if c.y > 0.0 { c.z > clear } else { slope > clear || c.z >= 0.0 && c.y.hypot(c.z) > clear };
+            assert!(held, "dropped {z} beyond the lip he ends inside it, at {c:?}");
+        }
+    }
+
     /// Running into something beside a boundary wall doesn't nudge him behind it, from where he
     /// could walk on out of the level.
     #[test]
@@ -4103,6 +4252,59 @@ mod tests {
         assert!(p.on_floor);
     }
 
+    /// Where he comes back after dying: the last level, harmless ground he stood on, and not
+    /// where a platform was that has gone since.
+    #[test]
+    fn he_comes_back_where_he_last_stood_safely() {
+        // Along x: ground, slime (surface 2), a steep slope, a platform (mover 0) over slime.
+        let quad = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let (a, b, c, d) = (Vec3::new(x0, y0, -2000.), Vec3::new(x1, y1, -2000.), Vec3::new(x1, y1, 2000.), Vec3::new(x0, y0, 2000.));
+            [[a, b, c], [a, c, d]]
+        };
+        let mut w = World::from_triangles([quad(-2000., 0., 2000., 0.), quad(2000., 0., 6000., 0.), quad(6000., 0., 10000., -2000.), quad(10000., 0., 16000., 0.), quad(12000., -900., 14000., -900.)].concat());
+        let object = |flags, link| ObjectInfo { flags, link, enabled: true.into(), offset: Default::default(), turn: Default::default(), moved: Default::default(), before: Default::default() };
+        w.objects = vec![object(0xFF, 0), object(2, 0), object(0xFF, 1)];
+        for (t, obj) in w.tris.iter_mut().zip([0, 0, 1, 1, 0, 0, 1, 1, 2, 2]) {
+            t.obj = obj;
+        }
+        let mut p = Player::new(Vec3::new(500.0, 0.0, 300.0));
+        let stand = |p: &mut Player, x: f32, y: f32| {
+            p.pos = Vec3::new(x, y, 300.0);
+            p.vel = [0; 3];
+            (0..60).for_each(|_| p.tick(&w, [0.0; 2], false, false));
+            p.respawn_point(&w).map(|(at, _)| at.x.round())
+        };
+        assert_eq!(stand(&mut p, 500.0, -10.0), Some(500.0), "the ground");
+        assert_eq!(stand(&mut p, 4000.0, -10.0), Some(500.0), "not in the slime");
+        assert!(p.health < 14, "which hurts");
+        assert_eq!(stand(&mut p, 8000.0, -1100.0), Some(500.0), "nor on the slope");
+        assert_eq!(stand(&mut p, 1000.0, -400.0), Some(1000.0), "down on the ground again");
+        assert_eq!(stand(&mut p, 13000.0, -910.0), Some(13000.0), "a platform");
+        w.set_mover(0, false);
+        assert_eq!(p.respawn_point(&w).map(|(at, _)| at.x.round()), Some(1000.0), "but not once it has gone");
+    }
+
+    /// They lift him off the floor he's on, not the one under it (the platforms about level 13's
+    /// plane).
+    #[test]
+    fn hover_boots_lift_him_off_a_platform_over_a_floor() {
+        let floor = |y: f32| {
+            let (a, b, c, d) = (Vec3::new(-20000., y, -20000.), Vec3::new(20000., y, -20000.), Vec3::new(20000., y, 20000.), Vec3::new(-20000., y, 20000.));
+            [[a, b, c], [a, c, d]]
+        };
+        let w = World::from_triangles([floor(0.0), floor(3000.0)].concat());
+        let mut p = Player::new(Vec3::ZERO);
+        for _ in 0..5 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        assert!(p.on_floor && p.pos.y < 50.0, "on the platform: {:?}", p.pos);
+        p.start_hover();
+        for _ in 0..120 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        assert!(p.y_obj() < -0x1000, "hovering at {:#x}", -p.y_obj());
+    }
+
     /// Wading through concrete or slime (water mode 2, feet below its surface) he runs at
     /// most 0x100, under a third of his normal top speed.
     #[test]
@@ -4208,6 +4410,29 @@ mod tests {
         eprintln!("peak {peak}, end {:?}, caught {caught}", p.pos);
         assert!(caught, "no mantle (peak {peak})");
         assert!((p.pos.y + 800.0).abs() < 20.0 && p.pos.x > 1000.0, "not on the ledge: {:?}", p.pos);
+    }
+
+    /// Climbing onto a ledge that a pole stands on, he finishes climbing (0x4354E0 waits for
+    /// that) before the pole can have him. It took him up it in the climb's pose.
+    #[test]
+    fn a_pole_on_a_ledge_waits_for_him_to_climb_up() {
+        let w = ledge_world(800.0);
+        let mut p = Player::new(Vec3::new(800.0, 0.0, 0.0));
+        p.set_poles(vec![Pole { pos: [1080 * 32, -800 * 32, 0], kind: 0, length: 1000 * 32 }]);
+        for _ in 0..10 {
+            p.tick(&w, [0.0; 2], false, false);
+        }
+        p.set_facing(0x400);
+        let (mut climbing, mut grabbed) = (0, false);
+        for i in 0..300 {
+            let jump = (i < 12) || (30..42).contains(&i);
+            p.update(&w, Input { move_xz: [1.0, 0.0], jump: i == 0 || i == 30, jump_held: jump, ..Default::default() }, 1.0 / 60.0);
+            climbing += (p.mantle > 0) as i32;
+            grabbed |= p.climb > 0;
+            assert!(p.mantle == 0 || p.climb <= 0, "tick {i}: on the pole in the middle of the climb");
+        }
+        assert!((70..90).contains(&climbing), "{climbing} ticks of climbing up");
+        assert!(grabbed, "then the pole has him");
     }
 
     /// Deviation (mod): moving in first person (`fp_move`), the mantle still takes him onto a

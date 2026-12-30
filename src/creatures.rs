@@ -264,6 +264,15 @@ pub struct Creatures {
     pub racing: bool,
     /// Every creature is in play wherever the camera is (level 6, 0x4086F0).
     pub always_active: bool,
+    /// The level's boss, and for how many ticks he's been out of reach of the camera. As every
+    /// creature did in the original (0x4086F0) he then stands still (`boss_in_play`): with Buzz
+    /// gone his fight stops, and it goes on where it was when Buzz is back.
+    ///
+    /// Deviation: his reach is twice the original's across the floor. As far as that he's
+    /// drawn, and level 10's spider stood there frozen as Buzz came up to his arena. Up and down
+    /// it's the original's, so that a floor below his the fight's over.
+    pub boss_slot: Option<usize>,
+    boss_away: u32,
     /// The Tin Man fight.
     pub boss: Boss,
     /// Hits routines dealt to other slots this tick (slot, angle, kind), applied after.
@@ -302,6 +311,9 @@ pub struct Creatures {
     /// Deviation (mod): types lent by other levels (`guests`), with the internal id of the level
     /// whose sounds they make (the high byte of a sound id, `audio`).
     pub homes: std::collections::HashMap<u8, u8>,
+    /// The creature (home, type) riding on a mover its level puts it inside of: the floor above it is the one it
+    /// goes to (level 14's luggage, onto the plane's back).
+    pub rides: Option<([i32; 3], u8)>,
     /// Hit kinds (0x4E066C): (type, knock-back ticks, damage).
     hits: Vec<[i16; 3]>,
     /// 0x4E05EE: each creature type's shadow half size (0: none).
@@ -426,6 +438,8 @@ impl Creatures {
             sheep: 0,
             racing: false,
             always_active: false,
+            boss_slot: None,
+            boss_away: 0,
             boss: Boss::default(),
             pending_hits: Vec::new(),
             buzz: [0; 3],
@@ -440,6 +454,7 @@ impl Creatures {
             ribbons: Vec::new(),
             shapes: Default::default(),
             homes: Default::default(),
+            rides: None,
             default_shape: HitShapes {
                 sphere: [0, 500, 0, 500],
                 ellipsoids: vec![
@@ -843,10 +858,18 @@ impl Creatures {
             // In the original's reach of the camera (0x4086F0), whatever keeps it in play here:
             // characters only call out when this near.
             c.in_reach = d2 < near * near;
+            if self.boss_slot == Some(i) {
+                let by = |camera: &[i32; 3]| {
+                    let d = [0, 1, 2].map(|k| (camera[k] - c.pos[k]) >> 8);
+                    d[1].abs() < near && d[0] * d[0] + d[2] * d[2] < 4 * near * near
+                };
+                let here = by(&camera) || self.other_cameras.iter().any(by);
+                self.boss_away = if here { 0 } else { self.boss_away.saturating_add(1) };
+            }
             // Health 0xCA (racing) keeps it in play wherever the camera is, and in level 6
             // (the boss arena) everything is always in play.
             let d2 = if self.always_active || c.health == 0xCA { 10 } else { d2 };
-            if (c.flags & 1 == 0 && d2 >= near * near) || c.flags & 0x2000 != 0 {
+            if (c.flags & 1 == 0 && d2 >= near * near) || c.flags & 0x2000 != 0 || (self.boss_slot == Some(i) && !self.boss_in_play()) {
                 self.slots[i] = c;
                 continue;
             }
@@ -934,6 +957,8 @@ impl Creatures {
             0x2B => self.friend(c, 0xA2, 0xA2, 0x3C, true),
             // 0x428650, level 11's critters: they squeak whether found or not.
             0x28 => self.friend(c, 0x96, 0x96, 0x3C, false),
+            // 0x42C150, level 13's passengers (0x35, the pilot, isn't one to be found).
+            0x32..=0x35 => self.friend(c, 0x6B, 0x6C, 0x5A, true),
             0x29 => self.hummer(c, s),
             0x2E => self.side_shooter(c, world),
             5 => self.tin_man(slot, c, s),
@@ -1074,7 +1099,7 @@ impl Creatures {
     }
 
     /// 0x410410 (n = 0x32): five sparkles bursting from `at`.
-    fn sparkle_burst(&mut self, at: [i32; 3]) {
+    pub fn sparkle_burst(&mut self, at: [i32; 3]) {
         for _ in 0..5 {
             let r = self.rand() as i32;
             let o = ((r & 0x3F) - 0x20) * 0x32 * 2;
@@ -1086,7 +1111,7 @@ impl Creatures {
     /// The "find them all" characters (health 0x66): a call (`call`) every (r & 0x7F) + `every`
     /// ticks (`only_friendly`: while health is 0x66); touched, the level's count (0x52B7D8)
     /// goes up with sparkles and `found`, and it's gone. 0x41BB80 (0x13), 0x4259B0 (0x17),
-    /// 0x420ED0 (0x1C), 0x422C70 (0x26), 0x41DEC0 (0x2B).
+    /// 0x420ED0 (0x1C), 0x422C70 (0x26), 0x41DEC0 (0x2B), 0x42C150 (0x32 to 0x35).
     fn friend(&mut self, c: &mut Creature, call: u16, found: u16, every: i32, only_friendly: bool) {
         let friendly = c.health == 0x66;
         if !only_friendly || friendly {
@@ -1762,6 +1787,19 @@ impl Creatures {
         self.slots[i] = c;
     }
 
+    /// Whether the level's boss is in play. Deviation: he's kept so for as long as his bar takes
+    /// to go (90 ticks, 0x52C832), not to stop mid-fight each time the camera swings off him.
+    pub fn boss_in_play(&self) -> bool {
+        self.boss_away < 0x5A
+    }
+
+    /// Makes slot `i` the level's boss (`boss_slot`), and tells whether he's in reach: his bar
+    /// is asked for only then.
+    pub fn boss_in_reach(&mut self, i: usize) -> bool {
+        self.boss_slot = Some(i);
+        self.boss_away == 0
+    }
+
     /// 0x405D20 mode 1 on slot `i`: its death (animation, coin, burst).
     pub fn kill_slot(&mut self, i: usize) {
         let Some(mut c) = self.slots.get(i).cloned() else { return };
@@ -1974,7 +2012,13 @@ impl Creatures {
         }
         // Height: fall onto the floor, or hover.
         let y0 = c.pos[1];
-        let floor_at = |p: [i32; 3]| world.floor_below(p[0] as f32 / 32.0, p[2] as f32 / 32.0, (p[1] - 0x1900) as f32 / 32.0).map(|f| (f * 32.0) as i32);
+        // 0x486280 takes a floor above him first, if there's one within 2048; here only those the
+        // level says ride on something do (`rides`), the rest only look down.
+        let floor_at = |p: [i32; 3]| {
+            let (x, y, z) = (p[0] as f32 / 32.0, (p[1] - 0x1900) as f32 / 32.0, p[2] as f32 / 32.0);
+            let f = if self.rides == Some((c.home, c.id)) { world.floor_near(x, z, y).map(|f| f.0) } else { world.floor_below(x, z, y) };
+            f.map(|f| (f * 32.0) as i32)
+        };
         if c.flags & 0x10 == 0 {
             c.vel[1] = (c.vel[1] + 0x40).min(0x800);
             let ny = y0 + c.vel[1];

@@ -363,6 +363,7 @@ impl Level5 {
     /// shows in room 2; once it's gone, token 4.
     fn clown(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
         let alive = cr.slots.get(CLOWN.0).is_some_and(|c| c.id != 0 && c.health > 0);
+        let near_by = cr.boss_in_reach(CLOWN.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
@@ -386,7 +387,7 @@ impl Level5 {
                     self.boss_bar = Some(0);
                 } else {
                     self.boss_bar = Some(cr.slots[CLOWN.0].health * 0x36 / 0x14);
-                    self.boss_hud = room == Some(2);
+                    self.boss_hud = near_by && room == Some(2);
                 }
             }
             3..0x78 => b.state += 1,

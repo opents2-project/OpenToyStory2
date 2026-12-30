@@ -196,6 +196,12 @@ impl Particles {
         }
     }
 
+    /// 0x40FAC0: every particle gone.
+    pub fn clear(&mut self) {
+        self.slots.fill(Particle::default());
+        self.next = 0;
+    }
+
     pub fn new(exe: Option<&Exe>, random: Vec<u8>) -> Particles {
         let types = (0..TYPE_COUNT as u32)
             .map(|t| {
