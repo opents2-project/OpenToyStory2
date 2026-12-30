@@ -14,7 +14,7 @@ OpenToyStory2 is a free, fan-made remake of the engine behind the 1999 PC game *
 
 These downloads are the OpenToyStory2 app. The game itself is separate, and it's always the **Windows PC version**, whichever system you play on: see [Getting started](#getting-started).
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/download/v0.3.0/OpenToyStory2-0.3.0-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC41djEwLjVIMXpNMTIuNSAxSDIzdjEwLjVIMTIuNXpNMSAxMi41aDEwLjVWMjNIMXpNMTIuNSAxMi41SDIzVjIzSDEyLjV6Ii8%2BPC9zdmc%2B)](https://github.com/opents2-project/OpenToyStory2/releases/download/v0.3.0/OpenToyStory2-0.3.0-setup.exe)
 [![Download for macOS](https://img.shields.io/badge/Download-macOS%20app-2ea44f?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/opents2-project/OpenToyStory2/releases/latest)
 [![Latest release](https://img.shields.io/github/v/release/opents2-project/OpenToyStory2?style=for-the-badge)](https://github.com/opents2-project/OpenToyStory2/releases/latest)
 
