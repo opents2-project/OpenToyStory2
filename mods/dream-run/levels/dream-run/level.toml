@@ -1,0 +1,247 @@
+# Ten seconds of a dream. Made by examples/dream_run.py, in Blender. How to make a level:
+# https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
+name = "Dream Run"
+author = "OpenToyStory2"
+description = "Run, and don't stop: it builds itself ahead of you and falls away behind. Fall and you start again."
+
+base = 7
+blank = true
+music = 12
+geometry = "level.glb"
+lives = 9
+
+[goal]
+reach = [0.0, 8074.0, 30669.0]
+radius = 1000.0
+
+# Falling puts him straight back at the start.
+[course]
+fall = 11888.6
+
+[[trigger]]
+pos = [0.0, -230.0, -410.0]
+radius = 256.0
+run = ["play ghost black 0", "play ghost black 1", "play ghost black 3", "play ghost black 4", "play ghost black 5", "play ghost black 7", "play ghost white 0", "play ghost white 1", "play ghost white 2", "play ghost white 3", "play ghost white 4", "play ghost white 5", "play ghost white 6", "play ghost white 7", "play ghost white 8"]
+
+[[trigger]]
+pos = [0.0, -461.0, 896.0]
+radius = 512.0
+run = ["play Die 0", "play ghost bit 0 0", "play ghost bit 0 1", "play ghost bit 0 2", "play ghost bit 0 3", "play ghost bit 0 4"]
+
+[[trigger]]
+pos = [0.0, -666.0, 3072.0]
+radius = 665.6
+run = ["play Die 1", "play ghost bit 1 0", "play ghost bit 1 1", "play ghost bit 1 2", "play ghost bit 1 3", "play ghost bit 1 4"]
+
+[[trigger]]
+pos = [230.0, -922.0, 5120.0]
+radius = 665.6
+run = ["play Die 2", "play ghost bit 2 0", "play ghost bit 2 1", "play ghost bit 2 2", "play ghost bit 2 3", "play ghost bit 2 4"]
+
+[[trigger]]
+pos = [0.0, -256.0, 1792.0]
+radius = 409.6
+run = ["play ghost hammer 0", "play invisible hammer 0"]
+
+[[trigger]]
+pos = [0.0, -435.0, 3994.0]
+radius = 409.6
+run = ["play ghost hammer 1", "play invisible hammer 1"]
+
+[[trigger]]
+pos = [230.0, -717.0, 6298.0]
+radius = 563.2
+run = ["play ghost pad", "play ghost slide 0", "play ghost slide 1", "play ghost slide 2", "play ghost slide 3"]
+
+[[trigger]]
+pos = [0.0, -1254.0, 9114.0]
+radius = 870.4
+run = ["set slide speed 2.8", "play ghost Colossus", "play ghost slide 4", "play ghost slide 5", "play ghost slide 6", "play ghost slide 7", "play ghost slide 8", "play ghost slide 9"]
+
+[[trigger]]
+pos = [0.0, -420.0, 10906.0]
+radius = 896.0
+run = ["play ghost slide 10", "play ghost slide 11"]
+
+[[trigger]]
+pos = [55.0, 287.0, 12439.0]
+radius = 896.0
+run = ["play ghost slide 12", "play ghost slide 13"]
+
+[[trigger]]
+pos = [486.0, 993.0, 13908.0]
+radius = 896.0
+run = ["play ghost slide 14", "play ghost slide 15"]
+
+[[trigger]]
+pos = [1125.0, 1700.0, 15301.0]
+radius = 896.0
+run = ["play ghost slide 16", "play ghost slide 17"]
+
+[[trigger]]
+pos = [0.0, 8049.0, 29133.0]
+radius = 2304.0
+run = ["set slide speed 1"]
+
+[[creature]]
+type = "HOOLA"
+from = 7
+pos = [296, 451, 13433]
+facing = 109.09090909090911
+size = 2.60
+still = true
+
+[[creature]]
+type = "HOOLA"
+from = 7
+pos = [1303, 2099, 16819]
+facing = 86.66666666666669
+size = 2.80
+still = true
+
+[[creature]]
+type = "HOOLA"
+from = 7
+pos = [152, 3748, 20185]
+facing = 76.3636363636364
+size = 3.00
+still = true
+
+[[creature]]
+type = "HOOLA"
+from = 7
+pos = [0, 5873, 25549]
+facing = 90.0
+size = 4.20
+still = true
+
+[[creature]]
+type = "ZEMP"
+from = 12
+pos = [0, 89600, 84480]
+facing = 180.0
+size = 62.00
+still = true
+rides = "ghost Colossus"
+
+[[creature]]
+type = "SHEEP"
+from = 1
+pos = [0, -2560, 41472]
+facing = 90.0
+size = 10.15
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [13844, -5482, 36974]
+facing = 126.0
+size = 5.80
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [22399, -754, 25198]
+facing = 162.0
+size = 8.70
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [22399, -754, 10642]
+facing = 198.0
+size = 8.70
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [13844, -5482, -1134]
+facing = 234.0
+size = 8.70
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [0, -2560, -5632]
+facing = 270.0
+size = 8.70
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-13844, 362, -1134]
+facing = 306.0
+size = 4.35
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-22399, -4366, 10642]
+facing = 342.0
+size = 8.70
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "SHEEP"
+from = 1
+pos = [-22399, -4366, 25198]
+facing = 18.0
+size = 10.15
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "BPLANE"
+from = 5
+pos = [-13844, 362, 36974]
+facing = 54.0
+size = 7.25
+still = true
+rides = "ghost carousel"
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-19200, -95, 38400]
+facing = 125.0
+size = 15.00
+still = true
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [24320, 1289, 60160]
+facing = 230.0
+size = 17.00
+still = true
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [20480, -3857, 24320]
+facing = 215.0
+size = 9.00
+still = true
+
+[[creature]]
+type = "SHEEP"
+from = 1
+pos = [-33280, 958, 64000]
+facing = 150.0
+size = 24.00
+still = true

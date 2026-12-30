@@ -885,7 +885,7 @@ impl EditorLevel {
                         None => Some(i).filter(|&i| self.source.spawns[i].creature == s.creature && scenefile::stands_alone(&self.source.spawns[i])),
                     };
                     made.push(Target::Spawn(self.spawns.len() + creatures.len()));
-                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0), still: added.is_some_and(|c| c.still) });
+                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0), still: added.is_some_and(|c| c.still), rides: added.and_then(|c| c.rides.clone()) });
                 }
                 Target::Pickup(i) => {
                     made.push(Target::Pickup(self.pickups.len() + pickups.len()));
@@ -996,7 +996,7 @@ impl EditorLevel {
                 let fights = scenefile::template(&home.source.spawns, id).is_some_and(|t| ts2::creatures::Record::from_params(&home.source.spawns[t].params).flags & 0x100 != 0);
                 let to = ray.origin - floor;
                 let facing = if fights { 0.0 } else { to.x.atan2(to.z).to_degrees().rem_euclid(360.0).round() };
-                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None, still: false })
+                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None, still: false, rides: None })
             }
             New::Pickup(id) => self.add_pickup(PickupPoint { pos, id }),
             New::Trigger => None,

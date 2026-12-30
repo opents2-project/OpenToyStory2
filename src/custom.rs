@@ -460,7 +460,7 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
             Some(Marker::Creature { name, from }) => {
                 // It stands on the marker: a mesh's foot, or the empty's point.
                 let foot = shown.map_or(o.origin, |(lo, hi)| Vec3::new((lo.x + hi.x) / 2.0, hi.y, (lo.z + hi.z) / 2.0));
-                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None, still: false });
+                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None, still: false, rides: None });
             }
             Some(Marker::Hook) => out.hooks.push(level_units(at)),
             Some(Marker::Pole) => match line("pole") {
@@ -604,6 +604,19 @@ impl Moving {
             }
         }
         out
+    }
+
+    /// Draws `batches`, placed for where it starts, along with it.
+    pub fn carry(&mut self, batches: Vec<crate::scene::Batch>) {
+        crate::scene::merge(&mut self.batches, batches);
+    }
+
+    /// Back to its start, waiting again if it's one that's played.
+    pub fn reset(&mut self) {
+        if self.play == Play::Once {
+            self.play = Play::Asked;
+        }
+        (self.now, self.before) = (0.0, 0.0);
     }
 
     /// Makes it solid, if it is.
