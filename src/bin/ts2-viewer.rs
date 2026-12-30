@@ -3407,10 +3407,11 @@ impl Viewer {
             if finished && let Some(a) = self.audio.as_ref() {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
             }
-            // Death (0x52B7DC = 2): after the countdown, back at the start with a life fewer.
+            // Death (0x52B7DC = 2): after the countdown, back where he last stood safely with a
+            // life fewer (0x414110). The level goes on as it was.
             // Co-op (stage 4): player 1 comes back beside player 2 while the shared pool has a
             // life, and waits while player 2 is up but can't take him (in the air, or no lives
-            // left). With both down, it's as in single-player: the start, or game over.
+            // left). With both down, it's as in single-player: his last safe ground, or game over.
             let partner = self.coop.as_ref().and_then(|c| c.partners.first()).map(|q| (ts2::coop::revive(&q.player, player.lives), q.player.health < 0));
             let coop_handled = match partner {
                 Some((Some((at, facing)), _)) if ts2::coop::down(player) => {
@@ -3426,14 +3427,19 @@ impl Viewer {
                 // No lives left: game over (the front end takes it from here).
                 self.out_of_lives = true;
             } else if player.health < 0 && player.dying == 0 {
-                let (at, facing) = match self.start {
+                // In level 12, Zurg's, always at the start (0x42B2D0). (Deviation (mod): and a
+                // scene file's course starts over from its start.)
+                let safe = player.respawn_point(&self.world).filter(|_| self.course.is_none() && self.particles.level != 12);
+                let (at, facing) = safe.unwrap_or_else(|| match self.start {
                     Some(s) => {
                         let g = Vec3::from(s.pos);
                         (self.placed.map_or_else(|| self.world.start_floor(g), |p| p.feet(&self.world)), s.angle as i32)
                     }
                     None => (player.spawn, 0),
-                };
+                });
                 player.respawn(at, facing);
+                // 0x40FAC0: nothing thrown at him is left in the air.
+                self.particles.clear();
                 if let Some(c) = self.course.as_mut() {
                     c.restart(player);
                 }
@@ -7012,6 +7018,65 @@ mod front_tests {
         assert_eq!((rel, right), (Vec3::new(10.0, 0.0, 0.0), Vec3::X));
         let (rel, _, _) = Ears(vec![one]).near(Vec3::new(990.0, 0.0, 0.0));
         assert_eq!(rel, Vec3::new(990.0, 0.0, 0.0), "single-player: from player 1, as before");
+    }
+
+    /// Dying, Buzz comes back where he last stood safely with full health and a life fewer, in
+    /// the first level and in the middle of a boss fight (level 10's spider), which goes on: the
+    /// boss keeps his damage. What was thrown at him is gone.
+    #[test]
+    fn a_death_puts_him_back_where_he_last_stood() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        for (level, at) in [(1, None), (12, None), (10, Some(Vec3::new(-2630.0, -56050.0, 633.0)))] {
+            let id = ts2::campaign::level(level).unwrap().internal_id;
+            let mut v = load(&ts2::campaign::scene_path(&game, id).to_string_lossy(), None).unwrap();
+            v.toggle_play();
+            let run = |v: &mut Viewer, n| (0..n).for_each(|_| v.update(1.0 / 60.0));
+            run(&mut v, 10);
+            let start = v.player.as_ref().unwrap().pos;
+            match at {
+                Some(at) => {
+                    v.player.as_mut().unwrap().pos = at;
+                    for _ in 0..60 {
+                        run(&mut v, 5);
+                        v.key(KeyCode::Space);
+                        v.script.as_mut().unwrap().cutscene = None;
+                        if v.script.as_ref().unwrap().boss_hud {
+                            break;
+                        }
+                    }
+                    assert!(v.script.as_ref().unwrap().boss_hud, "the fight is on");
+                    v.creatures.as_mut().unwrap().slots[8].health -= 5;
+                }
+                None => {
+                    v.keys.insert(KeyCode::KeyS);
+                    run(&mut v, 60);
+                    v.keys.clear();
+                }
+            }
+            for _ in 0..200 {
+                run(&mut v, 1);
+                if v.player.as_ref().unwrap().on_floor {
+                    break;
+                }
+            }
+            let p = v.player.as_mut().unwrap();
+            let (stood, lives) = (p.pos, p.lives);
+            assert!(stood.distance(start) > 300.0, "level {level}: away from the start: {stood}");
+            p.health = 0;
+            p.hurt(0, 4);
+            run(&mut v, 125);
+            let p = v.player.as_ref().unwrap();
+            assert_eq!((p.lives, p.health), (lives - 1, 14), "level {level}");
+            // (Level 12 always starts him over.)
+            let back = if level == 12 { start } else { stood };
+            assert!(p.pos.distance(back) < 60.0, "level {level}: back at {} from {stood}", p.pos);
+            if at.is_some() {
+                run(&mut v, 60);
+                assert!(v.script.as_ref().unwrap().boss_hud, "the fight goes on");
+                assert_eq!(v.creatures.as_ref().unwrap().slots[8].health, 25, "and he keeps his damage");
+            }
+        }
     }
 
     /// Deviation (mod): a level of a mod's own, from the list to its goal and back, played with

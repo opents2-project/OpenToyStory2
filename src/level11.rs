@@ -760,6 +760,7 @@ impl Level11 {
             return;
         }
         let buzz = player.pos_obj();
+        let near_by = cr.boss_in_reach(BOSS);
         if self.phase == 0 {
             let inside = buzz[0] > -0xB17CE && buzz[0] < -0xA02CE && buzz[2] > -0x3AF7C && buzz[2] < -0x2B52C;
             if inside && buzz[1] < 0x1F448 {
@@ -779,6 +780,10 @@ impl Level11 {
             self.reveals.push(4);
             self.given[4] = true;
             self.phase = 200;
+        }
+        // The rest is his own routine, 0x4282D0, which only runs with him in play.
+        if !cr.boss_in_play() {
+            return;
         }
         self.blink_boss = !self.blink_boss;
         let c = &mut cr.slots[BOSS];
@@ -837,7 +842,7 @@ impl Level11 {
         let c = &mut cr.slots[BOSS];
         if self.phase == 2 {
             self.common.boss_bar = Some((c.health - 9) * 0x36 / 0x14);
-            self.common.boss_hud = room == Some(2) && buzz[1] < 0x22405;
+            self.common.boss_hud = near_by && room == Some(2) && buzz[1] < 0x22405;
         }
         if c.health < 10 && self.phase == 2 {
             c.set_script(0x68 / 2);

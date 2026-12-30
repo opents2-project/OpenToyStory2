@@ -1374,6 +1374,10 @@ pub struct Player {
     turn_cap: i32,
     /// The normal of the floor he last stood on.
     floor_normal: Option<Vec3>,
+    /// 0x52F34C: where he last stood on safe ground, and the way he faced (`mark_safe`); and
+    /// the same on ground that stays put.
+    safe: Option<(Vec3, i32)>,
+    safe_fixed: Option<(Vec3, i32)>,
     /// 0x53C5E0: rocket boots ticks left (250 from the pickup, 0x4A4D60). He charges forward
     /// on his own at up to 0x800, steering without skids, and jumps at −0x640.
     pub rocket: i32,
@@ -1531,6 +1535,8 @@ impl Player {
             slide: 0,
             turn_cap: TURN_CAP,
             floor_normal: None,
+            safe: None,
+            safe_fixed: None,
             water: (0, 0),
             in_water: false,
             floating: false,
@@ -2481,6 +2487,7 @@ impl Player {
             self.slide_dir = crate::boxes::angle12(n.x, n.z);
         }
         self.fall_bookkeeping();
+        self.mark_safe(world);
 
         self.voice_timer = (self.voice_timer - 1).max(0);
         // Animation state, then the frame list. A list's 0xFE end code returns Buzz to state 0
@@ -3164,7 +3171,7 @@ impl Player {
         self.on_floor = floor;
         self.vel = [v.x.round() as i32, v.y.round() as i32, v.z.round() as i32];
         // Surfaces (0x434550): types 0-3 hurt, 16-19 kill (Buzz is put back where he was).
-        let harmful = |s: &u8| matches!(s >> 2, 0 | 4);
+        let harmful = |s: &u8| Self::does_harm(Some(*s));
         if let Some(s) = self.surface.filter(harmful).or(side_surface.filter(harmful))
             && self.dying == 0
         {
@@ -3458,8 +3465,42 @@ impl Player {
         self.health = -1;
     }
 
+    /// 0x4A28F0: standing on ground that's about level (its normal within 18° of up) and does
+    /// no harm (not surface 0 to 3, nor a deadly one), here is where he comes back to.
+    fn mark_safe(&mut self, world: &World) {
+        if !self.on_floor || self.dying > 0 || self.health < 0 {
+            return;
+        }
+        // (The floor under his middle, so not a rim he's about to slip off.)
+        let Some((y, mover, surface, n)) = world.floor_below_full(self.pos.x, self.pos.z, self.pos.y - 32.0) else { return };
+        if y - self.pos.y > 16.0 || n.y >= -3900.0 / 4096.0 || Self::does_harm(surface) || Self::does_harm(self.surface) {
+            return;
+        }
+        self.safe = Some((self.pos, self.facing));
+        if mover.is_none() {
+            self.safe_fixed = self.safe;
+        }
+    }
+
+    /// Surfaces 0 to 3 hurt and 16 to 19 kill (0x434550).
+    fn does_harm(surface: Option<u8>) -> bool {
+        surface.is_some_and(|s| matches!(s >> 2, 0 | 4))
+    }
+
+    /// Where he comes back after dying: the last safe ground he stood on (0x414110), or None if
+    /// he hasn't yet. Deviation: when that was on something that has moved off since, the last
+    /// ground that stays put; the original puts him in the air there, over whatever is below.
+    pub fn respawn_point(&self, world: &World) -> Option<(Vec3, i32)> {
+        let still_there = |&(at, _): &(Vec3, i32)| {
+            world.floor_below_full(at.x, at.z, at.y - 32.0).is_some_and(|(y, _, surface, _)| y - at.y < 100.0 && !Self::does_harm(surface))
+        };
+        self.safe.filter(still_there).or(self.safe_fixed)
+    }
+
     /// After the death countdown: one life fewer, full health, back at the respawn point.
     pub fn respawn(&mut self, at: Vec3, facing: i32) {
+        // 0x433ED0.
+        self.clear_moves();
         self.lives -= 1;
         self.health = 14;
         self.dying = 0;
@@ -4208,6 +4249,38 @@ mod tests {
         }
         assert_eq!(p.hover, 0);
         assert!(p.on_floor);
+    }
+
+    /// Where he comes back after dying: the last level, harmless ground he stood on, and not
+    /// where a platform was that has gone since.
+    #[test]
+    fn he_comes_back_where_he_last_stood_safely() {
+        // Along x: ground, slime (surface 2), a steep slope, a platform (mover 0) over slime.
+        let quad = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let (a, b, c, d) = (Vec3::new(x0, y0, -2000.), Vec3::new(x1, y1, -2000.), Vec3::new(x1, y1, 2000.), Vec3::new(x0, y0, 2000.));
+            [[a, b, c], [a, c, d]]
+        };
+        let mut w = World::from_triangles([quad(-2000., 0., 2000., 0.), quad(2000., 0., 6000., 0.), quad(6000., 0., 10000., -2000.), quad(10000., 0., 16000., 0.), quad(12000., -900., 14000., -900.)].concat());
+        let object = |flags, link| ObjectInfo { flags, link, enabled: true.into(), offset: Default::default(), turn: Default::default(), moved: Default::default(), before: Default::default() };
+        w.objects = vec![object(0xFF, 0), object(2, 0), object(0xFF, 1)];
+        for (t, obj) in w.tris.iter_mut().zip([0, 0, 1, 1, 0, 0, 1, 1, 2, 2]) {
+            t.obj = obj;
+        }
+        let mut p = Player::new(Vec3::new(500.0, 0.0, 300.0));
+        let stand = |p: &mut Player, x: f32, y: f32| {
+            p.pos = Vec3::new(x, y, 300.0);
+            p.vel = [0; 3];
+            (0..60).for_each(|_| p.tick(&w, [0.0; 2], false, false));
+            p.respawn_point(&w).map(|(at, _)| at.x.round())
+        };
+        assert_eq!(stand(&mut p, 500.0, -10.0), Some(500.0), "the ground");
+        assert_eq!(stand(&mut p, 4000.0, -10.0), Some(500.0), "not in the slime");
+        assert!(p.health < 14, "which hurts");
+        assert_eq!(stand(&mut p, 8000.0, -1100.0), Some(500.0), "nor on the slope");
+        assert_eq!(stand(&mut p, 1000.0, -400.0), Some(1000.0), "down on the ground again");
+        assert_eq!(stand(&mut p, 13000.0, -910.0), Some(13000.0), "a platform");
+        w.set_mover(0, false);
+        assert_eq!(p.respawn_point(&w).map(|(at, _)| at.x.round()), Some(1000.0), "but not once it has gone");
     }
 
     /// They lift him off the floor he's on, not the one under it (the platforms about level 13's

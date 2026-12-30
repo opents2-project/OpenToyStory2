@@ -264,6 +264,15 @@ pub struct Creatures {
     pub racing: bool,
     /// Every creature is in play wherever the camera is (level 6, 0x4086F0).
     pub always_active: bool,
+    /// The level's boss, and for how many ticks he's been out of reach of the camera. As every
+    /// creature did in the original (0x4086F0) he then stands still (`boss_in_play`): with Buzz
+    /// gone his fight stops, and it goes on where it was when Buzz is back.
+    ///
+    /// Deviation: his reach is twice the original's across the floor. As far as that he's
+    /// drawn, and level 10's spider stood there frozen as Buzz came up to his arena. Up and down
+    /// it's the original's, so that a floor below his the fight's over.
+    pub boss_slot: Option<usize>,
+    boss_away: u32,
     /// The Tin Man fight.
     pub boss: Boss,
     /// Hits routines dealt to other slots this tick (slot, angle, kind), applied after.
@@ -429,6 +438,8 @@ impl Creatures {
             sheep: 0,
             racing: false,
             always_active: false,
+            boss_slot: None,
+            boss_away: 0,
             boss: Boss::default(),
             pending_hits: Vec::new(),
             buzz: [0; 3],
@@ -847,10 +858,18 @@ impl Creatures {
             // In the original's reach of the camera (0x4086F0), whatever keeps it in play here:
             // characters only call out when this near.
             c.in_reach = d2 < near * near;
+            if self.boss_slot == Some(i) {
+                let by = |camera: &[i32; 3]| {
+                    let d = [0, 1, 2].map(|k| (camera[k] - c.pos[k]) >> 8);
+                    d[1].abs() < near && d[0] * d[0] + d[2] * d[2] < 4 * near * near
+                };
+                let here = by(&camera) || self.other_cameras.iter().any(by);
+                self.boss_away = if here { 0 } else { self.boss_away.saturating_add(1) };
+            }
             // Health 0xCA (racing) keeps it in play wherever the camera is, and in level 6
             // (the boss arena) everything is always in play.
             let d2 = if self.always_active || c.health == 0xCA { 10 } else { d2 };
-            if (c.flags & 1 == 0 && d2 >= near * near) || c.flags & 0x2000 != 0 {
+            if (c.flags & 1 == 0 && d2 >= near * near) || c.flags & 0x2000 != 0 || (self.boss_slot == Some(i) && !self.boss_in_play()) {
                 self.slots[i] = c;
                 continue;
             }
@@ -1766,6 +1785,19 @@ impl Creatures {
         let Some(mut c) = self.slots.get(i).cloned() else { return };
         self.remove(&mut c);
         self.slots[i] = c;
+    }
+
+    /// Whether the level's boss is in play. Deviation: he's kept so for as long as his bar takes
+    /// to go (90 ticks, 0x52C832), not to stop mid-fight each time the camera swings off him.
+    pub fn boss_in_play(&self) -> bool {
+        self.boss_away < 0x5A
+    }
+
+    /// Makes slot `i` the level's boss (`boss_slot`), and tells whether he's in reach: his bar
+    /// is asked for only then.
+    pub fn boss_in_reach(&mut self, i: usize) -> bool {
+        self.boss_slot = Some(i);
+        self.boss_away == 0
     }
 
     /// 0x405D20 mode 1 on slot `i`: its death (animation, coin, burst).

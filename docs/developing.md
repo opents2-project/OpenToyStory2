@@ -351,6 +351,7 @@ It writes one C file per function to `re/out/c/<address>.c`, plus `functions.tsv
 A few things are deliberately different, mostly to fix what looked wrong when drawn further or sharper than the original:
 
 - Every creature keeps moving wherever the camera is (the original freezes distant ones); only nearby ones make sound.
+- A level's boss is the exception (`Creatures::boss_slot`): with Buzz gone he stands still after 90 ticks, and his bar and theme go (`tests/later_levels.rs`). He keeps his damage and goes on when Buzz is back, as in the original. His reach is twice the original's across the floor, so that he isn't seen standing frozen in his own arena, and the original's up and down. Level 4's bar asks the reach too; the original asks only Buzz's height.
 - Creatures only look for a floor below them. The original's lookup (0x486280) takes one up to 2048 above them first; only level 14's luggage on the plane does that here (`Creatures::rides`, `tests/later_levels.rs`), since for all of them it changes how levels 1, 2, 4, 5 and 8 play, and level 1 is the regression reference.
 - First-person mode has mouse look.
 - Controllers (`src/bin/ts2-viewer/gamepad.rs`): the left stick and buttons work as the original's pad. The right stick, which the original never reads, turns the passive camera (pause menu, camera mode; the active camera follows Buzz by itself, so there it does nothing) and aims in first person (up looks up; on the left stick up looks down, as in the original). B also goes back in menus. In the first-person mods RT fires as well.
@@ -366,6 +367,7 @@ A few things are deliberately different, mostly to fix what looked wrong when dr
 - A boundary wall also holds Buzz off its first corner point (`within_boundary`); between two walls that meet outwards he could be squeezed out past the corner (`tests/level13.rs`).
 - Running on something that moves, Buzz counts as riding it with his feet from 32 above its floor to 16 below (the original's 0x4863A0) only on level 14's plane (`Player::keep_on`). Elsewhere his feet have to be on it.
 - A zip line that ends right at a boundary wall lets Buzz go in front of the wall (`Player::zip_tick`); off one of level 5's roof lines he could steer round behind it and fall out of the level (`tests/level5.rs`).
+- Dying, Buzz comes back where he last stood on level, harmless ground, as in the original (0x4A28F0, 0x414110); in level 12 always at the start (0x42B2D0). When that was on something that has moved off since, he comes back on the last ground that stays put (`Player::respawn_point`); the original puts him in the air there, over whatever is below. A scene file's course still starts over from its start.
 - Level 1's garage drill bits move and hurt, matched to the original by eye.
 - Pushing can start just after leaving the floor, for the sloped kitchen shelf; the push animation only plays while the box moves.
 - The pickup jingle plays its first note only.

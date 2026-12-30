@@ -853,3 +853,72 @@ fn running_on_the_plane_he_goes_with_it() {
         assert!(still > 1000.0 && (moving - still).abs() < 150.0, "heading {way}: {moving} along it in a second, {still} when it stands");
     }
 }
+
+/// Buzz away from a boss, or back at the level's start with a life fewer: the bar (and with it
+/// the theme) goes, the boss stands still and says nothing, and keeps the damage he took. Back
+/// with him the fight goes on. (Level 10's spider kept his bar up all over the level.)
+#[test]
+fn a_boss_fight_stops_when_buzz_is_gone() {
+    // The level, its boss's slot, and where Buzz is to be for the fight to start, from the boss.
+    for (number, slot, off) in [(2, 0x1A, [0, 0, 0]), (4, 0x18, [0, 0, 0]), (5, 3, [0, 0, 0]), (7, 0, [0, 0, 0]), (8, 40, [0, 0, 0]), (10, 8, [0, 0x8000, 0]), (11, 11, [0, 0, 0]), (13, 32, [0, 0, 0]), (14, 46, [0, 0, 0])] {
+        let Some(mut l) = load(number) else { return };
+        let home = l.cr.slots[slot].pos;
+        let mut at = Vec3::from([0, 1, 2].map(|k| (home[k] + off[k]) as f32 / 32.0));
+        if number == 11 {
+            // (The gunslinger waits back from his arena's entrance.)
+            at = Vec3::new(-0xA8000 as f32, 0x1F000 as f32, -0x30000 as f32) / 32.0;
+        }
+        let mut p = Player::new(at);
+        let tick = |l: &mut Level, p: &mut Player| {
+            p.on_floor = true;
+            l.cr.tick(&l.world, p.pos_obj(), p.pos_obj());
+            l.script.step_creatures(&l.world, &mut l.specials, p, &mut l.cr, 0);
+            l.cr.hurts.clear();
+            l.script.cutscene = None;
+        };
+        let mut t = 0;
+        while !l.script.boss_hud && t < 600 {
+            tick(&mut l, &mut p);
+            t += 1;
+        }
+        assert!(l.script.boss_hud, "level {number}: the fight starts");
+        l.cr.slots[slot].health -= 3;
+        for _ in 0..70 {
+            tick(&mut l, &mut p);
+        }
+        let hurt = l.cr.slots[slot].health;
+        let mut hud = ts2::hud::Hud::default();
+        // (Across his floor he's still in it.)
+        p.pos.x += 5000.0;
+        for _ in 0..100 {
+            tick(&mut l, &mut p);
+        }
+        if ![5, 7, 8, 11].contains(&number) {
+            assert!(l.script.boss_hud, "level {number}: he fights on across the floor");
+        }
+        p.pos.x -= 5000.0;
+        let hurt = l.cr.slots[slot].health.min(hurt);
+        // As high as he was, for the heights the bars ask, but far off.
+        p.pos.x += 20000.0;
+        for _ in 0..200 {
+            tick(&mut l, &mut p);
+            hud.tick(&ts2::hud::Status { boss_on: l.script.boss_hud, ..Default::default() });
+        }
+        assert!(!l.script.boss_hud && !hud.showing(ts2::hud::BOSS), "level {number}: his bar goes");
+        let (stood, clock) = (l.cr.slots[slot].pos, l.cr.slots[slot].time);
+        l.script.voices.clear();
+        l.cr.particles.clear();
+        l.script.particles.clear();
+        for _ in 0..1200 {
+            tick(&mut l, &mut p);
+        }
+        assert_eq!((l.cr.slots[slot].pos, l.cr.slots[slot].time), (stood, clock), "level {number}: he stands still");
+        assert_eq!(l.cr.slots[slot].health, hurt, "level {number}: and keeps his damage");
+        p.pos = at;
+        for _ in 0..5 {
+            tick(&mut l, &mut p);
+        }
+        assert!(l.script.boss_hud, "level {number}: back with him, it goes on");
+        assert_eq!(l.cr.slots[slot].health, hurt, "level {number}");
+    }
+}
