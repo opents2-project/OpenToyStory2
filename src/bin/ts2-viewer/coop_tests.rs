@@ -504,6 +504,101 @@ fn the_token_menu_is_for_whoever_took_the_token() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// Player `two` at the character who gives level `n`'s race or challenge, now it's won: nothing
+/// starts again.
+fn cant_start_again(v: &mut Viewer, n: usize, slot: usize, two: bool) {
+    let who = two as i32 + 1;
+    let state = v.script.as_ref().unwrap().race;
+    // Whatever the win set off has to be over first.
+    for _ in 0..600 {
+        v.update(TICK);
+    }
+    for t in 0..240 {
+        let c = Vec3::from(v.creatures.as_ref().unwrap().slots[slot].pos.map(|k| k as f32 / 32.0));
+        place(v, two, c, 0);
+        v.update(TICK);
+        let race = v.script.as_ref().unwrap().race;
+        assert!(race == state || !matches!(race, 1 | 2), "level {n}: player {who} started it again after {t} ticks ({race})");
+    }
+}
+
+/// A race or challenge one player has won can't be started by the other, in every level that has
+/// one (levels 1 and 2 are run for real in `either_player_wins_the_car_races`).
+#[test]
+fn a_won_challenge_cant_be_started_by_the_other_player() {
+    // Level, the character, and whether the token's being taken is what ends it.
+    for (n, slot, by_token) in [(4, 0x1A, false), (5, 0x12, false), (8, 1, false), (10, 0x16, true), (11, 2, false), (13, 5, false), (14, 38, true)] {
+        for two in [false, true] {
+            let Some(mut v) = level(n) else { return };
+            // First that it does start, so the check means something.
+            let begin = |v: &mut Viewer| {
+                for _ in 0..60 {
+                    let c = Vec3::from(v.creatures.as_ref().unwrap().slots[slot].pos.map(|k| k as f32 / 32.0));
+                    place(v, two, c, 0);
+                    v.update(TICK);
+                    if v.script.as_ref().unwrap().race != 0 {
+                        return true;
+                    }
+                }
+                false
+            };
+            assert!(begin(&mut v), "level {n}: player {} can't start it at all", two as i32 + 1);
+            let mut v = level(n).unwrap();
+            let l = v.script.as_mut().unwrap();
+            if by_token {
+                l.tokens |= 4;
+                v.pickups.as_mut().unwrap().tokens |= 4;
+            } else {
+                (l.race, l.collected) = (3, 5);
+                l.given[2] = true;
+            }
+            cant_start_again(&mut v, n, slot, two);
+        }
+    }
+}
+
+/// Level 7's egg: one player reaches it twice for the token; the other can't have it start a
+/// third time.
+#[test]
+fn the_egg_challenge_ends_for_both_players() {
+    const HEN: usize = 0xD;
+    const EGG: usize = 6;
+    for two in [false, true] {
+        let Some(mut v) = level(7) else { return };
+        for round in 0..2 {
+            for t in 0..1500 {
+                let c = Vec3::from(v.creatures.as_ref().unwrap().slots[HEN].pos.map(|k| k as f32 / 32.0));
+                if v.script.as_ref().unwrap().race == 0 {
+                    place(&mut v, two, c, 0);
+                }
+                press(&mut v, two, true, t % 20 < 5);
+                v.update(TICK);
+                if v.script.as_ref().unwrap().race == 2 {
+                    break;
+                }
+            }
+            press(&mut v, two, true, false);
+            assert_eq!(v.script.as_ref().unwrap().race, 2, "round {round} runs");
+            // The egg reached (it goes), then the token taken.
+            let egg = v.creatures.as_ref().unwrap().slots[EGG].id;
+            if round == 0 {
+                v.creatures.as_mut().unwrap().slots[EGG].id = 0;
+            } else {
+                v.pickups.as_mut().unwrap().tokens |= 4;
+            }
+            // Away from the hen, so it doesn't start over at once.
+            let far = v.creatures.as_ref().unwrap().slots[HEN].pos.map(|k| k as f32 / 32.0);
+            place(&mut v, two, Vec3::new(far[0] + 1500.0, far[1], far[2]), 0);
+            for _ in 0..3 {
+                v.update(TICK);
+            }
+            assert_eq!(v.script.as_ref().unwrap().race, 0, "round {round} is won");
+            v.creatures.as_mut().unwrap().slots[EGG].id = egg;
+        }
+        cant_start_again(&mut v, 7, HEN, !two);
+    }
+}
+
 /// Either player can win the car races of levels 1 and 2, with the other away at the start.
 #[test]
 fn either_player_wins_the_car_races() {
@@ -545,6 +640,7 @@ fn either_player_wins_the_car_races() {
             let l = v.script.as_ref().unwrap();
             assert!(l.given[2], "level {n}: player {} did {most} laps of {laps}: no token", two as i32 + 1);
             assert!(l.look.is_none() || l.looker == two as usize, "level {n}: the token is shown to its winner");
+            cant_start_again(&mut v, n, slot, !two);
         }
     }
 }
@@ -618,4 +714,31 @@ fn warping_joins_a_boss_fight_and_doesnt_leave_it() {
         hold(&mut v, two);
         assert!(who(&v, two).pos.distance(who(&v, !two).pos) < 600.0, "player {} joins", two as i32 + 1);
     }
+}
+
+/// The warp reminder: both players when far apart; in a boss fight only whoever isn't at the boss.
+#[test]
+fn the_warp_prompt_tells_whoever_could_warp() {
+    let Some(mut v) = level(1) else { return };
+    let slot = BOSSES[0];
+    let b = Vec3::from(v.creatures.as_ref().unwrap().slots[slot].pos.map(|k| k as f32 / 32.0));
+    let y = v.world.floor_below(b.x + 900.0, b.z, b.y - 600.0).unwrap();
+    v.update(TICK);
+    let shown = |v: &Viewer| [0, 1].map(|n| v.coop.as_ref().unwrap().prompt(n).map(|l| l.join(" ")));
+    assert_eq!(shown(&v), [None, None], "together, nothing");
+    place(&mut v, false, Vec3::new(b.x + 900.0, y, b.z), 0);
+    for _ in 0..3 {
+        v.update(TICK);
+    }
+    let [one, two] = shown(&v);
+    assert_eq!(one.as_deref(), Some("hold g to warp to player 2"));
+    assert!(two.unwrap().ends_with("to warp to player 1"));
+    for _ in 0..400 {
+        let cr = v.creatures.as_mut().unwrap();
+        (cr.boss.state, cr.boss_slot) = (2, Some(slot));
+        v.update(TICK);
+    }
+    let [one, two] = shown(&v);
+    assert_eq!(one, None, "at the boss");
+    assert!(two.unwrap().ends_with("to join player 1!"));
 }

@@ -2378,6 +2378,10 @@ impl Viewer {
     fn read_pad(&mut self, state: gamepad::State) {
         // Co-op: View / Select held is player 1's warp, kept (and recorded) as the G key.
         let select = state.buttons & gamepad::bit::SELECT != 0;
+        if let Some(c) = self.coop.as_mut() {
+            c.pad_used[0] |= state.buttons != 0;
+            c.pad_used[1] |= c.pad.buttons != 0;
+        }
         if self.coop.is_some() && self.player.is_some() && select != self.warp_pad {
             self.warp_pad = select;
             let k = KeyCode::KeyG;
@@ -2747,6 +2751,16 @@ impl Viewer {
                         q.placed();
                     }
                     q.player.lives = player.lives;
+                }
+                // The reminder that they can warp.
+                if let Some(q) = c.partners.first() {
+                    let far = q.player.pos.distance(player.pos);
+                    let up = |p: &game::Player| p.health >= 0 && p.dying == 0 && p.first_person == 0;
+                    let can = |p: &game::Player, to: &game::Player| up(p) && !barred(p.pos, to.pos) && to.health >= 0 && to.dying == 0;
+                    let can = [can(player, &q.player), can(&q.player, player)];
+                    for (w, can) in c.prompts.iter_mut().zip(can) {
+                        (0..ticks).for_each(|_| w.tick(far, can, boss.is_some()));
+                    }
                 }
                 if p1_warp
                     && c.partners.first().is_some_and(|q| !barred(player.pos, q.player.pos))
@@ -4440,6 +4454,17 @@ impl Viewer {
                 }
                 for (k, line) in self.console.text().iter().rev().enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0xC4 - 12 * k as i32, line, [0x80; 3]);
+                }
+                // Co-op (deviation): "hold … to warp", low in the view of whoever could; not over
+                // a scene or a menu of theirs.
+                let engaged = scene_camera(self.script.as_deref(), self.view_index).is_some() || (self.token_seq != 0 && self.token_who == self.view_index);
+                if let (Some([w, h]), Some(lines), false) = (self.view_fraction, self.coop.as_ref().and_then(|c| c.prompt(self.view_index)), engaged) {
+                    let mut own = Vec::new();
+                    for (k, line) in lines.iter().enumerate() {
+                        ts2::pause::text(&mut own, &self.hud_sprites, 0xC2 + 12 * k as i32, line, [0x80, 0x80, 0]);
+                    }
+                    ts2::hud::fit_middle(&mut own, w, h, 0.75);
+                    q.extend(own);
                 }
                 if let Some(c) = self.script.as_ref().filter(|l| l.speaker == self.view_index).and_then(|l| l.cutscene.as_ref()) {
                     q.extend(c.dialog.quads());
