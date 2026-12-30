@@ -21,7 +21,7 @@ use ts2::pickups::Kind;
 use ts2::pieces::{self, Placing};
 use ts2::scene::{self, Batch, Blend, GpuVertex};
 use ts2::guests::{Guests, Offer};
-use ts2::scenefile::{self, NewCreature, NewPiece, PieceEdit, Scene, Start};
+use ts2::scenefile::{self, NewCreature, NewPiece, PieceEdit, Scene, Start, Trigger};
 
 use crate::pick::{Hit, PickSet, Pickable, Ray, Shape, Target};
 
@@ -81,6 +81,7 @@ pub enum New {
     Creature(u8),
     /// A pickup id.
     Pickup(u8),
+    Trigger,
 }
 
 fn kind_name(kind: Kind) -> String {
@@ -207,6 +208,7 @@ pub struct EditorLevel {
 
 /// Half-size of the marker drawn for a pickup and a creature without a model (level units).
 const MARKER: f32 = 48.0;
+const TRIGGER: [u8; 4] = [0xFF, 0xD0, 0x50, 0xFF];
 /// Instance flag of pieces drawn over others in the same place: markings, and some floors.
 const DECAL: u32 = 0x80000;
 /// How far along x a duplicate stands from its original (level units).
@@ -452,6 +454,14 @@ impl EditorLevel {
         if let Some(goal) = self.source.own.goal {
             marker(&mut actors, &diamond(goal, 2.0 * MARKER), [0xFF, 0x40, 0xE0, 0x60]);
         }
+        for (i, t) in self.doc.scene.triggers.iter().enumerate() {
+            let c = Vec3::from(t.pos);
+            let tris = diamond(c, MARKER);
+            marker(&mut actors, &tris, TRIGGER);
+            marker(&mut actors, &ring(c, t.radius), TRIGGER);
+            self.picks.items.push(Pickable { target: Target::Trigger(i), shape: Shape::Sphere { centre: c, radius: MARKER * 1.4 } });
+            self.outlines.push(tris);
+        }
         self.start = self.doc.scene.start.or(self.source.start);
         if let Some(s) = self.start
             && let Some(buzz) = self.ngn.creatures.iter().find(|c| c.name.eq_ignore_ascii_case("BUZZ"))
@@ -581,7 +591,7 @@ impl EditorLevel {
             Target::Instance { index, .. } => index < self.original_pieces() && index >= self.original_pieces() - self.source.own.pieces,
             Target::Spawn(i) => i < self.first_spawn && i >= self.source.spawns.len(),
             Target::Pickup(i) => self.custom.is_some() && self.pickups.get(i).is_some_and(|p| !p.editable() && i + self.source.own.scenes.iter().map(|s| s.new_pickups.len()).sum::<usize>() >= self.first_added_pickup()),
-            Target::Start => false,
+            Target::Start | Target::Trigger(_) => false,
         }
     }
 
@@ -633,6 +643,20 @@ impl EditorLevel {
                 if let Some(c) = d.scene.creatures.get_mut(k) {
                     c.size = Some(size).filter(|s| *s != 1.0);
                 }
+            }
+        });
+    }
+
+    /// Whether an added creature is only for show; None for the level's own.
+    pub fn spawn_still(&self, i: usize) -> Option<bool> {
+        self.doc.scene.creatures.get(i.checked_sub(self.original_spawns())?).map(|c| c.still)
+    }
+
+    pub fn set_spawn_still(&mut self, i: usize, still: bool) {
+        let n = self.original_spawns();
+        self.edit(None, |d| {
+            if let Some(c) = i.checked_sub(n).and_then(|k| d.scene.creatures.get_mut(k)) {
+                c.still = still;
             }
         });
     }
@@ -745,6 +769,14 @@ impl EditorLevel {
         self.edit(key, |d| d.scene.start = Some(start));
     }
 
+    pub fn set_trigger(&mut self, i: usize, t: Trigger, key: Option<String>) {
+        self.edit(key, |d| {
+            if let Some(old) = d.scene.triggers.get_mut(i) {
+                *old = t;
+            }
+        });
+    }
+
     /// Back to the level's own.
     pub fn reset_start(&mut self) {
         self.edit(None, |d| d.scene.start = None);
@@ -759,6 +791,7 @@ impl EditorLevel {
             Target::Pickup(i) => self.pickups.get(i).filter(|p| p.editable()).map(|p| Vec3::from(p.pos.map(|v| v as f32))),
             Target::Instance { index, .. } => self.piece(index).map(|p| Vec3::from(p.pos)),
             Target::Start => self.start.map(|s| Vec3::from(s.pos)),
+            Target::Trigger(i) => self.doc.scene.triggers.get(i).map(|t| Vec3::from(t.pos)),
         }
     }
 
@@ -787,6 +820,7 @@ impl EditorLevel {
                     }
                     Target::Instance { index, .. } => s.new_pieces[index - pieces].pos = pos.to_array(),
                     Target::Start => s.start = Some(Start { pos: pos.to_array(), facing }),
+                    Target::Trigger(i) => s.triggers[i].pos = pos.to_array(),
                 }
             }
         });
@@ -800,7 +834,7 @@ impl EditorLevel {
         }
         // The last first: the added ones after a deleted one shift.
         gone.sort_by_key(|t| match *t {
-            Target::Spawn(i) | Target::Pickup(i) | Target::Instance { index: i, .. } => std::cmp::Reverse(i),
+            Target::Spawn(i) | Target::Pickup(i) | Target::Trigger(i) | Target::Instance { index: i, .. } => std::cmp::Reverse(i),
             Target::Start => std::cmp::Reverse(0),
         });
         let (spawns, pieces, pickups) = (self.original_spawns(), self.original_pieces(), self.first_added_pickup());
@@ -814,6 +848,7 @@ impl EditorLevel {
                     Target::Pickup(i) => drop(s.new_pickups.remove(i - pickups)),
                     Target::Instance { index, .. } if index < pieces => s.piece_mut(index).remove = true,
                     Target::Instance { index, .. } => drop(s.new_pieces.remove(index - pieces)),
+                    Target::Trigger(i) => drop(s.triggers.remove(i)),
                     Target::Start => {}
                 }
             }
@@ -835,7 +870,7 @@ impl EditorLevel {
         let by = if size.x >= size.z { Vec3::X * (size.x + gap) } else { Vec3::Z * (size.z + gap) };
         let by = (by * 2.0).round() / 2.0;
 
-        let (mut creatures, mut pickups, mut copies, mut made) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut creatures, mut pickups, mut copies, mut triggers, mut made) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let scene = &self.doc.scene;
         for (target, pos) in from {
             let pos = pos + by;
@@ -850,7 +885,7 @@ impl EditorLevel {
                         None => Some(i).filter(|&i| self.source.spawns[i].creature == s.creature && scenefile::stands_alone(&self.source.spawns[i])),
                     };
                     made.push(Target::Spawn(self.spawns.len() + creatures.len()));
-                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0) });
+                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0), still: added.is_some_and(|c| c.still), rides: added.and_then(|c| c.rides.clone()) });
                 }
                 Target::Pickup(i) => {
                     made.push(Target::Pickup(self.pickups.len() + pickups.len()));
@@ -865,10 +900,15 @@ impl EditorLevel {
                     made.push(Target::Instance { layer: 0, index: self.original_pieces() + scene.new_pieces.len() + copies.len() });
                     copies.push(NewPiece { copy, pos: pos.to_array(), turn: at.turn, size: at.size, solid });
                 }
+                Target::Trigger(i) => {
+                    made.push(Target::Trigger(scene.triggers.len() + triggers.len()));
+                    triggers.push(Trigger { pos: pos.to_array(), ..scene.triggers[i].clone() });
+                }
                 Target::Start => {}
             }
         }
         self.edit(None, |d| {
+            d.scene.triggers.extend(triggers);
             d.scene.creatures.extend(creatures);
             d.scene.new_pickups.extend(pickups);
             d.scene.new_pieces.extend(copies);
@@ -900,9 +940,9 @@ impl EditorLevel {
 
     // ---- Adding ----
 
-    /// (creatures, pickups, pieces) added so far. When undo changes it, indices of added things shift.
-    pub fn added(&self) -> (usize, usize, usize) {
-        (self.doc.scene.creatures.len(), self.doc.scene.new_pickups.len(), self.doc.scene.new_pieces.len())
+    /// (creatures, pickups, pieces, triggers) added so far. When undo changes it, indices of added things shift.
+    pub fn added(&self) -> (usize, usize, usize, usize) {
+        (self.doc.scene.creatures.len(), self.doc.scene.new_pickups.len(), self.doc.scene.new_pieces.len(), self.doc.scene.triggers.len())
     }
 
     fn add_creature(&mut self, c: NewCreature) -> Option<Target> {
@@ -919,10 +959,16 @@ impl EditorLevel {
     /// None if it meets nothing.
     pub fn add(&mut self, new: New, ray: &Ray) -> Option<Target> {
         let floor = self.picks.pick_where(ray, |t| matches!(t, Target::Instance { .. }))?.point;
+        if new == New::Trigger {
+            // At Buzz's middle when he stands there.
+            let at = (floor - Vec3::Y * ts2::game::PLAYER_HEIGHT / 2.0).round();
+            self.edit(None, |d| d.scene.triggers.push(Trigger::at(at.to_array())));
+            return Some(Target::Trigger(self.doc.scene.triggers.len() - 1));
+        }
         // One from another level stands as it does there.
         let offer = match new {
             New::Creature(id) => self.offers.iter().find(|o| o.id == id),
-            New::Pickup(_) => None,
+            New::Pickup(_) | New::Trigger => None,
         };
         let from = offer.map(|o| o.from);
         let lender = from.zip(self.source.game.as_deref()).and_then(|(n, game)| EditorLevel::load(game, n, None).ok());
@@ -930,6 +976,7 @@ impl EditorLevel {
         let like: Vec<[i32; 3]> = match new {
             New::Creature(id) => home.source.spawns.iter().filter(|s| s.creature == id).map(|s| s.pos).collect(),
             New::Pickup(id) => self.pickups.iter().filter(|p| p.id == id && !p.removed && p.added.is_none()).map(|p| p.pos).collect(),
+            New::Trigger => Vec::new(),
         };
         // The middle one: some hang over a drop, or have no floor drawn under them.
         let mut gaps: Vec<f32> = like.iter().filter_map(|p| home.floor_gap(Vec3::from(p.map(|v| v as f32)))).collect();
@@ -939,6 +986,7 @@ impl EditorLevel {
             New::Creature(_) => gap.filter(|g| *g < 1000.0).unwrap_or(0.0),
             // Clear of the floor, and where Buzz reaches it.
             New::Pickup(_) => gap.unwrap_or(120.0).clamp(80.0, 250.0),
+            New::Trigger => 0.0,
         };
         let pos = [floor.x, floor.y - gap, floor.z].map(|v| v.round() as i32);
         match new {
@@ -948,18 +996,20 @@ impl EditorLevel {
                 let fights = scenefile::template(&home.source.spawns, id).is_some_and(|t| ts2::creatures::Record::from_params(&home.source.spawns[t].params).flags & 0x100 != 0);
                 let to = ray.origin - floor;
                 let facing = if fights { 0.0 } else { to.x.atan2(to.z).to_degrees().rem_euclid(360.0).round() };
-                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None })
+                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None, still: false, rides: None })
             }
             New::Pickup(id) => self.add_pickup(PickupPoint { pos, id }),
+            New::Trigger => None,
         }
     }
 
     /// Can `target` be duplicated? The same things the palette offers.
     pub fn can_duplicate(&self, target: Target) -> bool {
         match target {
-            Target::Spawn(i) => !self.from_geometry(target) && self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature)),
+            Target::Spawn(i) => !self.from_geometry(target) && self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature) || self.spawn_still(i) == Some(true)),
             Target::Pickup(i) => self.pickups.get(i).is_some_and(|p| self.pickup_types.iter().any(|(_, kind)| *kind == p.kind)),
             Target::Instance { index, .. } => self.piece(index).is_some(),
+            Target::Trigger(_) => true,
             Target::Start => false,
         }
     }
@@ -1006,6 +1056,7 @@ impl EditorLevel {
         let now = match target {
             Target::Spawn(i) => self.spawns.get(i)?.pos,
             Target::Pickup(i) => self.pickups.get(i)?.pos,
+            Target::Trigger(i) => self.doc.scene.triggers.get(i)?.pos.map(|v| v.round() as i32),
             Target::Start => return Some((hit.point - Vec3::Y * 16.0).to_array().map(|v| v.round() as i32)),
             // Its base goes on the surface.
             Target::Instance { .. } => return Some(hit.point.to_array().map(|v| v.round() as i32)),
@@ -1159,6 +1210,10 @@ impl EditorLevel {
                 row("Kind", "Where Buzz starts".into());
                 row("Source", if self.doc.scene.start.is_some() { "moved".into() } else { "toy2.exe".into() });
             }
+            Target::Trigger(i) => {
+                row("Kind", "Trigger: runs commands when Buzz comes to it".into());
+                row("Source", format!("added (trigger {i})"));
+            }
         }
         rows
     }
@@ -1179,6 +1234,7 @@ impl EditorLevel {
             }
             Target::Pickup(i) => format!("Pickup {i}: {}", self.pickups.get(i).map_or("?", |p| p.kind.as_str())),
             Target::Start => "Buzz's start".into(),
+            Target::Trigger(i) => format!("Trigger {i}"),
         }
     }
 
@@ -1299,6 +1355,16 @@ fn diamond(c: Vec3, r: f32) -> Vec<[Vec3; 3]> {
         out.push([c + Vec3::Y * r, b, a]);
     }
     out
+}
+
+/// A thin band of radius `r` round `c`, level.
+fn ring(c: Vec3, r: f32) -> Vec<[Vec3; 3]> {
+    const SIDES: usize = 32;
+    let at = |k: usize, y: f32| {
+        let (s, co) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+        c + Vec3::new(co * r, y, s * r)
+    };
+    (0..SIDES).flat_map(|k| [[at(k, -4.0), at(k + 1, -4.0), at(k, 4.0)], [at(k + 1, -4.0), at(k + 1, 4.0), at(k, 4.0)]]).collect()
 }
 
 /// Untextured triangles in one colour (bytes: alpha, then RGB, as the shader reads them).
@@ -1438,6 +1504,22 @@ mod tests {
     }
 
     #[test]
+    fn triggers_are_placed_edited_and_undone() {
+        let mut lvl = floored();
+        let t = lvl.add(New::Trigger, &down(50.0, 60.0)).unwrap();
+        assert_eq!((t, lvl.position(t).map(|p| (p.x, p.z))), (Target::Trigger(0), Some((50.0, 60.0))));
+        let made = Trigger { once: true, run: vec!["say hi".into()], ..lvl.doc.scene.triggers[0].clone() };
+        lvl.set_trigger(0, made.clone(), None);
+        lvl.move_all(&[t], Vec3::X * 10.0, None);
+        let copy = lvl.duplicate_all(&[t]);
+        assert_eq!((copy, lvl.doc.scene.triggers[1].run.clone()), (vec![Target::Trigger(1)], made.run));
+        lvl.remove_all(&[Target::Trigger(0)]);
+        assert_eq!(lvl.added(), (0, 0, 0, 1));
+        (0..5).for_each(|_| assert!(lvl.undo()));
+        assert!(lvl.doc.is_empty() && lvl.position(t).is_none());
+    }
+
+    #[test]
     fn several_things_move_copy_and_delete_as_one_edit() {
         let mut lvl = floored();
         let all = [Target::Spawn(0), Target::Spawn(1), Target::Pickup(0)];
@@ -1453,7 +1535,7 @@ mod tests {
         let more = lvl.duplicate_all(&copies);
         let keep = lvl.position(more[0]);
         lvl.remove_all(&copies);
-        assert_eq!((lvl.added(), lvl.position(copies[0])), ((2, 1, 0), keep));
+        assert_eq!((lvl.added(), lvl.position(copies[0])), ((2, 1, 0, 0), keep));
         for _ in 0..4 {
             assert!(lvl.undo());
         }
@@ -1588,7 +1670,7 @@ mod tests {
         assert_eq!((&again.spawns, &again.pickups, again.start), (&lvl.spawns, &lvl.pickups, lvl.start));
         assert!(!again.dirty());
         lvl.remove_all(&[Target::Spawn(i), at]);
-        assert_eq!(lvl.added(), (0, 0, 0));
+        assert_eq!(lvl.added(), (0, 0, 0, 0));
         std::fs::remove_dir_all(&mods).unwrap();
     }
 

@@ -510,6 +510,10 @@ fn palette(ui: &mut egui::Ui, open: &mut Open) {
                 ui.weak("None in this level.");
             }
         });
+        if ui.selectable_label(open.adding == Some(New::Trigger), "Trigger").on_hover_text("A place that runs commands when Buzz comes to it").clicked() {
+            open.adding = (open.adding != Some(New::Trigger)).then_some(New::Trigger);
+            open.placing = false;
+        }
         start = lvl.start.is_some() && ui.button("Move Buzz's start").on_hover_text("Then left-click the floor in the view").clicked();
     });
     if start {
@@ -642,6 +646,11 @@ fn edit_controls(ui: &mut egui::Ui, open: &mut Open, hit: Hit) {
                     lvl.end_edit();
                 }
             });
+            if let Some(mut still) = lvl.spawn_still(i)
+                && ui.checkbox(&mut still, "Only for show").on_hover_text("It stands still, does nothing and is walked through").changed()
+            {
+                lvl.set_spawn_still(i, still);
+            }
             ui.horizontal(|ui| {
                 ui.toggle_value(&mut open.placing, "Place at click").on_hover_text("Then left-click the floor in the view");
                 duplicate_and_delete(ui, open, hit.target);
@@ -690,6 +699,55 @@ fn edit_controls(ui: &mut egui::Ui, open: &mut Open, hit: Hit) {
                 if p.from_list && open.level.pickup_edited(i) && ui.button("Reset").clicked() {
                     open.level.reset_pickup(i);
                 }
+            });
+        }
+        Target::Trigger(i) => {
+            let Some(mut t) = lvl.doc.scene.triggers.get(i).cloned() else { return };
+            let was = t.clone();
+            let (mut done, mut key) = (false, "pos");
+            ui.horizontal(|ui| {
+                ui.label("Position");
+                let mut pos = t.pos.map(|v| v.round() as i32);
+                let (changed, d) = xyz_editor(ui, &mut pos);
+                if changed {
+                    t.pos = pos.map(|v| v as f32);
+                }
+                done |= d;
+            });
+            ui.horizontal(|ui| {
+                ui.label("Radius");
+                let r = ui.add(egui::DragValue::new(&mut t.radius).speed(4.0).range(1.0..=10_000.0).max_decimals(0)).on_hover_text("How near Buzz has to come (256 is a metre)");
+                if r.changed() {
+                    key = "radius";
+                }
+                done |= r.drag_stopped() || r.lost_focus();
+            });
+            if ui.checkbox(&mut t.once, "Only the first time").changed() {
+                key = "once";
+                done = true;
+            }
+            ui.label("Commands, one to a line:");
+            let mut text = t.run.join("\n");
+            let r = ui.add(egui::TextEdit::multiline(&mut text).hint_text("play door\nsay The door is open!\ntp 0 -500 1200").desired_rows(3).desired_width(f32::INFINITY));
+            if r.changed() {
+                t.run = text.split('\n').map(str::to_owned).collect();
+                key = "run";
+            }
+            done |= r.lost_focus();
+            for line in t.run.iter().filter(|l| !l.trim().is_empty()) {
+                if let Err(e) = ts2::command::Command::parse(line) {
+                    ui.colored_label(egui::Color32::from_rgb(230, 120, 60), format!("{line}: {e}"));
+                }
+            }
+            if t != was {
+                lvl.set_trigger(i, t, Some(format!("trigger {i} {key}")));
+            }
+            if done {
+                lvl.end_edit();
+            }
+            ui.horizontal(|ui| {
+                ui.toggle_value(&mut open.placing, "Place at click").on_hover_text("Then left-click the floor in the view");
+                duplicate_and_delete(ui, open, hit.target);
             });
         }
         Target::Instance { index, .. } => {
@@ -812,6 +870,7 @@ fn several(ui: &mut egui::Ui, open: &mut Open) {
         (count(|t| matches!(t, Target::Spawn(_))), "creatures"),
         (count(|t| matches!(t, Target::Pickup(_))), "pickups"),
         (count(|t| matches!(t, Target::Start)), "Buzz's start"),
+        (count(|t| matches!(t, Target::Trigger(_))), "triggers"),
     ];
     ui.label(egui::RichText::new(format!("{} selected", targets.len())).strong());
     ui.label(kinds.iter().filter(|k| k.0 > 0).map(|(n, what)| format!("{what}: {n}")).collect::<Vec<_>>().join(", "));
@@ -857,7 +916,7 @@ fn duplicate_and_delete(ui: &mut egui::Ui, open: &mut Open, target: Target) {
 fn changes(ui: &mut egui::Ui, open: &mut Open) {
     let scene = open.level.doc.scene.clone();
     let textures: Vec<String> = open.level.doc.textures.keys().cloned().collect();
-    let n = scene.spawns.len() + scene.pickups.len() + scene.creatures.len() + scene.new_pickups.len() + scene.pieces.len() + scene.new_pieces.len() + textures.len() + scene.start.is_some() as usize;
+    let n = scene.spawns.len() + scene.pickups.len() + scene.creatures.len() + scene.new_pickups.len() + scene.pieces.len() + scene.new_pieces.len() + scene.triggers.len() + textures.len() + scene.start.is_some() as usize;
     egui::CollapsingHeader::new(format!("Changes ({n})")).default_open(true).show(ui, |ui| {
         if n == 0 {
             ui.weak("None yet.");
@@ -938,6 +997,7 @@ fn changes(ui: &mut egui::Ui, open: &mut Open) {
         added.extend(open.level.pickups.iter().filter(|p| p.added.is_some()).map(|p| Target::Pickup(p.index)));
         let first = open.level.original_pieces();
         added.extend((0..scene.new_pieces.len()).map(|k| Target::Instance { layer: 0, index: first + k }));
+        added.extend((0..scene.triggers.len()).map(Target::Trigger));
         for t in added {
             ui.horizontal(|ui| {
                 let delete = ui.small_button("Delete").clicked();
@@ -1208,6 +1268,25 @@ mod tests {
         // Over the side panel, the wheel isn't the view's.
         let before = notch(egui::pos2(20.0, 150.0), 0.0).pos;
         assert_eq!(notch(egui::pos2(20.0, 150.0), 1.0).pos, before);
+    }
+
+    /// A trigger's panel: its tick box works, and a command that makes no sense is pointed out.
+    #[test]
+    fn trigger_controls_work() {
+        let ngn = ts2::formats::ngn::Ngn { chunks: Vec::new(), specials: Vec::new(), textures: Vec::new(), creatures: Vec::new(), layers: Vec::new() };
+        let mut level = EditorLevel::from_lists(1, ngn, Vec::new(), Vec::new(), Vec::new(), Default::default());
+        let t = ts2::scenefile::Trigger { run: vec!["say hi".into(), "jump".into(), String::new()], ..ts2::scenefile::Trigger::at([0.0; 3]) };
+        level.edit(None, |d| d.scene.triggers.push(t));
+        let cam = start_camera(&level);
+        let mut open = Open { level, renderer: None, texture: None, cam, selected: None, also: Vec::new(), boxing: None, placing: false, adding: None };
+        open.select(Target::Trigger(0));
+        let ctx = egui::Context::default();
+        click(&ctx, &mut open, "Only the first time");
+        assert!(open.level.doc.scene.triggers[0].once);
+        let shown: Vec<String> = panel(&ctx, &mut open, Vec::new()).into_iter().map(|t| t.0).collect();
+        assert!(shown.iter().any(|t| t.contains("no command jump")) && !shown.iter().any(|t| t.contains("no command say")), "{shown:?}");
+        click(&ctx, &mut open, "Delete");
+        assert!(open.level.doc.scene.triggers.is_empty());
     }
 
     /// With the user's game: a piece is copied, turned, made unsolid and deleted with the mouse.

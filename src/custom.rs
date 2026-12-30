@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The rest of the file is a scene file's tables (`scenefile`): `[start]`, `[[creature]]`,
-//! `[[new_pickup]]`, `[course]` and the others.
+//! `[[new_pickup]]`, `[course]`, `[[trigger]]` and the others.
 //!
 //! In the `.glb`, an object whose whole name is one of these words (then a number, if any)
 //! stands for something: see [`Marker`]. The `[start]` and `[goal]` tables win over markers.
@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::formats::leveldat::{self, Object, PickupPoint, Pole};
 use crate::formats::ngn::{self, Ngn};
-use crate::game::Player;
+use crate::game::{Player, World};
 use crate::glb::{self, Alpha, Glb};
 use crate::pickups::Kind;
 use crate::pieces::Solid;
@@ -92,7 +92,7 @@ pub struct Goal {
 const RADIUS: f32 = 300.0;
 
 /// The tables that are the scene's, as they're named in the file.
-const SCENE_KEYS: [&str; 8] = ["spawn", "pickup", "creature", "new_pickup", "piece", "new_piece", "start", "course"];
+const SCENE_KEYS: [&str; 9] = ["spawn", "pickup", "creature", "new_pickup", "piece", "new_piece", "start", "course", "trigger"];
 const KEYS: [&str; 10] = ["name", "author", "description", "base", "blank", "geometry", "scale", "music", "lives", "goal"];
 
 impl LevelFile {
@@ -320,13 +320,23 @@ impl Base {
     }
 }
 
+/// An object of the `.glb` that moves.
+#[derive(Debug, Clone)]
+pub struct Mover {
+    pub name: String,
+    pub motion: glb::Motion,
+    /// Its part of [`Built::meshes`], by index.
+    pub meshes: std::ops::Range<usize>,
+    /// As [`Built::solids`], where the file has it.
+    pub solids: Vec<(Solid, Option<u8>)>,
+}
+
 /// A `.glb` made into a level.
 #[derive(Debug, Clone, Default)]
 pub struct Built {
     /// One to each drawn object (or part of a big one), in level units where they stand.
     pub meshes: Vec<ngn::Mesh>,
-    /// Those of `meshes` that move, by index.
-    pub moving: Vec<(usize, glb::Motion)>,
+    pub moving: Vec<Mover>,
     pub textures: Vec<ngn::Texture>,
     /// What's solid, and the surface (the terrain's low flags byte) if it does anything.
     pub solids: Vec<(Solid, Option<u8>)>,
@@ -450,7 +460,7 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
             Some(Marker::Creature { name, from }) => {
                 // It stands on the marker: a mesh's foot, or the empty's point.
                 let foot = shown.map_or(o.origin, |(lo, hi)| Vec3::new((lo.x + hi.x) / 2.0, hi.y, (lo.z + hi.z) / 2.0));
-                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None });
+                out.scene.creatures.push(NewCreature { creature: name.clone(), pos: level_units(foot), facing: o.facing, like: None, from: *from, size: None, still: false, rides: None });
             }
             Some(Marker::Hook) => out.hooks.push(level_units(at)),
             Some(Marker::Pole) => match line("pole") {
@@ -482,18 +492,18 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
         }
         if o.motion.is_some() && !o.parts.is_empty() {
             match &marker {
-                None => out.warnings.push(format!("{}: it moves, so Buzz passes through it; name it ghost {} if that's meant", o.name, o.name)),
-                Some(Marker::Invisible) => out.warnings.push(format!("{}: something that moves can't be solid", o.name)),
                 Some(Marker::Goal) => out.warnings.push(format!("{}: it's drawn moving, but has to be reached where it starts", o.name)),
                 Some(Marker::Pole | Marker::Zip) => out.warnings.push(format!("{}: it's drawn moving, but Buzz takes hold of it where it starts", o.name)),
                 _ => {}
             }
         }
+        let first = out.meshes.len();
+        let mut solids = Vec::new();
         for part in &o.parts {
             let m = &g.materials[part.material];
-            if Marker::solid(&marker) && o.motion.is_none() {
+            if Marker::solid(&marker) {
                 let s = surface(&m.name);
-                out.solids.extend(part.triangles.iter().map(|t| (t.map(|v| v.pos), s)));
+                solids.extend(part.triangles.iter().map(|t| (t.map(|v| v.pos), s)));
             }
             if !Marker::drawn(&marker) {
                 continue;
@@ -518,9 +528,6 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
                     })
                     .collect::<Vec<_>>();
                 let indices = (0..vertices.len() as u16).collect();
-                if let Some(m) = &o.motion {
-                    out.moving.push((out.meshes.len(), m.clone()));
-                }
                 out.meshes.push(ngn::Mesh {
                     name: o.name.clone(),
                     textures: m.image.map(texture_name).into_iter().collect(),
@@ -530,6 +537,10 @@ pub fn build(g: &Glb, base: &Base) -> Result<Built, String> {
                     groups: vec![ngn::Group { prim: ngn::Prim::Triangles, material: 0, indices }],
                 });
             }
+        }
+        match &o.motion {
+            Some(m) if !o.parts.is_empty() => out.moving.push(Mover { name: o.name.clone(), motion: m.clone(), meshes: first..out.meshes.len(), solids }),
+            _ => out.solids.extend(solids),
         }
     }
     Ok(out)
@@ -549,11 +560,29 @@ impl Built {
     }
 }
 
-/// Something of a level's own that moves, ready to draw.
+/// When something moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Play {
+    /// Over and over.
+    Loop,
+    /// Once, when a `play` command says so (`command`), and then it stays as it ended.
+    Asked,
+    Once,
+}
+
+/// Something of a level's own that moves, ready to draw and to stand on.
 #[derive(Debug, Clone)]
 pub struct Moving {
+    pub name: String,
     batches: Vec<crate::scene::Batch>,
     motion: glb::Motion,
+    solids: Vec<(Solid, Option<u8>)>,
+    /// Its movers in the world: one to each surface it has.
+    movers: Vec<i32>,
+    play: Play,
+    /// How far into its animation it is, in ticks, and was a tick ago.
+    now: f32,
+    before: f32,
 }
 
 impl Moving {
@@ -561,18 +590,107 @@ impl Moving {
     pub fn take(built: &Built, ngn: &mut Ngn) -> Vec<Moving> {
         let first: Vec<usize> = sizes(ngn).iter().take(2).map(|n| n - built.meshes.len()).collect();
         let Some(&near) = first.first() else { return Vec::new() };
-        let out = built.moving.iter().map(|(i, m)| Moving { batches: crate::scene::instance_batches(ngn, 0, near + i, [0; 3], 1.0), motion: m.clone() }).collect();
+        let mut out = Vec::new();
+        for m in &built.moving {
+            let mut batches = Vec::new();
+            for i in m.meshes.clone() {
+                crate::scene::merge(&mut batches, crate::scene::instance_batches(ngn, 0, near + i, [0; 3], 1.0));
+            }
+            out.push(Moving { name: m.name.clone(), batches, motion: m.motion.clone(), solids: m.solids.clone(), movers: Vec::new(), play: Play::Loop, now: 0.0, before: 0.0 });
+        }
         for (layer, first) in ngn.layers.iter_mut().zip(first) {
-            for (i, _) in &built.moving {
+            for i in built.moving.iter().flat_map(|m| m.meshes.clone()) {
                 layer.instances[first + i].mesh = u32::MAX;
             }
         }
         out
     }
 
-    /// Its triangles `time` seconds into the level.
-    pub fn batches(&self, time: f32) -> Vec<crate::scene::Batch> {
-        let m = self.motion.at(time);
+    /// Draws `batches`, placed for where it starts, along with it.
+    pub fn carry(&mut self, batches: Vec<crate::scene::Batch>) {
+        crate::scene::merge(&mut self.batches, batches);
+    }
+
+    /// Back to its start, waiting again if it's one that's played.
+    pub fn reset(&mut self) {
+        if self.play == Play::Once {
+            self.play = Play::Asked;
+        }
+        (self.now, self.before) = (0.0, 0.0);
+    }
+
+    /// Makes it solid, if it is.
+    pub fn add_to(&mut self, world: &mut World) {
+        let kinds: std::collections::BTreeSet<Option<u8>> = self.solids.iter().map(|s| s.1).collect();
+        for kind in kinds {
+            let some: Vec<Solid> = self.solids.iter().filter(|s| s.1 == kind).map(|s| s.0).collect();
+            self.movers.push(world.add_mover(&some, kind));
+        }
+        // Buzz dies some way below the lowest thing in the level, wherever that goes.
+        for k in 0..=32 {
+            let m = self.motion.at(self.motion.length() * k as f32 / 32.0);
+            world.lowest = self.solids.iter().flat_map(|s| s.0).map(|p| m.transform_point3(p).y).fold(world.lowest, f32::max);
+        }
+        self.movers.iter().for_each(|&id| world.pose_mover(id, self.at(self.now)));
+        world.clear_motion();
+    }
+
+    /// Is this what a command calls `name`?
+    pub fn called(&self, name: &str) -> bool {
+        self.name.trim().eq_ignore_ascii_case(name.trim())
+    }
+
+    /// It stays as it starts until it's played.
+    pub fn wait(&mut self) {
+        self.play = Play::Asked;
+    }
+
+    /// Plays it once from the start, if it isn't on its way already.
+    pub fn play(&mut self) {
+        if self.play != Play::Once || self.now >= self.end() {
+            (self.play, self.now, self.before) = (Play::Once, 0.0, 0.0);
+        }
+    }
+
+    fn end(&self) -> f32 {
+        self.motion.length() * 60.0
+    }
+
+    fn at(&self, ticks: f32) -> glam::Mat4 {
+        let time = ticks / 60.0;
+        // The end itself is the start again.
+        self.motion.at(if self.play == Play::Loop { time } else { time.min(self.motion.length() - 1e-3).max(0.0) })
+    }
+
+    /// A game tick, before Buzz moves: `p` standing on it turns with it (its going along carries
+    /// him in his own tick).
+    pub fn tick(&mut self, world: &World, p: &mut Player) {
+        // Still while he climbs onto it.
+        if self.movers.iter().any(|&id| world.held(id)) {
+            self.before = self.now;
+            return;
+        }
+        self.before = self.now;
+        match self.play {
+            Play::Loop => self.now += 1.0,
+            Play::Asked => {}
+            Play::Once => self.now = (self.now + 1.0).min(self.end()),
+        }
+        let m = self.at(self.now);
+        for &id in &self.movers {
+            let (turn, pivot) = (world.mover_turn(id), world.mover_pivot(id));
+            world.pose_mover(id, m);
+            let rides = p.on_floor && p.floor_mover.is_some_and(|(f, _)| f == id);
+            if let Some(from) = pivot.filter(|_| rides && world.mover_turned(id)) {
+                let by = world.mover_pivot(id).unwrap_or(from) - from;
+                p.pos = world.ride_turn(id, turn, world.mover_turn(id), p.pos + by) - by;
+            }
+        }
+    }
+
+    /// Its triangles, `alpha` of the way from the last tick but one to the last.
+    pub fn batches(&self, alpha: f32) -> Vec<crate::scene::Batch> {
+        let m = self.at(self.before + (self.now - self.before) * alpha);
         let mut out = self.batches.clone();
         for v in out.iter_mut().flat_map(|b| &mut b.vertices) {
             v.pos = m.transform_point3(v.pos.into()).to_array();
@@ -699,6 +817,8 @@ impl Level {
         if self.goal().is_some_and(|g| g.coins.is_some_and(|c| c < 1)) {
             out.push("the goal's coins should be 1 or more".into());
         }
+        let moving: Vec<&str> = self.built.moving.iter().map(|m| m.name.as_str()).collect();
+        out.extend(crate::command::problems(&self.file.scene.triggers, &moving));
         out
     }
 }
@@ -917,7 +1037,6 @@ pub fn starter() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::World;
 
     fn object(polys: u16) -> Option<Object> {
         Some(Object { pos: [0; 3], size: 100, flags: 0, polys })
@@ -996,31 +1115,100 @@ mod tests {
         assert_eq!(b.meshes.len(), 7);
     }
 
+    fn empty_ngn() -> Ngn {
+        Ngn { chunks: Vec::new(), specials: Vec::new(), textures: Vec::new(), creatures: Vec::new(), layers: vec![ngn::Layer { meshes: Vec::new(), instances: Vec::new() }; 2] }
+    }
+
     #[test]
-    fn moving_things_are_drawn_where_they_are_and_not_solid() {
+    fn moving_things_are_drawn_and_solid_where_they_are() {
         use glb::write::{Item, Paint, glb};
         let block = |name: &str| Item::Block { name: name.into(), middle: [0.0; 3], size: [1.0; 3], paint: 0 };
         let mut g = glb::parse(&glb(&[block("floor"), block("lift"), block("ghost fan")], &[Paint { name: "plain", color: [1.0; 3] }], None), 100.0).unwrap();
-        let still = build(&g, &base()).unwrap();
         for o in &mut g.objects[1..] {
             o.motion = Some(glb::Motion::sliding(100.0));
         }
         let b = build(&g, &base()).unwrap();
-        assert_eq!(b.solids.len() * 2, still.solids.len(), "only the floor is solid");
-        let said = |name: &str| b.warnings.iter().any(|w| w.contains("passes through") && w.starts_with(name));
-        assert!(said("lift") && !said("ghost fan") && !said("floor"), "{:?}", b.warnings);
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+        assert_eq!((b.solids.len(), b.moving[0].solids.len(), b.moving[1].solids.len()), (12, 12, 0));
         // Taken out of the still scenery of both sets, and drawn along its way, over and over.
-        let mut ngn = Ngn { chunks: Vec::new(), specials: Vec::new(), textures: Vec::new(), creatures: Vec::new(), layers: vec![ngn::Layer { meshes: Vec::new(), instances: Vec::new() }; 2] };
+        let mut ngn = empty_ngn();
         b.add_to(&mut ngn);
-        let moving = Moving::take(&b, &mut ngn);
+        let mut moving = Moving::take(&b, &mut ngn);
         assert_eq!(moving.len(), 2);
         for l in &ngn.layers {
             assert_eq!(l.instances.iter().filter(|i| l.meshes.get(i.mesh as usize).is_some()).count(), 1);
         }
-        let left = |time: f32| crate::scene::bounds(&moving[0].batches(time)).unwrap().0[0];
-        for (time, x) in [(0.0, -50.0), (1.0, 50.0), (1.5, 100.0), (2.0, -50.0), (3.0, 50.0)] {
-            assert!((left(time) - x).abs() < 0.01, "{time} s: {}", left(time));
+        let mut w = World::from_surfaces(&[]);
+        moving.iter_mut().for_each(|m| m.add_to(&mut w));
+        let mut p = Player::new(Vec3::new(9000.0, 0.0, 0.0));
+        for (ticks, x) in [(0, -50.0), (60, 50.0), (30, 100.0), (30, -50.0), (60, 50.0)] {
+            (0..ticks).for_each(|_| moving.iter_mut().for_each(|m| m.tick(&w, &mut p)));
+            let left = crate::scene::bounds(&moving[0].batches(1.0)).unwrap().0[0];
+            assert!((left - x).abs() < 0.01, "{ticks}: {left}");
+            let on = |x: f32| w.floor_below(x, 0.0, -80.0) == Some(-50.0);
+            assert!(on(x + 5.0) && on(x + 95.0) && !on(x - 5.0) && !on(x + 105.0), "solid there too");
         }
+        // Between two ticks.
+        let half = crate::scene::bounds(&moving[0].batches(0.5)).unwrap().0[0];
+        assert!((half - 49.17).abs() < 0.01, "{half}");
+    }
+
+    /// One moving block, `size` metres, under Buzz, and what a second of it does to him.
+    fn riding(motion: glb::Motion, size: [f32; 3], at: Vec3, ask: bool) -> (Player, World, Vec<Moving>) {
+        use glb::write::{Item, Paint, glb};
+        let block = Item::Block { name: "Lift".into(), middle: [0.0; 3], size, paint: 0 };
+        let mut g = glb::parse(&glb(&[block], &[Paint { name: "plain", color: [1.0; 3] }], None), SCALE).unwrap();
+        g.objects[0].motion = Some(motion);
+        let b = build(&g, &base()).unwrap();
+        let mut ngn = empty_ngn();
+        b.add_to(&mut ngn);
+        let mut moving = Moving::take(&b, &mut ngn);
+        let mut w = World::from_surfaces(&[]);
+        moving[0].add_to(&mut w);
+        if ask {
+            moving[0].wait();
+        }
+        (Player::new(at), w, moving)
+    }
+
+    fn ride(p: &mut Player, w: &World, moving: &mut [Moving], ticks: usize) {
+        for _ in 0..ticks {
+            p.run_ticks(w, crate::game::Input::default(), 1, &mut |p, w| moving.iter_mut().for_each(|m| m.tick(w, p)));
+        }
+    }
+
+    #[test]
+    fn a_moving_platform_carries_buzz() {
+        let (mut p, w, mut m) = riding(glb::Motion::sliding(SCALE), [4.0, 4.0, 1.0], Vec3::new(0.0, -SCALE * 0.5 - 8.0, 0.0), false);
+        ride(&mut p, &w, &mut m, 10);
+        let from = p.pos;
+        ride(&mut p, &w, &mut m, 60);
+        assert!(p.on_floor && (p.pos.x - from.x - SCALE).abs() < 8.0 && (p.pos.y - from.y).abs() < 8.0, "{from:?} to {:?}", p.pos);
+    }
+
+    #[test]
+    fn a_turning_platform_turns_buzz_with_it() {
+        let at = Vec3::new(SCALE * 2.0, -SCALE * 0.5 - 8.0, 0.0);
+        let (mut p, w, mut m) = riding(glb::Motion::turning(SCALE), [8.0, 8.0, 1.0], at, false);
+        ride(&mut p, &w, &mut m, 10);
+        // A quarter turn in two seconds, and what is drawn turns the same way.
+        let want = m[0].at(130.0).transform_point3(m[0].at(10.0).inverse().transform_point3(p.pos));
+        ride(&mut p, &w, &mut m, 120);
+        assert!(p.on_floor && p.pos.distance(want) < 8.0, "{:?} against {want:?}", p.pos);
+        assert!(p.pos.x.abs() < SCALE * 0.5 && p.pos.z.abs() > SCALE * 1.5, "{:?}", p.pos);
+    }
+
+    #[test]
+    fn a_played_thing_waits_goes_once_and_stays() {
+        let (mut p, w, mut m) = riding(glb::Motion::sliding(SCALE), [4.0, 4.0, 1.0], Vec3::new(0.0, -SCALE * 0.5 - 8.0, 0.0), true);
+        ride(&mut p, &w, &mut m, 60);
+        assert!(p.pos.x.abs() < 1.0);
+        assert!(m[0].called("lift") && !m[0].called("door"));
+        m[0].play();
+        ride(&mut p, &w, &mut m, 60);
+        m[0].play();
+        ride(&mut p, &w, &mut m, 200);
+        assert!((p.pos.x - 2.0 * SCALE).abs() < 8.0, "{:?}", p.pos);
     }
 
     #[test]

@@ -240,7 +240,7 @@ impl Renderer {
     pub fn set_highlight(&mut self, device: &wgpu::Device, tris: &[[Vec3; 3]]) {
         let white = self.textures.len() - 1;
         let vertices = tris.iter().flat_map(|t| t.map(|p| GpuVertex { pos: p.to_array(), uv: [0.0; 2], color: [0xFF; 4] })).collect();
-        self.highlight = upload(device, &Batch { texture: None, blend: Blend::Alpha, vertices }, white);
+        self.highlight = upload(device, &Batch { texture: None, blend: Blend::Alpha, vertices, ..Default::default() }, white);
     }
 
     /// Makes the target `size` pixels; true if it was (re)made.

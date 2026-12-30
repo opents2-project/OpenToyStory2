@@ -5,7 +5,7 @@
 //! set TS2_GAME_DIR=<your install>
 //! cargo run -p opents2-editor --example editor_shot -- <level> <out.png> [fix:x,y,z,yaw,pitch] [x,y] [WxH] [add:NAME@x,y ...]
 //! ```
-//! `add:NAME@x,y` adds a creature or pickup from the palette at a pixel, as a click would; with
+//! `add:NAME@x,y` adds a creature or pickup from the palette (or a `Trigger`) at a pixel, as a click would; with
 //! TS2_EDITOR_MOD set the result is saved to that mod.
 //! Without a camera word the editor's start camera is used; without `x,y` the centre is clicked.
 
@@ -48,7 +48,7 @@ fn main() -> Result<(), String> {
     println!("from other levels: {}", level.offers.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
     for (name, at) in &adds {
         let id = |l: &[(u8, String)]| l.iter().find(|(_, n)| n == name).map(|(id, _)| *id);
-        let new = id(&level.creature_types).or(level.offers.iter().find(|o| o.name == *name).map(|o| o.id)).map(New::Creature).or(id(&level.pickup_types).map(New::Pickup)).ok_or_else(|| format!("no {name} in the palette"))?;
+        let new = id(&level.creature_types).or(level.offers.iter().find(|o| o.name == *name).map(|o| o.id)).map(New::Creature).or(id(&level.pickup_types).map(New::Pickup)).or((name == "Trigger").then_some(New::Trigger)).ok_or_else(|| format!("no {name} in the palette"))?;
         let ray = cam.ray(*at, Vec2::new(size[0] as f32, size[1] as f32));
         let t = level.add(new, &ray).ok_or_else(|| format!("{name}: nothing there to stand it on"))?;
         println!("added {}", level.name(t));

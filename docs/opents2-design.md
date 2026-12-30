@@ -194,6 +194,11 @@ facing = 90.0
 fall = 1200.0                   # below this height (+Y down) he's put back at the start; no life lost
 finish = [5000.0, 0.0, 0.0]     # standing within 1300 units of this ends the run; optional, as `fall`
 auto_hop = true                 # holding jump jumps again on landing
+[[trigger]]                     # runs commands when Buzz comes to it (src/command.rs)
+pos = [0.0, -230.0, 1536.0]
+radius = 200.0
+once = true                     # only the first time; optional
+run = ["play Door", "say The door is open!"]
 ```
 
 Implemented in `src/scenefile.rs` (Dec 2026, milestones 2, 3 and 5). This replaced the first sketch's

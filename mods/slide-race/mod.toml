@@ -1,0 +1,6 @@
+id = "slide-race"
+name = "Slide Race"
+version = "0.2.1"
+authors = ["lewiloon2k"]
+description = "A separate level (see Custom Levels): a slide with hoops, and an example of moving things and triggers."
+engine = "0.1"

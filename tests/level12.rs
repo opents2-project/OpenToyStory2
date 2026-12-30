@@ -4,7 +4,7 @@ use ts2::{
     campaign,
     creatures::Creatures,
     formats::{exe, leveldat, ngn, packets, terrain},
-    game::{Player, World},
+    game::{Input, Player, World},
 };
 
 #[test]
@@ -118,8 +118,8 @@ fn zurg_entrance_stays_above_the_floor() {
     assert_eq!(cr.slots[0].pos[1], spawn_y - 0x2800, "the scene ends 0x2800 above his spawn");
 }
 
-/// 0x4076F0's chase keeps Zurg (type 0x39) 2000 units from Buzz, pushing him out a sixteenth
-/// of the way a tick; before, he flew straight onto Buzz and stayed there.
+/// 0x4076F0's chase keeps Zurg (type 0x39) 2000 units from Buzz, pushing him out a thirty-second
+/// of the way a tick (a sixteenth a frame at the original's 30 a second); before, he flew straight onto Buzz and stayed there.
 #[test]
 fn zurg_keeps_his_distance_while_chasing() {
     let Some(game) = env::var_os("TS2_GAME_DIR").map(PathBuf::from) else {
@@ -150,16 +150,87 @@ fn zurg_keeps_his_distance_while_chasing() {
     cr.load_animations(&n);
     let mut player = Player::new(glam::Vec3::new(-1500.0, -2400.0, 1800.0));
     player.on_floor = true;
-    let mut nearest = f32::MAX;
+    let mut gaps = Vec::new();
     for _ in 0..2400 {
         cr.tick(&world, player.pos_obj(), player.pos_obj());
         script.step_creatures(&world, &mut specials, &player, &mut cr, 0);
         cr.hurts.clear();
         if script.boss_hud && script.look.is_none() {
             let (c, b) = (cr.slots[0].pos, player.pos_obj());
-            nearest = nearest.min(((c[0] - b[0]) as f32).hypot((c[2] - b[2]) as f32) / 32.0);
+            gaps.push((((c[0] - b[0]) as f32).hypot((c[2] - b[2]) as f32) / 32.0) as i32);
         }
     }
-    eprintln!("nearest {nearest:.0}");
-    assert!(nearest > 1200.0 && nearest < 2000.0, "nearest {nearest}");
+    gaps.sort();
+    let (nearest, usual) = (gaps[0], gaps[gaps.len() / 2]);
+    eprintln!("nearest {nearest}, usually {usual}");
+    // He flies in at 32 a tick, which the push matches 976 away; his dashes take him nearer.
+    assert!((900..1100).contains(&usual), "usually {usual}");
+    assert!(nearest > 400, "nearest {nearest}");
+}
+
+/// Buzz can catch him: running straight at him and spinning when he's near wins in about a
+/// minute and a half. With the push out at 60 a second he never got within a spin's reach.
+#[test]
+fn running_at_zurg_and_spinning_beats_him() {
+    let Some(game) = env::var_os("TS2_GAME_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let path = campaign::level(12).unwrap().path(&game);
+    let e = exe::Exe::parse(fs::read(game.join("toy2.exe")).unwrap()).unwrap();
+    let n = ngn::parse(&fs::read(&path).unwrap()).unwrap();
+    let t = terrain::parse(&fs::read(terrain::path_for(&path).unwrap()).unwrap()).unwrap();
+    let lists = leveldat::parse(&fs::read(path.with_extension("dat")).unwrap()).unwrap();
+    let world = World::from_terrain(&t);
+    let mut specials = ts2::specials::Specials::new(&n);
+    let random = fs::read(game.join("data/rand.dat")).unwrap();
+    let boxes = ts2::boxes::Boxes::new(12, &lists, Some(&e), &world, &mut specials);
+    let mut script = ts2::script::for_level(
+        12,
+        &world,
+        &mut specials,
+        Some(&e),
+        &lists,
+        Some(random.clone()),
+    )
+    .unwrap();
+    let pk = packets::parse(&fs::read(path.with_extension("raw")).unwrap()).unwrap();
+    let spawns: Vec<_> = pk.iter().flat_map(packets::spawns).collect();
+    let mut cr = Creatures::new(&spawns, Some(&e), random);
+    cr.always_active = true;
+    cr.load_shapes(&game.join("data"));
+    cr.load_animations(&n);
+    let mut p = Player::new(glam::Vec3::new(-3000.0, -2400.0, 1972.0));
+    let (mut fight, mut hits, mut health) = (0, 0, cr.slots[0].health);
+    for tick in 0..60 * 60 * 4 {
+        let gap = (glam::Vec3::from(cr.slots[0].pos.map(|v| v as f32 / 32.0)) - p.pos).with_y(0.0);
+        let on = script.boss_hud;
+        fight += on as i32;
+        let mut way = gap.normalize_or_zero();
+        let drop = |q: glam::Vec3| world.floor_below(q.x, q.z, p.pos.y - 300.0).is_none_or(|y| y > p.pos.y + 400.0);
+        if drop(p.pos + way * 260.0) {
+            // Along the edge rather than over it.
+            let side = glam::Vec3::new(-way.z, 0.0, way.x);
+            way = [side, -side].into_iter().find(|s| !drop(p.pos + *s * 300.0)).unwrap_or_default();
+        }
+        let input = Input {
+            move_xz: if on { [way.x, way.z] } else { [0.0; 2] },
+            stomp: on && gap.length() < 760.0 && tick % 6 == 0,
+            ..Default::default()
+        };
+        p.update(&world, input, 1.0 / 60.0);
+        script.step(&world, &mut specials, &mut p, &boxes);
+        cr.tick(&world, p.pos_obj(), p.pos_obj());
+        script.step_creatures(&world, &mut specials, &p, &mut cr, 0);
+        cr.contact(&mut p);
+        if cr.slots[0].health != health {
+            health = cr.slots[0].health;
+            hits += 1;
+        }
+        if script.done {
+            break;
+        }
+    }
+    eprintln!("{hits} hits, {} s", fight / 60);
+    assert!(script.done && hits == 10, "{hits} hits, health {health}");
+    assert!((40..150).contains(&(fight / 60)), "{} s", fight / 60);
 }

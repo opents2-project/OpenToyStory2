@@ -429,7 +429,7 @@ pub fn batches(quads: &[Quad], sprites: &[Option<SpriteDef>], texture: &dyn Fn(i
         // Grouping by texture alone put the speech text before its box whenever an earlier
         // element (the power-up bar) used the font's texture, and the box hid it.
         if out.last().is_none_or(|b: &Batch| b.texture != Some(tex)) {
-            out.push(Batch { texture: Some(tex), blend: Blend::Alpha, vertices: Vec::new() });
+            out.push(Batch { texture: Some(tex), blend: Blend::Alpha, vertices: Vec::new(), ..Default::default() });
         }
         if let Some(last) = out.last_mut() {
             last.vertices.extend([a, b, c, a, c, d]);

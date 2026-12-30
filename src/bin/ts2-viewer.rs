@@ -42,6 +42,9 @@ mod coop;
 #[path = "ts2-viewer/gamepad.rs"]
 mod gamepad;
 
+/// Deviation (mod): `--console`: commands can be typed.
+static CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Game units per metre-ish; matches the OBJ exports.
 const WORLD_SCALE: f32 = 1.0 / 256.0;
 /// Offscreen screenshot size (`--shot`).
@@ -1013,6 +1016,7 @@ struct GpuBatch {
     blend: scene::Blend,
     buffer: wgpu::Buffer,
     count: u32,
+    one_sided: bool,
     /// The room (instance flags & 0xFF) this batch's instances belong to, or `ANY_ROOM`.
     room: u32,
 }
@@ -1187,6 +1191,11 @@ struct Viewer {
     own: Option<ts2::custom::Run>,
     /// Deviation (mod): the things in it that move by themselves.
     moving: Vec<ts2::custom::Moving>,
+    /// Deviation (mod): creatures scene files put there only for show.
+    still: Vec<scene::Batch>,
+    /// Deviation (mod): the scene files' triggers, and the console (`/`).
+    triggers: ts2::command::Triggers,
+    console: ts2::command::Console,
     /// Animation indices for idle, run and jump. Placeholders until the real ones are identified.
     /// Buzz's move table from toy2.exe; drives his animations in play mode.
     buzz: Option<buzz::BuzzAnimator>,
@@ -1711,6 +1720,7 @@ fn upload_rooms(device: &wgpu::Device, batches: &[Batch], rooms: &[u32], white: 
         .map(|(i, b)| GpuBatch {
             texture: b.texture.unwrap_or(white),
             blend: b.blend,
+            one_sided: b.one_sided,
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&b.vertices),
@@ -1812,7 +1822,7 @@ impl Gfx {
         // the blended modes test depth without writing it.
         use wgpu::{BlendComponent as C, BlendFactor as F, BlendOperation as Op, BlendState};
         let comp = |src, dst| C { src_factor: src, dst_factor: dst, operation: Op::Add };
-        // The fifth: opaque with back faces culled, for level geometry (its winding is consistent:
+        // The fifth: opaque with back faces culled, for one-sided batches and level geometry (its winding is consistent:
         // 97% of triangles on walkable floor wind upwards, and the back faces are mostly baked
         // black, so drawing both sides showed black walls and box insides).
         let modes: [(Option<BlendState>, bool, bool); 5] = [
@@ -2186,9 +2196,9 @@ impl Gfx {
             // Opaque first, then the blended modes (which test but don't write depth).
             for (i, mode) in order.iter().enumerate() {
                 for &(u, batches, level) in draws {
-                    pass.set_pipeline(&self.pipelines[if i == 0 && level { 4 } else { i }]);
                     pass.set_bind_group(0, &self.uniform_bgs[u], &[]);
                     for b in batches.iter().filter(|b| b.blend == *mode && (b.room == ANY_ROOM || (b.room < 64 && self.rooms & (1 << b.room) != 0))) {
+                        pass.set_pipeline(&self.pipelines[if i == 0 && (level || b.one_sided) { 4 } else { i }]);
                         pass.set_bind_group(1, &self.texture_bgs[b.texture], &[]);
                         pass.set_vertex_buffer(0, b.buffer.slice(..));
                         pass.draw(0..b.count, 0..1);
@@ -2604,7 +2614,7 @@ impl Viewer {
             };
             // Boxes and the level script run inside each tick, just before Buzz moves (0x433700
             // is called from 0x436220 there).
-            let (boxes, specials, script) = (&mut self.boxes, &mut self.specials, &mut self.script);
+            let (boxes, specials, script, moving) = (&mut self.boxes, &mut self.specials, &mut self.script, &mut self.moving);
             // What the last tick started from, however many ticks this frame runs: blending
             // from further back makes a slow frame jump backwards.
             let mut buzz_before = player.pos;
@@ -2642,6 +2652,7 @@ impl Viewer {
                     }
                 }
                 ran += 1;
+                moving.iter_mut().for_each(|m| m.tick(w, p));
                 if let Some(b) = boxes.as_mut() {
                     b.tick(p, w, specials);
                     if let Some(l) = script.as_mut() {
@@ -3400,6 +3411,12 @@ impl Viewer {
                     ts2::custom::Step::Playing => {}
                 }
             }
+            // Deviation (mod): what was typed in the console, and the triggers he has come to.
+            {
+                let mut scope = ts2::command::Scope { player: &mut *player, moving: &mut self.moving, coins: self.pickups.as_ref().map_or(0, |p| p.coins), ticks: self.ticks_run };
+                self.triggers.tick(&mut scope, &mut self.console);
+                self.console.tick(&mut scope, ticks);
+            }
             if finished && let Some(a) = self.audio.as_ref() {
                 self.jingles.push(Jingle { steps: a.bank.jingle(-2).to_vec(), next: 0, timer: 0, pos: player.pos });
             }
@@ -3438,6 +3455,16 @@ impl Viewer {
                 self.particles.clear();
                 if let Some(c) = self.course.as_mut() {
                     c.restart(player);
+                    // Everything as it was, for another go.
+                    player.slide_speed = 1.0;
+                    self.moving.iter_mut().for_each(|m| m.reset());
+                    if let Some(cr) = self.creatures.as_mut() {
+                        cr.restart_all();
+                    }
+                    self.triggers = ts2::command::Triggers::new(std::mem::take(&mut self.triggers.list));
+                    if let Some(o) = self.own.as_mut() {
+                        o.time = 0;
+                    }
                 }
                 println!("Buzz lost a life: {} left", player.lives);
             }
@@ -3920,7 +3947,8 @@ impl Viewer {
             self.creature_pos.map(|p| (self.creature_idx, p, 0.0, self.creature_anim[self.creature_idx])).into_iter().collect();
         let mut batches = Vec::new();
         // The hardware lights on flagged parts (0x4CE6C0) in play; models elsewhere stay baked.
-        scene::set_model_light(self.player.is_some().then(|| scene::ModelLight::new(self.lights.direction, self.lights.colour)));
+        let light = scene::ModelLight::new(self.lights.direction, self.lights.colour);
+        scene::set_model_light(self.player.is_some().then_some(light));
         // Animated textures (0x49B260; option 0x508D70 bit 2). A shield in use flickers too (0x4A5170).
         {
             let mut blits = self.script.as_mut().map_or_else(Vec::new, |l| std::mem::take(&mut l.tex_blits));
@@ -3944,33 +3972,23 @@ impl Viewer {
                 // Play mode: the creatures as their scripts move and animate them.
                 (Some(cr), true) => {
                     let cam = Vec3::from(world_to_game(self.cam.pos));
-                    for (i, c) in cr
-                        .slots
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| c.id != 0 && c.health > 0)
-                    {
-                        let Some(ci) = self
-                            .ngn
-                            .creatures
-                            .iter()
-                            .position(|n| n.id == c.id as usize)
-                        else {
-                            continue;
-                        };
-                        let pos = self.interp.creature(i, c.pos);
-                        if (Vec3::from(pos) - cam).length() > 10176.0 {
-                            continue;
+                    let (ngn, interp, anims, everywhere) = (&self.ngn, &self.interp, &self.anims, self.own.is_some());
+                    let model = |i: usize, c: &ts2::creatures::Creature| -> Option<Vec<Batch>> {
+                        let ci = ngn.creatures.iter().position(|n| n.id == c.id as usize)?;
+                        let pos = interp.creature(i, c.pos);
+                        // (Deviation (mod): in a mod's own level, however far off.)
+                        if !everywhere && (Vec3::from(pos) - cam).length() > 10176.0 {
+                            return None;
                         }
-                        let anim = self.anims[ci].get(c.anim as usize);
+                        let anim = anims[ci].get(c.anim as usize);
                         let t = anim.map_or(0.0, |a| (c.time as f32 / 65536.0).min((a.frame_count.max(1) - 1) as f32));
                         let r = |a: i32| a as f32 / 4096.0 * std::f32::consts::TAU;
                         let angles = [r(c.angles[0]), r(c.angles[1]) + MODEL_YAW, r(c.angles[2])];
                         let s = c.scale as f32 / 4096.0 * c.size;
                         let mut cb = match c.scale_y {
-                            Some(y) => scene::creature_batches_scaled_xyz(&self.ngn, &self.ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
-                            None if s == 1.0 => scene::creature_batches_turned(&self.ngn, &self.ngn.creatures[ci], pos, angles, anim.map(|a| (a, t))),
-                            None => scene::creature_batches_scaled(&self.ngn, &self.ngn.creatures[ci], pos, angles, s, anim.map(|a| (a, t))),
+                            Some(y) => scene::creature_batches_scaled_xyz(ngn, &ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
+                            None if s == 1.0 => scene::creature_batches_turned(ngn, &ngn.creatures[ci], pos, angles, anim.map(|a| (a, t))),
+                            None => scene::creature_batches_scaled(ngn, &ngn.creatures[ci], pos, angles, s, anim.map(|a| (a, t))),
                         };
                         // +0x34: lit up in the light colour (a hurt boss's flash at 0x2000, double
                         // strength; level 4's paint in its mixed colour).
@@ -3982,7 +4000,34 @@ impl Viewer {
                                 }
                             }
                         }
-                        scene::merge(&mut batches, cb);
+                        Some(cb)
+                    };
+                    let shown: Vec<_> = cr.slots.iter().enumerate().filter(|(_, c)| c.id != 0 && c.health > 0).collect();
+                    let many = |some: &[(usize, &ts2::creatures::Creature)]| {
+                        let mut out = Vec::new();
+                        some.iter().filter_map(|(i, c)| model(*i, c)).for_each(|b| scene::merge(&mut out, b));
+                        out
+                    };
+                    // A crowd (a mod's) is shared out between the processor's cores.
+                    let threads = if shown.len() < 100 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) };
+                    if threads == 1 {
+                        scene::merge(&mut batches, many(&shown));
+                    } else {
+                        std::thread::scope(|s| {
+                            let parts: Vec<_> = shown
+                                .chunks(shown.len().div_ceil(threads))
+                                .map(|part| {
+                                    let many = &many;
+                                    s.spawn(move || {
+                                        scene::set_model_light(Some(light));
+                                        many(part)
+                                    })
+                                })
+                                .collect();
+                            for p in parts {
+                                scene::merge(&mut batches, p.join().unwrap());
+                            }
+                        });
                     }
                 }
                 _ => placed.extend(self.spawns.iter().map(|&(ci, p)| (ci, p, 0.0, self.creature_anim[ci]))),
@@ -4214,10 +4259,13 @@ impl Viewer {
         }
         // Deviation (mod): a mod's level's own moving things.
         if !gfx.isolate {
-            let time = (self.ticks_run as f64 + self.interp.alpha as f64) / 60.0;
+            let mut all = self.still.clone();
             for m in &self.moving {
-                scene::merge(&mut special_near, m.batches(time as f32));
+                scene::merge(&mut all, m.batches(self.interp.alpha));
             }
+            // In both sets, as the rest of such a level is: the detailed one ends some way off.
+            scene::merge(&mut special_far, all.clone());
+            scene::merge(&mut special_near, all);
         }
         gfx.specials = [upload(&gfx.device, &special_near, gfx.texture_bgs.len() - 1), upload(&gfx.device, &special_far, gfx.texture_bgs.len() - 1)];
         if self.show_collision
@@ -4269,6 +4317,9 @@ impl Viewer {
                 let course = self.course.iter().filter(|_| self.own.as_ref().is_none_or(|o| o.done.is_none())).flat_map(|c| c.text());
                 for (k, line) in course.chain(own).enumerate() {
                     ts2::pause::text(&mut q, &self.hud_sprites, 0x10 + 12 * k as i32, &line, [0x80, 0x80, 0]);
+                }
+                for (k, line) in self.console.text().iter().rev().enumerate() {
+                    ts2::pause::text(&mut q, &self.hud_sprites, 0xC4 - 12 * k as i32, line, [0x80; 3]);
                 }
                 if let Some(c) = self.script.as_ref().and_then(|l| l.cutscene.as_ref()) {
                     q.extend(c.dialog.quads());
@@ -4610,6 +4661,37 @@ impl ApplicationHandler for Viewer {
 }
 
 impl Viewer {
+    /// Deviation (mod): `/` in a level started by the level tester or the editor (`--console`)
+    /// opens the console, which then has the keyboard until Enter
+    /// or Escape. True when the key was its.
+    fn console_key(&mut self, raw: KeyCode, text: Option<&str>, down: bool) -> bool {
+        if !CONSOLE.load(std::sync::atomic::Ordering::Relaxed) || self.player.is_none() || self.pause.is_some() || self.movie.is_some() || self.demo.is_some() {
+            self.console.close();
+            return false;
+        }
+        if !self.console.is_open() {
+            if !down || text != Some("/") {
+                return false;
+            }
+            self.stop_recording("console opened");
+            // What was held down is let go: its release goes to the console.
+            self.keys.clear();
+            self.fire_held = false;
+            self.console.open();
+            return true;
+        }
+        if down {
+            match raw {
+                KeyCode::Escape => self.console.close(),
+                KeyCode::Enter | KeyCode::NumpadEnter => self.console.enter(),
+                KeyCode::Backspace => self.console.back(),
+                KeyCode::ArrowUp => self.console.last(),
+                _ => self.console.typed(text.unwrap_or("")),
+            }
+        }
+        true
+    }
+
     /// Capture tools' keys, before the player's bindings: F7 prints the view, F8 the director
     /// camera, F9 stops an input recording, F10 hides the HUD; while directing, I/J/K/L,
     /// U/O and right Shift fly it. True when the key was theirs.
@@ -4925,6 +5007,9 @@ impl Viewer {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(raw) = event.physical_key {
                     self.pad.in_use = false;
+                    if self.console_key(raw, event.text.as_deref(), event.state == ElementState::Pressed) {
+                        return;
+                    }
                     if self.tool_key(raw, event.state == ElementState::Pressed, event.repeat) {
                         return;
                     }
@@ -5243,6 +5328,11 @@ impl Viewer {
                             p.target = *f;
                         }
                     }
+                }
+                ShotStep::Command(line) => {
+                    self.console.open();
+                    self.console.typed(line);
+                    self.console.enter();
                 }
                 ShotStep::Movie(n) => self.movies.push_back(*n),
                 ShotStep::Victory => {
@@ -5745,14 +5835,14 @@ fn front_batches(f: &Front, ngn: &ngn::Ngn) -> Vec<Batch> {
     // opaque batches first, writing depth, and the sprites over it would fail the test.
     if let Some(i) = frame.picture.or(searched).and_then(|p| named(&format!("bgr{p:02}")).or_else(|| named(&format!("tex{p:02}")))) {
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [x, y], color: [0xFF, 0x80, 0x80, 0x80] };
-        out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     // Screen-space pictures (0x4B8CC0), colour-keyed like the sprites.
     for (p, r, uv) in &frame.panels {
         if let Some(i) = named(&format!("tex{p:02}")).or_else(|| named(&format!("bgr{p:02}"))) {
             let c = |x: f32, y: f32, u: f32, w: f32| GpuVertex { pos: [x, y, 0.0], uv: [u, w], color: [0xFF, 0x80, 0x80, 0x80] };
             let v = vec![c(r[0], r[1], uv[0], uv[1]), c(r[2], r[1], uv[2], uv[1]), c(r[2], r[3], uv[2], uv[3]), c(r[0], r[1], uv[0], uv[1]), c(r[2], r[3], uv[2], uv[3]), c(r[0], r[3], uv[0], uv[3])];
-            out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: v });
+            out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: v, ..Default::default() });
         }
     }
     let texture = |slot: i16| {
@@ -5771,16 +5861,16 @@ fn front_batches(f: &Front, ngn: &ngn::Ngn) -> Vec<Batch> {
             let c = |x: f32, y: f32, u: f32, w: f32| GpuVertex { pos: [x, y, 0.0], uv: [u, w], color: [0xFF, 0x80, 0x80, 0x80] };
             v.extend([c(x0, y0, u0, v0), c(x1, y0, u1, v0), c(x1, y1, u1, v1), c(x0, y0, u0, v0), c(x1, y1, u1, v1), c(x0, y1, u0, v1)]);
         }
-        out.push(Batch { texture: Some(font), blend: scene::Blend::Alpha, vertices: v });
+        out.push(Batch { texture: Some(font), blend: scene::Blend::Alpha, vertices: v, ..Default::default() });
     }
     if frame.veil != 0 {
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [0.0; 2], color: [frame.veil, 0, 0, 0] };
-        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     if frame.brightness < 0x80 {
         let a = ((0x80 - frame.brightness.max(0)) * 2).min(0xFF) as u8;
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [0.0; 2], color: [a, 0, 0, 0] };
-        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     out
 }
@@ -5868,6 +5958,8 @@ enum ShotStep {
     Boss,
     /// `tp:x,y,z[,facing]`: puts Buzz there (level units, 12-bit facing), at rest.
     Teleport([f32; 3], Option<i32>),
+    /// `cmd:get+health`: types that in the console (`+` for a space).
+    Command(String),
     /// `?`: prints Buzz's position, health and floor.
     Report,
     /// `digest:<file>`: from here on, writes one hash of the game state per game tick to the
@@ -5976,6 +6068,8 @@ impl Shot {
                 shot.script.push(ShotStep::Background([v[0], v[1], v[2]]));
             } else if let Some(t) = w.strip_prefix("token:appear") {
                 shot.script.push(ShotStep::TokenAppear(t.strip_prefix(':').and_then(|d| d.parse().ok()).unwrap_or(3.0)));
+            } else if let Some(c) = w.strip_prefix("cmd:") {
+                shot.script.push(ShotStep::Command(c.replace('+', " ")));
             } else if let Some(t) = w.strip_prefix("tp:") {
                 let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
                 if v.len() >= 3 {
@@ -6127,6 +6221,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--fullscreen") {
         args.remove(i);
         START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    // Deviation (mod): commands can be typed (the launcher's level tester and editor ask for it).
+    if let Some(i) = args.iter().position(|a| a == "--console") {
+        args.remove(i);
+        CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // `--start x,y,z,facing` (level units, degrees): a level opened directly is played from there.
     let mut start_at = None;
@@ -6354,7 +6453,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     let beside = |ext: &str| fs::read(scene_file(std::path::Path::new(path), ext)).unwrap_or_default();
     let own = custom.map(|e| ts2::custom::load(e, &beside("dat")).map_err(|m| format!("custom level {}: {m}", e.id))).transpose()?;
     let blank = own.as_ref().is_some_and(|l| l.file.blank);
-    let scenes = match &own {
+    let mut scenes = match &own {
         Some(l) => {
             println!("custom level {}: {} ({} pieces, {} triangles to stand on)", l.entry.id, l.file.name, l.built.meshes.len(), l.built.solids.len());
             for w in l.problems() {
@@ -6379,6 +6478,9 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     if let Some(game) = std::path::Path::new(path).ancestors().nth(3) {
         guests.gather(&mut ngn, game, &scenes);
     }
+    // Deviation (mod): creatures that are only for show.
+    let (riding, still): (Vec<_>, Vec<_>) = ts2::scenefile::take_still(&mut scenes).into_iter().partition(|c| c.rides.is_some());
+    let still = ts2::scenefile::still_batches(&ngn, &still);
     // Deviation (mod): level pieces scene files add or change.
     let base_sizes = ts2::custom::sizes(&ngn);
     let (solids, warnings) = ts2::pieces::apply(&mut ngn, &scenes);
@@ -6391,7 +6493,13 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         }
         l.built.add_to(&mut ngn);
     }
-    let moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
+    let mut moving = own.as_ref().map_or_else(Vec::new, |l| ts2::custom::Moving::take(&l.built, &mut ngn));
+    for c in &riding {
+        match moving.iter_mut().find(|m| c.rides.as_ref().is_some_and(|r| m.called(r))) {
+            Some(m) => m.carry(ts2::scenefile::still_batches(&ngn, std::slice::from_ref(c))),
+            None => eprintln!("scene file: {} rides {:?}, but nothing that moves is called that", c.creature, c.rides),
+        }
+    }
     // Deviation (mod): a play-as creature's textures join the level's table before it is uploaded.
     let game_root = std::path::Path::new(path).ancestors().nth(3);
     let (play_as, partner_looks) = match cast {
@@ -6511,6 +6619,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     if let Some(l) = &own {
         world.add_surfaces(&l.built.solids);
     }
+    moving.iter_mut().for_each(|m| m.add_to(&mut world));
     // The game's random bytes (data/rand.dat, next to the levelNN folders): idle fidgets.
     let random_table = std::path::Path::new(path).parent().and_then(|d| d.parent()).and_then(|d| std::fs::read(d.join("rand.dat")).ok());
     // Poles and ropes from the level's .dat file (list 61).
@@ -6571,6 +6680,14 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     let start = game_exe.as_ref().zip(exe::level_number(level_path)).and_then(|(e, level)| e.player_start(level).ok());
     let course = scenes.iter().rev().find_map(|s| s.course.clone()).map(ts2::course::Run::new);
     let placed = scenes.iter().rev().find_map(|s| s.start);
+    let triggers = ts2::command::Triggers::new(scenes.iter().flat_map(|s| s.triggers.iter().cloned()).collect());
+    // (A custom level's own problems have been told.)
+    if own.is_none() {
+        for w in ts2::command::problems(&triggers.list, &[]) {
+            eprintln!("scene file: {w}");
+        }
+    }
+    moving.iter_mut().filter(|m| triggers.plays(m)).for_each(|m| m.wait());
     let start = placed.map(player_start).or(start);
     let buzz = game_exe.as_ref().and_then(|e| e.buzz_moves().ok()).map(buzz::BuzzAnimator::new);
     // Sound effects from data\sfx, as the level loads them (0x47EC20).
@@ -6758,6 +6875,9 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         placed,
         course,
         moving,
+        still,
+        triggers,
+        console: Default::default(),
         own: own.as_ref().map(|l| ts2::custom::Run::new(l.goal())),
         game_dir: level_path.ancestors().nth(3).map(std::path::Path::to_path_buf),
         level_track: level_no.and_then(|lv| ts2::campaign::LEVELS.iter().position(|l| l.internal_id == lv)),
@@ -6814,7 +6934,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
     let Some((x0, horizon)) = ahead else {
         // Straight up or down: all sky or all ground.
         let c = if forward.y > 0.0 { b.sky } else { b.ground };
-        return vec![Batch { texture: None, blend: scene::Blend::Opaque, vertices: quad(0.0, 0.0, 1.0, 1.0, [0.0; 4], c) }];
+        return vec![Batch { texture: None, blend: scene::Blend::Opaque, vertices: quad(0.0, 0.0, 1.0, 1.0, [0.0; 4], c), ..Default::default() }];
     };
     let top = horizon - 0.5 + b.horizon as f32 / 240.0;
     let line = top + b.height as f32 / 240.0;
@@ -6836,7 +6956,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
     if l < 1.0 {
         flat_v.extend(fill(l, 1.0, ground_uv, b.ground));
     }
-    out.push(Batch { texture: picture, blend: scene::Blend::Opaque, vertices: flat_v });
+    out.push(Batch { texture: picture, blend: scene::Blend::Opaque, vertices: flat_v, ..Default::default() });
     if let Some(tex) = picture
         && let Some((x1, _)) = project(yaw + 0.01)
     {
@@ -6857,7 +6977,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
             s += w;
         }
         // The opaque picture must win equal-depth tests against the flat fills.
-        out.insert(0, Batch { texture: Some(tex), blend: scene::Blend::Opaque, vertices: v });
+        out.insert(0, Batch { texture: Some(tex), blend: scene::Blend::Opaque, vertices: v, ..Default::default() });
     }
     out
 }
@@ -7572,6 +7692,31 @@ mod front_tests {
         v.switch_scene((ts2::campaign::HUB, 0));
         assert!(v.controllers.is_some());
         assert!(v.pad.holds(KeyCode::KeyW));
+    }
+
+    /// The console has the keyboard while it's open: typing `w` doesn't move Buzz, and what is
+    /// entered happens.
+    #[test]
+    fn the_console_takes_the_keys_and_moves_buzz() {
+        let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut v = load(&ts2::campaign::level(2).unwrap().path(&game).to_string_lossy(), None).unwrap();
+        v.toggle_play();
+        assert!(!v.console_key(KeyCode::Slash, Some("/"), true), "not in the normal game");
+        CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+        v.keys.insert(KeyCode::KeyW);
+        assert!(!v.console_key(KeyCode::KeyG, Some("g"), true));
+        assert!(v.console_key(KeyCode::Slash, Some("/"), true) && v.keys.is_empty());
+        for c in "tp ~ ~-300 ~w".chars() {
+            assert!(v.console_key(KeyCode::KeyW, Some(&c.to_string()), true) && v.console_key(KeyCode::KeyW, None, false));
+        }
+        assert!(v.console_key(KeyCode::Backspace, Some("\u{8}"), true));
+        let from = v.player.as_ref().unwrap().pos;
+        assert!(v.console_key(KeyCode::Enter, Some("\r"), true) && !v.console.is_open());
+        assert!(!v.console_key(KeyCode::Enter, None, false), "the keyboard is the game's again");
+        v.update(1.0 / 60.0);
+        let up = from.y - v.player.as_ref().unwrap().pos.y;
+        assert!((250.0..=310.0).contains(&up), "{up}: {:?}", v.console.text());
     }
 
     /// The front end's scenes load, and every sprite their screens draw has its texture.

@@ -183,6 +183,9 @@ struct ObjectInfo {
     moved: std::cell::Cell<Vec3>,
     /// Where it was (offset, turn) before its first move or turn this tick.
     before: std::cell::Cell<Option<(Vec3, [i32; 3])>>,
+    /// How far its triangles are from its stored position, if known: to leave it out of sweeps
+    /// elsewhere.
+    reach: f32,
 }
 
 impl ObjectInfo {
@@ -240,6 +243,17 @@ pub struct Hit {
     /// (0x482A00 / 0x483EF0 copy it for 0x434550).
     pub surface: Option<u8>,
 }
+
+/// A two-sided face with its normal upwards, so it counts as a floor however it's turned.
+fn up(mut t: Tri) -> Tri {
+    if t.two_sided && t.n.y > 0.0 {
+        t.n = -t.n;
+    }
+    t
+}
+
+/// The furthest a mod's mover goes in a tick with Buzz on it: further, and it jumped.
+const MOVER_JUMP: f32 = 200.0;
 
 /// Overlap with a face that still counts as touching it from the front.
 const PENETRATION: f32 = 8.0;
@@ -305,6 +319,7 @@ impl World {
                 turn: std::cell::Cell::new([0; 3]),
                 moved: std::cell::Cell::new(Vec3::ZERO),
                 before: std::cell::Cell::new(None),
+                reach: f32::INFINITY,
             });
             let to = if o.flags & 0x400 != 0 {
                 &mut rooms
@@ -417,6 +432,11 @@ impl World {
         }
     }
 
+    /// Whether a mover turned since `clear_motion`.
+    pub fn mover_turned(&self, id: i32) -> bool {
+        self.mover(id).is_some_and(|i| self.objects[i].before.get().is_some_and(|b| b.1 != self.objects[i].turn.get()))
+    }
+
     /// The movers that moved or turned since `clear_motion`, with where they were.
     pub fn motions(&self) -> Vec<Motion> {
         self.objects
@@ -512,21 +532,27 @@ impl World {
     }
 
     /// Enabled always-checked triangles at their current positions.
-    fn always_tris(&self) -> impl Iterator<Item = Tri> + '_ {
-        self.always.iter().filter_map(|t| {
+    fn always_tris(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = Tri> + '_ {
+        self.always.iter().filter_map(move |t| {
             let o = self.objects.get(t.obj as usize)?;
             let off = o.offset.get();
             if !o.enabled.get() {
                 return None;
             }
+            if o.reach < f32::INFINITY {
+                let at = self.mover_home[t.obj as usize] + off;
+                if (at + o.reach).cmplt(lo).any() || (at - o.reach).cmpgt(hi).any() {
+                    return None;
+                }
+            }
             let a = o.turn.get();
             if a == [0; 3] {
-                return Some(Tri { a: t.a + off, b: t.b + off, c: t.c + off, ..*t });
+                return Some(up(Tri { a: t.a + off, b: t.b + off, c: t.c + off, ..*t }));
             }
             let m = turn_matrix(a);
             let home = self.mover_home[t.obj as usize];
             let p = |v: Vec3| home + turn_by(&m, v - home) + off;
-            Some(Tri { a: p(t.a), b: p(t.b), c: p(t.c), n: turn_by(&m, t.n), ..*t })
+            Some(up(Tri { a: p(t.a), b: p(t.b), c: p(t.c), n: turn_by(&m, t.n), ..*t }))
         })
     }
 
@@ -538,7 +564,7 @@ impl World {
             .map(|i| self.tris[i as usize])
             .filter(|t| t.obj == NO_OBJECT || self.objects.get(t.obj as usize).is_none_or(|o| o.enabled.get()))
             .collect();
-        out.extend(self.always_tris().filter(|t| {
+        out.extend(self.always_tris(lo, hi).filter(|t| {
             let (tl, th) = (t.a.min(t.b).min(t.c), t.a.max(t.b).max(t.c));
             !(th.cmplt(lo).any() || tl.cmpgt(hi).any())
         }));
@@ -596,19 +622,64 @@ impl World {
             if let Some(surface) = kind {
                 // An object that never moves, for its flags.
                 let obj = self.objects.len() as u16;
-                self.objects.push(ObjectInfo {
-                    flags: surface as u16,
-                    link: 0,
-                    enabled: std::cell::Cell::new(true),
-                    offset: std::cell::Cell::new(Vec3::ZERO),
-                    turn: std::cell::Cell::new([0; 3]),
-                    moved: std::cell::Cell::new(Vec3::ZERO),
-                    before: std::cell::Cell::new(None),
-                });
-                self.mover_home.push(Vec3::ZERO);
+                self.add_object(surface as u16, 0, Vec3::ZERO, f32::INFINITY);
                 self.tris[first..].iter_mut().for_each(|t| t.obj = obj);
             }
         }
+    }
+
+    fn add_object(&mut self, flags: u16, link: i16, home: Vec3, reach: f32) {
+        self.objects.push(ObjectInfo {
+            flags,
+            link,
+            enabled: std::cell::Cell::new(true),
+            offset: std::cell::Cell::new(Vec3::ZERO),
+            turn: std::cell::Cell::new([0; 3]),
+            moved: std::cell::Cell::new(Vec3::ZERO),
+            before: std::cell::Cell::new(None),
+            reach,
+        });
+        self.mover_home.push(home);
+    }
+
+    /// Deviation (mod): a mover of a mod's own, with a surface or none (`custom::Moving`).
+    /// Returns its id.
+    pub fn add_mover(&mut self, solids: &[crate::pieces::Solid], surface: Option<u8>) -> i32 {
+        let link = self.objects.iter().map(|o| o.link).max().unwrap_or(0).max(0) + 1;
+        let points = || solids.iter().flatten().copied();
+        let (lo, hi) = (points().reduce(Vec3::min).unwrap_or_default(), points().reduce(Vec3::max).unwrap_or_default());
+        let home = (lo + hi) / 2.0;
+        let obj = self.objects.len() as u16;
+        self.add_object(surface.map_or(0xFF, u16::from), link, home, points().map(|p| p.distance(home)).fold(0.0, f32::max));
+        for &[a, b, c] in solids {
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            if n != Vec3::ZERO {
+                self.always.push(Tri { a, b, c, n, two_sided: true, obj });
+            }
+        }
+        link as i32 - 1
+    }
+
+    /// Deviation (mod): puts such a mover where `m` takes it from where it was made. What stands
+    /// on it goes with it, unless it jumped there (an animation starting again). Its size stays
+    /// as it was.
+    pub fn pose_mover(&self, id: i32, m: glam::Mat4) {
+        let Some(i) = self.mover(id) else { return };
+        let (o, home) = (&self.objects[i], self.mover_home[i]);
+        let offset = m.transform_point3(home) - home;
+        let (_, turned, _) = m.to_scale_rotation_translation();
+        let (x, y, z) = turned.to_euler(glam::EulerRot::XYZ);
+        let turn = [x, y, z].map(|a| (a / std::f32::consts::TAU * 4096.0).round() as i32 & 0xFFF);
+        let far = turn_matrix(turn).iter().flatten().zip(turn_matrix(o.turn.get()).iter().flatten()).any(|(a, b)| (a - b).abs() > 0.5);
+        if far || offset.distance(o.offset.get()) > MOVER_JUMP {
+            o.offset.set(offset);
+            o.turn.set(turn);
+            return;
+        }
+        o.mark();
+        o.moved.set(o.moved.get() + offset - o.offset.get());
+        o.offset.set(offset);
+        o.turn.set(turn);
     }
 
     /// Plain triangles, two-sided, normals from the winding.
@@ -1369,6 +1440,8 @@ pub struct Player {
     /// 0x53C814 the slide's direction (downhill on the floor under him); this tick's push
     /// along the facing (1, or -1 facing uphill) and turn cap (0x4346C0's +0x18).
     pub slip: u8,
+    /// Deviation (mod): how fast slides go, against the original's 1 (`set slide speed`).
+    pub slide_speed: f32,
     slide_dir: i32,
     slide: i32,
     turn_cap: i32,
@@ -1531,6 +1604,7 @@ impl Player {
             launched: false,
             rocket_lit: false,
             slip: 0,
+            slide_speed: 1.0,
             slide_dir: 0,
             slide: 0,
             turn_cap: TURN_CAP,
@@ -2960,6 +3034,13 @@ impl Player {
             (side_decel, friction, max, MAX_FORWARD)
         };
         let accel = if self.rocket > 0 { 0xA0 } else { self.accel_now };
+        // Deviation (mod): a faster slide.
+        let (max, fwd_max, accel) = if self.slip != 0 && self.slide_speed != 1.0 {
+            let by = |v: i32| (v as f32 * self.slide_speed) as i32;
+            (by(max), by(fwd_max), by(accel))
+        } else {
+            (max, fwd_max, accel)
+        };
         let (s, c) = (sin12(self.facing), cos12(self.facing));
         let [vx, _, vz] = self.vel;
         let toward_zero = |v: i32, by: i32| if v < 0 { (v + by).min(0) } else { (v - by).max(0) };
@@ -3051,6 +3132,8 @@ impl Player {
                 floor = true;
                 self.floor_mover = h.mover.map(|m| (m, h.normal));
                 self.surface = h.surface;
+                // (Which way a slide runs here, or he keeps the last bend's.)
+                self.floor_normal = Some(h.normal);
             }
         }
         // Never end a tick below a floor the body passed through on the way down: a vertical
@@ -3514,6 +3597,17 @@ impl Player {
         self.stomp = 0;
         self.spin = 0;
         self.charge = 0;
+    }
+
+    /// Deviation (mod): the `tp` command (`command`): at rest at `at`, doing nothing.
+    pub fn teleport(&mut self, at: Vec3) {
+        self.clear_moves();
+        self.pos = at;
+        self.last_pos = at;
+        self.vel = [0; 3];
+        self.slip = 0;
+        self.on_floor = false;
+        self.floor_mover = None;
     }
 
     /// Fall timer, after the move (end of 0x436220).
@@ -4262,7 +4356,7 @@ mod tests {
             [[a, b, c], [a, c, d]]
         };
         let mut w = World::from_triangles([quad(-2000., 0., 2000., 0.), quad(2000., 0., 6000., 0.), quad(6000., 0., 10000., -2000.), quad(10000., 0., 16000., 0.), quad(12000., -900., 14000., -900.)].concat());
-        let object = |flags, link| ObjectInfo { flags, link, enabled: true.into(), offset: Default::default(), turn: Default::default(), moved: Default::default(), before: Default::default() };
+        let object = |flags, link| ObjectInfo { flags, link, enabled: true.into(), reach: f32::INFINITY, offset: Default::default(), turn: Default::default(), moved: Default::default(), before: Default::default() };
         w.objects = vec![object(0xFF, 0), object(2, 0), object(0xFF, 1)];
         for (t, obj) in w.tris.iter_mut().zip([0, 0, 1, 1, 0, 0, 1, 1, 2, 2]) {
             t.obj = obj;

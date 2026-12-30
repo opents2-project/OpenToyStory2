@@ -102,6 +102,51 @@ fn every_creature_has_one_slot_per_node() {
     assert_eq!(total, 146);
 }
 
+fn face(c: &ngn::Creature, p: &ngn::Patch, t: [usize; 3]) -> glam::Vec3 {
+    let verts = p.vertices();
+    let [a, b, d] = t.map(|k| glam::Vec3::from(c.shared_vertices[verts[k].0].pos));
+    (b - a).cross(d - a)
+}
+
+/// A single-quad patch's two triangles face the same way: its corners are in strip order.
+#[test]
+fn quad_patches_are_not_folded() {
+    let Some(files) = ngn_files() else { return };
+    let mut quads = 0;
+    for f in files {
+        let n = ngn::parse(&fs::read(&f).unwrap()).unwrap();
+        for c in &n.creatures {
+            for p in c.patches.iter().filter(|p| p.count == 0) {
+                let t = p.triangles();
+                assert!(face(c, p, t[0]).dot(face(c, p, t[1])) > 0.0, "{} {} {p:?}", f.display(), c.name);
+                quads += 1;
+            }
+        }
+    }
+    assert!(quads > 0);
+}
+
+/// Zurg's cape: between his shoulders and the hem are two patches on the same edges, a red one
+/// facing his front (-z) and a black one facing out behind. They cross, so each is drawn from
+/// its own side only.
+#[test]
+fn zurgs_cape_is_black_outside_and_red_inside() {
+    let Some(dir) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
+    let n = ngn::parse(&fs::read(dir.join("data/level02/level1.ngn")).unwrap()).unwrap();
+    let zurg = n.creatures.iter().find(|c| c.name == "ZEMP").unwrap();
+    let hem = 12;
+    for (nodes, front) in [([hem, 0], -1.0), ([0, hem], 1.0)] {
+        let p = zurg.patches.iter().find(|p| p.count > 0 && p.nodes[..2] == nodes).unwrap();
+        assert!(!zurg.shared_materials[p.material as usize].two_sided());
+        for t in p.triangles() {
+            let f = face(zurg, p, t);
+            assert!(f.length() < 1.0 || f.z * front > 0.0, "{nodes:?} {t:?} {f}");
+        }
+    }
+    let batches = ts2::scene::creature_batches(&n, zurg, [0.0; 3], 0.0, None);
+    assert!(batches.iter().any(|b| b.one_sided));
+}
+
 /// Chunk 0x105: special objects point at real instances.
 #[test]
 fn special_objects_point_at_instances() {

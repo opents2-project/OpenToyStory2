@@ -1,0 +1,6 @@
+id = "the-drop"
+name = "The Drop"
+version = "0.1.1"
+authors = ["lewiloon2k"]
+description = "A separate level (see Custom Levels): Buzz falls down a lift shaft, past balconies of onlookers, into hundreds of enemies."
+engine = "0.1"

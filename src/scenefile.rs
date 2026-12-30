@@ -24,6 +24,8 @@
 //! like = 17               # optional: copy this original spawn's settings
 //! from = 4                # optional: the launcher level it comes from (`guests`); `like` is then a spawn of that level
 //! size = 0.5              # optional
+//! still = true            # optional: only its shape, standing there: it does nothing, and is walked through (size up to 100)
+//! rides = "ghost cloud"   # optional, with still: goes along with that moving object of the level's .glb
 //! [[new_pickup]]     # an added pickup
 //! id = 16                 # as [[pickup]]
 //! pos = [0, 0, 0]
@@ -41,6 +43,11 @@
 //! pos = [0.0, 0.0, 0.0]   # he's put on the floor below this
 //! facing = 90.0
 //! [course]                # a timed course (`course`)
+//! [[trigger]]             # a place that runs commands when Buzz comes to it (`command`)
+//! pos = [0.0, 0.0, 0.0]
+//! radius = 200.0          # optional
+//! once = true             # optional: only the first time
+//! run = ["play door", "say The door is open!"]
 //! ```
 //!
 //! An added (or retyped) creature needs the rest of its record: behaviour script, health, what
@@ -88,6 +95,36 @@ pub struct Scene {
     pub start: Option<Start>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub course: Option<Course>,
+    #[serde(default, rename = "trigger", skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
+}
+
+/// A place that runs commands (`command`) when Buzz comes to it. Level units, +Y down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trigger {
+    pub pos: [f32; 3],
+    #[serde(default = "trigger_radius")]
+    pub radius: f32,
+    /// Only the first time.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub once: bool,
+    #[serde(default)]
+    pub run: Vec<String>,
+}
+
+fn trigger_radius() -> f32 {
+    200.0
+}
+
+impl Trigger {
+    pub fn at(pos: [f32; 3]) -> Trigger {
+        Trigger { pos, radius: trigger_radius(), once: false, run: Vec::new() }
+    }
+
+    /// Its commands: `run` without the empty lines.
+    pub fn lines(&self) -> impl Iterator<Item = &String> {
+        self.run.iter().filter(|l| !l.trim().is_empty())
+    }
 }
 
 /// Where Buzz starts (level units, +Y down; degrees).
@@ -217,7 +254,36 @@ pub struct NewCreature {
     /// Against its normal size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f32>,
+    /// Only its shape, for show: it does nothing, and is walked through.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub still: bool,
+    /// One that's only for show goes along with this moving object, from where that starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rides: Option<String>,
 }
+
+/// Takes the creatures that are only for show out of `scenes`, before their spawns are made.
+pub fn take_still(scenes: &mut [Scene]) -> Vec<NewCreature> {
+    scenes.iter_mut().flat_map(|s| s.creatures.extract_if(.., |c| c.still)).collect()
+}
+
+/// Their triangles.
+pub fn still_batches(ngn: &crate::formats::ngn::Ngn, still: &[NewCreature]) -> Vec<crate::scene::Batch> {
+    let mut out = Vec::new();
+    for c in still {
+        let Some(model) = ngn.creatures.iter().find(|m| m.name.eq_ignore_ascii_case(&c.creature)) else {
+            eprintln!("scene file: there is no creature called {}", c.creature);
+            continue;
+        };
+        // Models face −z; facing 0 looks along +z.
+        let yaw = c.facing.to_radians() + std::f32::consts::PI;
+        crate::scene::merge(&mut out, crate::scene::creature_batches_scaled(ngn, model, c.pos.map(|v| v as f32), [0.0, yaw, 0.0], c.size.unwrap_or(1.0).clamp(*SIZES.start(), STILL_MOST), None));
+    }
+    out
+}
+
+/// The biggest one that's only for show can be.
+const STILL_MOST: f32 = 100.0;
 
 /// The sizes a creature can have.
 pub const SIZES: std::ops::RangeInclusive<f32> = 0.25..=5.0;
@@ -300,7 +366,7 @@ impl Scene {
 
     pub fn is_empty(&self) -> bool {
         self.spawns.iter().all(SpawnEdit::is_empty) && self.pickups.iter().all(PickupEdit::is_empty) && self.creatures.is_empty() && self.new_pickups.is_empty()
-            && self.pieces.iter().all(PieceEdit::is_empty) && self.new_pieces.is_empty() && self.start.is_none() && self.course.is_none()
+            && self.pieces.iter().all(PieceEdit::is_empty) && self.new_pieces.is_empty() && self.start.is_none() && self.course.is_none() && self.triggers.is_empty()
     }
 
     /// Drops empty edits and merges duplicates (later fields win), sorted by index.
@@ -661,7 +727,16 @@ mod tests {
             new_pieces: vec![NewPiece { copy: 4, pos: [0.5, 0.0, 0.0], turn: 0.0, size: [1.0; 3], solid: false }],
             start: Some(Start { pos: [1.0, 2.0, 3.0], facing: 90.0 }),
             course: Some(Course { fall: Some(500.0), finish: Some([4.0, 5.0, 6.0]), auto_hop: true }),
+            triggers: vec![Trigger { once: true, run: vec!["say hello".into()], ..Trigger::at([1.5, 2.0, 3.0]) }],
         }
+    }
+
+    #[test]
+    fn creatures_for_show_have_no_spawns() {
+        let still = NewCreature { creature: "HOOLA".into(), from: Some(7), still: true, rides: Some("cloud".into()), ..Default::default() };
+        let mut scenes = [Scene { creatures: vec![still.clone(), NewCreature::default(), still.clone()], ..Default::default() }];
+        assert_eq!(Scene::parse(&scenes[0].to_toml()).unwrap(), scenes[0]);
+        assert_eq!((take_still(&mut scenes), scenes[0].creatures.len()), (vec![still.clone(), still], 1));
     }
 
     #[test]
