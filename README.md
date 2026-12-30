@@ -36,7 +36,7 @@ These downloads are the OpenToyStory2 app. The game itself is separate, and it's
 - **Made for modern computers.** Windows, macOS (beta) and Linux (through Wine). It runs in a resizable widescreen window at your display's resolution, smoothly on high refresh rate screens, with mouse look in first person.
 - **Your saves still work.** Saves use the original game's format, so you can carry them over in either direction.
 - **A friendly launcher.** It finds your installed game for you, sets up the music and movies from your disc or disc image, and lets you jump straight into any level.
-- **Two players (beta).** Local split-screen co-op; see [below](#co-op-beta).
+- **Two players.** Local split-screen co-op through all 15 levels; see [below](#co-op).
 - **Your own levels.** Build them in Blender or in the launcher's level editor, and play them from the main menu.
 - **Mods.** Play as Woody with a revolver, as one of Zurg's bouncing robots or as the giant Tin Man boss, or turn first person into a full shooter. You turn mods on and off with a tick box.
 
@@ -124,11 +124,11 @@ On a Mac, Alt is the Option key, and F11 may need the fn key held.
 
 You can change the buttons, and the keyboard keys, under Options, Configure Controller.
 
-### Co-op (beta):
+### Co-op:
 
-Two players can share the screen on one PC. This is new and still being tested.
+Two players can share the screen on one computer and play all 15 levels, together or each going their own way.
 
-Pick **co op** in the main menu. Each player presses jump to join, left or right to choose a character (Buzz, or Woody if you have the Play as Woody mod), and jump again when ready. Up or down switches how the screen is split. You share coins and lives, and have your own health.
+Pick **co op** in the main menu. Each player presses jump to join, left or right to choose a character (Buzz, or Woody if you have the Play as Woody mod), and jump again when ready. Up or down switches how the screen is split. You share coins, tokens and lives, and have your own health. Hints, conversations and token menus show only to the player who set them off.
 
 | Player 2 | What it does |
 |---|---|
@@ -140,7 +140,7 @@ Pick **co op** in the main menu. Each player presses jump to join, left or right
 | Numpad 4 | First person, and back; the arrow keys aim |
 | Numpad 6 | In first person: next target; hold to lock on |
 
-Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in your saves folder ([see above](#where-your-files-are-kept)); it appears the first time you play co-op. Most Mac keyboards have no numpad, so on a Mac, give player 2 other keys there or use a controller.
+When the two of you are far apart, or your partner is in a boss fight, the screen reminds you how to warp to them. Player 1 holds G to warp, and on a controller either player holds View (Xbox) or Share (PlayStation). Player 2 can also join with a controller. To change player 2's keys, edit `coop-keys.txt` in your saves folder ([see above](#where-your-files-are-kept)); it appears the first time you play co-op. Most Mac keyboards have no numpad, so on a Mac, give player 2 other keys there or use a controller.
 
 ## Mods:
 
