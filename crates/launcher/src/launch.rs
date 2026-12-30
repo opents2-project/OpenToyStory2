@@ -43,6 +43,10 @@ pub fn plan(engine: &Path, game: &Path, cd: Option<&Path>, home: &Path, mode: &M
     if let Mode::PlayFrom(_, _, at) | Mode::Custom(_, _, Some(at)) = mode {
         args.extend(["--start".into(), at.into()]);
     }
+    // Typed commands are for trying levels out; the game itself is played without them.
+    if matches!(mode, Mode::LevelTester(..) | Mode::PlayFrom(..) | Mode::Custom(_, _, Some(_))) {
+        args.push("--console".into());
+    }
     let mut env = vec![("TS2_GAME_DIR", game.into())];
     if let Some(cd) = cd {
         env.push(("TS2_CD_DIR", cd.into()));
@@ -89,21 +93,21 @@ mod tests {
         assert_eq!(p.cwd, home);
 
         let p = plan(engine, game, Some(Path::new("CD")), home, &Mode::LevelTester(12, vec![]));
-        assert_eq!(p.args, ["--level", "12", "G"]);
+        assert_eq!(p.args, ["--level", "12", "G", "--console"]);
         assert_eq!(p.env[1], ("TS2_CD_DIR", "CD".into()));
         assert_eq!(p.env.len(), 2, "no mods: no OPENTS2_MODS");
 
         let p = plan(engine, game, None, home, &Mode::LevelTester(4, vec![PathBuf::from("m1")]));
-        assert_eq!(p.args, ["--level", "4", "G"]);
+        assert_eq!(p.args, ["--level", "4", "G", "--console"]);
         assert_eq!(p.env[1].0, "OPENTS2_MODS");
 
         let p = plan(engine, game, None, home, &Mode::PlayFrom(4, vec![], "1,2,3,90".into()));
-        assert_eq!(p.args, ["--level", "4", "G", "--start", "1,2,3,90"]);
+        assert_eq!(p.args, ["--level", "4", "G", "--start", "1,2,3,90", "--console"]);
 
         let p = plan(engine, game, None, home, &Mode::Custom("L".into(), vec![], None));
         assert_eq!(p.args, ["--custom", "L", "G"]);
         let p = plan(engine, game, None, home, &Mode::Custom("L".into(), vec![], Some("1,2,3,90".into())));
-        assert_eq!(p.args, ["--custom", "L", "G", "--start", "1,2,3,90"]);
+        assert_eq!(p.args, ["--custom", "L", "G", "--start", "1,2,3,90", "--console"]);
 
         let mods = vec![PathBuf::from("m1"), PathBuf::from("m2")];
         let p = plan(engine, game, None, home, &Mode::Modded(mods.clone()));

@@ -24,6 +24,7 @@
 //! like = 17               # optional: copy this original spawn's settings
 //! from = 4                # optional: the launcher level it comes from (`guests`); `like` is then a spawn of that level
 //! size = 0.5              # optional
+//! still = true            # optional: only its shape, standing there: it does nothing, and is walked through
 //! [[new_pickup]]     # an added pickup
 //! id = 16                 # as [[pickup]]
 //! pos = [0, 0, 0]
@@ -252,6 +253,29 @@ pub struct NewCreature {
     /// Against its normal size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f32>,
+    /// Only its shape, for show: it does nothing, and is walked through.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub still: bool,
+}
+
+/// Takes the creatures that are only for show out of `scenes`, before their spawns are made.
+pub fn take_still(scenes: &mut [Scene]) -> Vec<NewCreature> {
+    scenes.iter_mut().flat_map(|s| s.creatures.extract_if(.., |c| c.still)).collect()
+}
+
+/// Their triangles.
+pub fn still_batches(ngn: &crate::formats::ngn::Ngn, still: &[NewCreature]) -> Vec<crate::scene::Batch> {
+    let mut out = Vec::new();
+    for c in still {
+        let Some(model) = ngn.creatures.iter().find(|m| m.name.eq_ignore_ascii_case(&c.creature)) else {
+            eprintln!("scene file: there is no creature called {}", c.creature);
+            continue;
+        };
+        // Models face −z; facing 0 looks along +z.
+        let yaw = c.facing.to_radians() + std::f32::consts::PI;
+        crate::scene::merge(&mut out, crate::scene::creature_batches_scaled(ngn, model, c.pos.map(|v| v as f32), [0.0, yaw, 0.0], fit(c.size.unwrap_or(1.0)), None));
+    }
+    out
 }
 
 /// The sizes a creature can have.
@@ -698,6 +722,14 @@ mod tests {
             course: Some(Course { fall: Some(500.0), finish: Some([4.0, 5.0, 6.0]), auto_hop: true }),
             triggers: vec![Trigger { once: true, run: vec!["say hello".into()], ..Trigger::at([1.5, 2.0, 3.0]) }],
         }
+    }
+
+    #[test]
+    fn creatures_for_show_have_no_spawns() {
+        let still = NewCreature { creature: "HOOLA".into(), from: Some(7), still: true, ..Default::default() };
+        let mut scenes = [Scene { creatures: vec![still.clone(), NewCreature::default(), still.clone()], ..Default::default() }];
+        assert_eq!(Scene::parse(&scenes[0].to_toml()).unwrap(), scenes[0]);
+        assert_eq!((take_still(&mut scenes), scenes[0].creatures.len()), (vec![still.clone(), still], 1));
     }
 
     #[test]

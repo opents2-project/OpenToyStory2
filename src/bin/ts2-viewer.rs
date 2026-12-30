@@ -42,6 +42,9 @@ mod coop;
 #[path = "ts2-viewer/gamepad.rs"]
 mod gamepad;
 
+/// Deviation (mod): `--console`: commands can be typed.
+static CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Game units per metre-ish; matches the OBJ exports.
 const WORLD_SCALE: f32 = 1.0 / 256.0;
 /// Offscreen screenshot size (`--shot`).
@@ -1188,6 +1191,8 @@ struct Viewer {
     own: Option<ts2::custom::Run>,
     /// Deviation (mod): the things in it that move by themselves.
     moving: Vec<ts2::custom::Moving>,
+    /// Deviation (mod): creatures scene files put there only for show.
+    still: Vec<scene::Batch>,
     /// Deviation (mod): the scene files' triggers, and the console (`/`).
     triggers: ts2::command::Triggers,
     console: ts2::command::Console,
@@ -4226,6 +4231,7 @@ impl Viewer {
         }
         // Deviation (mod): a mod's level's own moving things.
         if !gfx.isolate {
+            scene::merge(&mut special_near, self.still.clone());
             for m in &self.moving {
                 scene::merge(&mut special_near, m.batches(self.interp.alpha));
             }
@@ -4624,10 +4630,11 @@ impl ApplicationHandler for Viewer {
 }
 
 impl Viewer {
-    /// Deviation (mod): `/` in a level opens the console, which then has the keyboard until Enter
+    /// Deviation (mod): `/` in a level started by the level tester or the editor (`--console`)
+    /// opens the console, which then has the keyboard until Enter
     /// or Escape. True when the key was its.
     fn console_key(&mut self, raw: KeyCode, text: Option<&str>, down: bool) -> bool {
-        if self.player.is_none() || self.pause.is_some() || self.movie.is_some() || self.demo.is_some() {
+        if !CONSOLE.load(std::sync::atomic::Ordering::Relaxed) || self.player.is_none() || self.pause.is_some() || self.movie.is_some() || self.demo.is_some() {
             self.console.close();
             return false;
         }
@@ -6184,6 +6191,11 @@ fn main() {
         args.remove(i);
         START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // Deviation (mod): commands can be typed (the launcher's level tester and editor ask for it).
+    if let Some(i) = args.iter().position(|a| a == "--console") {
+        args.remove(i);
+        CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // `--start x,y,z,facing` (level units, degrees): a level opened directly is played from there.
     let mut start_at = None;
     if let Some(i) = args.iter().position(|a| a == "--start") {
@@ -6410,7 +6422,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     let beside = |ext: &str| fs::read(scene_file(std::path::Path::new(path), ext)).unwrap_or_default();
     let own = custom.map(|e| ts2::custom::load(e, &beside("dat")).map_err(|m| format!("custom level {}: {m}", e.id))).transpose()?;
     let blank = own.as_ref().is_some_and(|l| l.file.blank);
-    let scenes = match &own {
+    let mut scenes = match &own {
         Some(l) => {
             println!("custom level {}: {} ({} pieces, {} triangles to stand on)", l.entry.id, l.file.name, l.built.meshes.len(), l.built.solids.len());
             for w in l.problems() {
@@ -6435,6 +6447,8 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
     if let Some(game) = std::path::Path::new(path).ancestors().nth(3) {
         guests.gather(&mut ngn, game, &scenes);
     }
+    // Deviation (mod): creatures that are only for show.
+    let still = ts2::scenefile::still_batches(&ngn, &ts2::scenefile::take_still(&mut scenes));
     // Deviation (mod): level pieces scene files add or change.
     let base_sizes = ts2::custom::sizes(&ngn);
     let (solids, warnings) = ts2::pieces::apply(&mut ngn, &scenes);
@@ -6823,6 +6837,7 @@ fn load_with(path: &str, creature: Option<&str>, cast: Option<[usize; 2]>, custo
         placed,
         course,
         moving,
+        still,
         triggers,
         console: Default::default(),
         own: own.as_ref().map(|l| ts2::custom::Run::new(l.goal())),
@@ -7648,8 +7663,9 @@ mod front_tests {
         let Some(game) = std::env::var_os("TS2_GAME_DIR").map(std::path::PathBuf::from) else { return };
         SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut v = load(&ts2::campaign::level(2).unwrap().path(&game).to_string_lossy(), None).unwrap();
-        assert!(!v.console_key(KeyCode::Slash, Some("/"), true), "no console outside play");
         v.toggle_play();
+        assert!(!v.console_key(KeyCode::Slash, Some("/"), true), "not in the normal game");
+        CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
         v.keys.insert(KeyCode::KeyW);
         assert!(!v.console_key(KeyCode::KeyG, Some("g"), true));
         assert!(v.console_key(KeyCode::Slash, Some("/"), true) && v.keys.is_empty());

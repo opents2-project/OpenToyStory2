@@ -646,6 +646,11 @@ fn edit_controls(ui: &mut egui::Ui, open: &mut Open, hit: Hit) {
                     lvl.end_edit();
                 }
             });
+            if let Some(mut still) = lvl.spawn_still(i)
+                && ui.checkbox(&mut still, "Only for show").on_hover_text("It stands still, does nothing and is walked through").changed()
+            {
+                lvl.set_spawn_still(i, still);
+            }
             ui.horizontal(|ui| {
                 ui.toggle_value(&mut open.placing, "Place at click").on_hover_text("Then left-click the floor in the view");
                 duplicate_and_delete(ui, open, hit.target);

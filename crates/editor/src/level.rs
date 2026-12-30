@@ -647,6 +647,20 @@ impl EditorLevel {
         });
     }
 
+    /// Whether an added creature is only for show; None for the level's own.
+    pub fn spawn_still(&self, i: usize) -> Option<bool> {
+        self.doc.scene.creatures.get(i.checked_sub(self.original_spawns())?).map(|c| c.still)
+    }
+
+    pub fn set_spawn_still(&mut self, i: usize, still: bool) {
+        let n = self.original_spawns();
+        self.edit(None, |d| {
+            if let Some(c) = i.checked_sub(n).and_then(|k| d.scene.creatures.get_mut(k)) {
+                c.still = still;
+            }
+        });
+    }
+
     // ---- Level pieces ----
 
     /// How many pieces the level has of its own; those from this index on were added.
@@ -871,7 +885,7 @@ impl EditorLevel {
                         None => Some(i).filter(|&i| self.source.spawns[i].creature == s.creature && scenefile::stands_alone(&self.source.spawns[i])),
                     };
                     made.push(Target::Spawn(self.spawns.len() + creatures.len()));
-                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0) });
+                    creatures.push(NewCreature { creature: self.creature_name(s.creature), pos: whole, facing: s.facing_degrees(), like, from: added.and_then(|c| c.from), size: Some(s.size).filter(|s| *s != 1.0), still: added.is_some_and(|c| c.still) });
                 }
                 Target::Pickup(i) => {
                     made.push(Target::Pickup(self.pickups.len() + pickups.len()));
@@ -982,7 +996,7 @@ impl EditorLevel {
                 let fights = scenefile::template(&home.source.spawns, id).is_some_and(|t| ts2::creatures::Record::from_params(&home.source.spawns[t].params).flags & 0x100 != 0);
                 let to = ray.origin - floor;
                 let facing = if fights { 0.0 } else { to.x.atan2(to.z).to_degrees().rem_euclid(360.0).round() };
-                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None })
+                self.add_creature(NewCreature { creature: self.creature_name(id), pos, facing, like: None, from, size: None, still: false })
             }
             New::Pickup(id) => self.add_pickup(PickupPoint { pos, id }),
             New::Trigger => None,
@@ -992,7 +1006,7 @@ impl EditorLevel {
     /// Can `target` be duplicated? The same things the palette offers.
     pub fn can_duplicate(&self, target: Target) -> bool {
         match target {
-            Target::Spawn(i) => !self.from_geometry(target) && self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature)),
+            Target::Spawn(i) => !self.from_geometry(target) && self.spawns.get(i).is_some_and(|s| self.creature_types.iter().any(|(id, _)| *id == s.creature) || self.offers.iter().any(|o| o.id == s.creature) || self.spawn_still(i) == Some(true)),
             Target::Pickup(i) => self.pickups.get(i).is_some_and(|p| self.pickup_types.iter().any(|(_, kind)| *kind == p.kind)),
             Target::Instance { index, .. } => self.piece(index).is_some(),
             Target::Trigger(_) => true,
