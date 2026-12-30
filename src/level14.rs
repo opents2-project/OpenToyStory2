@@ -102,6 +102,9 @@ impl Level14 {
             specials.set_scale(off, if lit { [0; 3] } else { [4096; 3] });
             specials.set_scale(on, if lit { [4096; 3] } else { [0; 3] });
         }
+    }
+    /// 0x42DAD0: how many presses are left.
+    fn presses_left(&self, specials: &mut Specials) {
         for id in 0x36..0x3A {
             specials.set_scale(
                 id,
@@ -140,6 +143,7 @@ impl Level14 {
             specials.set_scale(id + 4, [0; 3]);
         }
         self.lamps(specials);
+        self.presses_left(specials);
     }
     fn puzzle(&mut self, specials: &mut Specials, player: &Player) {
         if near(player.pos_obj(), [-0xD2AC0, -0xF9F7, -0x98D72], 500) {
@@ -155,12 +159,29 @@ impl Level14 {
                     l.from[1] += 0x8000;
                 }
                 self.sounds.push((0xFFFB, player.pos_obj()));
+                // Deviation (owner's request): the markers over the buttons stay until it's
+                // solved. The original puts them out at the first press, for good.
+                for k in 0..4 {
+                    self.put_out.push((k, 1));
+                }
             }
-            if !self.solved {
+            if self.solved {
+                // Every lamp flashes, 43 ticks on and 21 off.
+                self.presses = (self.presses + 1) & 0x3F;
+                self.bits = if self.presses > 0x14 { 0xFF } else { 0 };
+                self.lamps(specials);
+                // The scene's camera follows the token down.
+                if let (true, Some(at)) = (self.token_drop < 300 * 128, specials.pos_obj(0x74))
+                    && let Some(l) = self.look.as_mut()
+                {
+                    l.at = at;
+                }
+            } else {
                 if self.presses <= 0 {
                     if self.presses == 0 {
                         self.bits = 0;
                         self.lamps(specials);
+                        self.presses_left(specials);
                     }
                     self.presses -= 1;
                     if self.presses < -60 {
@@ -177,10 +198,8 @@ impl Level14 {
                     self.pressed = Some((id, 12));
                     specials.set_scale(id, [0; 3]);
                     specials.set_scale(id + 4, [4096; 3]);
-                    for k in 0..4 {
-                        self.put_out.push((k, 1));
-                    }
                     self.lamps(specials);
+                    self.presses_left(specials);
                 }
             }
         }
@@ -201,9 +220,10 @@ impl Level14 {
                 let bob = sin_table(self.float_phase) / 2 + self.token_drop;
                 pos[1] += if id == 0x74 {
                     sin_table(self.float_phase) / 4 + self.token_drop - 0xA000
-                } else if id == 0x31 || id == 0x32 {
-                    bob >> 2
                 } else {
+                    // Deviation: the helicopter's low-detail copy (0x31, its rotor 0x32) moves
+                    // with it. The original moves that a quarter as far, but doesn't draw it
+                    // this near; here it's drawn behind the detailed one, and hung over it.
                     bob
                 };
                 let pos = pos.map(|v| v >> 5);
