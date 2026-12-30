@@ -233,6 +233,7 @@ impl Level13 {
     }
     fn boss(&mut self, player: &Player, cr: &mut Creatures) {
         const SLOT: usize = 0x20;
+        let near_by = cr.boss_in_reach(SLOT);
         let Some(c) = cr.slots.get_mut(SLOT) else {
             return;
         };
@@ -255,7 +256,11 @@ impl Level13 {
             c.rec.face = 0;
         }
         if self.boss_phase == 2 {
-            self.boss_hud = true;
+            // His own routine, 0x42BE60, only runs with him in play.
+            if !cr.boss_in_play() {
+                return;
+            }
+            self.boss_hud = near_by;
             self.taunt -= 1;
             if self.taunt < 0 {
                 self.taunt = self.rand() * 2 + 400;

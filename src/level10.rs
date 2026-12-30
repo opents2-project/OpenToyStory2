@@ -537,6 +537,7 @@ impl Level10 {
     /// gone, 120 ticks on, token 4.
     fn spider(&mut self, player: &Player, cr: &mut Creatures) {
         let y = player.pos_obj()[1];
+        let near_by = cr.boss_in_reach(SPIDER.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
@@ -576,7 +577,8 @@ impl Level10 {
                     cr.boss.state = 3;
                 } else {
                     self.boss_bar = Some(cr.boss.bar);
-                    self.boss_hud = y > -0x1C2509;
+                    // (All of the level is below that height: 0x425700 asks it only with him in reach.)
+                    self.boss_hud = near_by && y > -0x1C2509;
                 }
             }
             3..0x78 => {

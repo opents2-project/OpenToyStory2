@@ -262,6 +262,7 @@ impl Level14 {
         if cr.slots.len() <= K {
             return;
         }
+        let near_by = cr.boss_in_reach(K);
         if self.boss_phase == 0 && near(player.pos_obj(), cr.slots[K].pos, 300) {
             self.boss_phase = 1;
             self.talk(K, 1, 0x4F46D0, None, None);
@@ -273,7 +274,11 @@ impl Level14 {
             self.health = cr.slots[K].health;
         }
         if self.boss_phase == 2 {
-            self.boss_hud = true;
+            // His own routine, 0x42D3E0, only runs with him in play.
+            if !cr.boss_in_play() {
+                return;
+            }
+            self.boss_hud = near_by;
             let c = &mut cr.slots[K];
             if c.health != self.health {
                 self.health = c.health;

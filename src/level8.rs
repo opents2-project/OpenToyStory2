@@ -470,6 +470,7 @@ impl Level8 {
     /// starts it (list 0x11); after it the fight script runs (behaviour + 0x1C, facing freed,
     /// its timer 400) and its routine fights; 120 ticks after it's beaten, token 4.
     fn boss(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+        let near_by = cr.boss_in_reach(BOSS.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
@@ -491,9 +492,9 @@ impl Level8 {
             }
             2 => {
                 self.boss_bar = Some(((cr.slots[BOSS.0].health - 9) * 0x36 / 0x14).max(0));
-                self.boss_hud = room == Some(5);
+                self.boss_hud = near_by && room == Some(5);
                 // 0x422660 in its room: the camera turns to it; a taunt (0xD4) every r + 0x708.
-                if room == Some(5) {
+                if self.boss_hud {
                     cr.boss.focus = Some(cr.slots[BOSS.0].pos);
                     self.taunt -= 1;
                     if self.taunt < 1 {

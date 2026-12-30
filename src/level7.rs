@@ -561,6 +561,7 @@ impl Level7 {
     /// (list 5); after it the fight script runs (behaviour + 0x1C, facing freed); its routine
     /// ends the fight; 120 ticks later, token 4.
     fn dino(&mut self, room: Option<u8>, player: &Player, cr: &mut Creatures) {
+        let near_by = cr.boss_in_reach(DINO.0);
         let b = &mut cr.boss;
         match b.state {
             0 => {
@@ -580,7 +581,7 @@ impl Level7 {
             }
             2 => {
                 self.boss_bar = Some(((cr.slots[DINO.0].health - 9) * 0x36 / 0x14).max(0));
-                self.boss_hud = room == Some(4);
+                self.boss_hud = near_by && room == Some(4);
             }
             3..0x78 => {
                 b.state += 1;
