@@ -21,6 +21,8 @@ pub struct GpuVertex {
 pub struct Batch {
     pub texture: Option<usize>,
     pub blend: Blend,
+    /// Opaque triangles whose back faces are hidden (a creature's one-sided patches).
+    pub one_sided: bool,
     pub vertices: Vec<GpuVertex>,
 }
 
@@ -29,9 +31,13 @@ fn texture_index(ngn: &Ngn, name: &str) -> Option<usize> {
 }
 
 pub fn push(batches: &mut Vec<Batch>, texture: Option<usize>, blend: Blend, tri: [GpuVertex; 3]) {
-    match batches.iter_mut().find(|b| b.texture == texture && b.blend == blend) {
+    push_sided(batches, texture, blend, false, tri);
+}
+
+fn push_sided(batches: &mut Vec<Batch>, texture: Option<usize>, blend: Blend, one_sided: bool, tri: [GpuVertex; 3]) {
+    match batches.iter_mut().find(|b| b.texture == texture && b.blend == blend && b.one_sided == one_sided) {
         Some(b) => b.vertices.extend_from_slice(&tri),
-        None => batches.push(Batch { texture, blend, vertices: tri.to_vec() }),
+        None => batches.push(Batch { texture, blend, one_sided, vertices: tri.to_vec() }),
     }
 }
 
@@ -455,6 +461,9 @@ fn creature_batches_with_matrices(ngn: &Ngn, c: &Creature, place: Place, matrice
     for patch in &c.patches {
         let material = c.shared_materials.get(patch.material as usize);
         let blend = material.map(|m| m.blend()).unwrap_or_default();
+        // Back faces are hidden unless the material says otherwise (0x4B6C10): Zurg's cape has a
+        // black outer and a red inner patch on the same edges, which cross each other.
+        let one_sided = blend == Blend::Opaque && !material.is_some_and(|m| m.two_sided());
         let tex = material.and_then(|m| m.texture).and_then(|t| c.shared_textures.get(t as usize)).and_then(|name| texture_index(ngn, name));
         let verts: Vec<GpuVertex> = patch
             .vertices()
@@ -465,16 +474,16 @@ fn creature_batches_with_matrices(ngn: &Ngn, c: &Creature, place: Place, matrice
             })
             .collect();
         for t in patch.triangles() {
-            push(&mut out, tex, blend, t.map(|i| verts[i]));
+            push_sided(&mut out, tex, blend, one_sided, t.map(|i| verts[i]));
         }
     }
     out
 }
 
-/// Appends `more` into `into`, merging batches that share a texture and blend mode.
+/// Appends `more` into `into`, merging batches that share a texture, blend mode and sidedness.
 pub fn merge(into: &mut Vec<Batch>, more: Vec<Batch>) {
     for b in more {
-        match into.iter_mut().find(|x| x.texture == b.texture && x.blend == b.blend) {
+        match into.iter_mut().find(|x| x.texture == b.texture && x.blend == b.blend && x.one_sided == b.one_sided) {
             Some(x) => x.vertices.extend(b.vertices),
             None => into.push(b),
         }
@@ -575,7 +584,7 @@ fn show_keyed_glass(batches: &mut Vec<Batch>, images: &[Option<crate::bmp::Image
         });
         match moved.iter_mut().find(|m| m.blend == blend) {
             Some(m) => m.vertices.extend(glass),
-            None => moved.push(Batch { texture: None, blend, vertices: glass.collect() }),
+            None => moved.push(Batch { blend, vertices: glass.collect(), ..Default::default() }),
         }
     }
     merge(batches, moved);

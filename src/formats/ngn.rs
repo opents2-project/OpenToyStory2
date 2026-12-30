@@ -457,13 +457,15 @@ impl Patch {
         }
     }
 
-    /// Triangles over `vertices()` indices.
+    /// Triangles over `vertices()` indices, facing the way the nodes' own meshes do. The original
+    /// draws both kinds as one triangle strip (0x4B6C10): a quad's corners in stored order, two
+    /// rows by turns (A0, B0, A1, B1, …).
     pub fn triangles(&self) -> Vec<[usize; 3]> {
         if self.count == 0 {
-            return vec![[0, 1, 2], [0, 2, 3]];
+            return vec![[0, 1, 2], [2, 1, 3]];
         }
         let n = self.count as usize;
-        (0..n.saturating_sub(1)).flat_map(|i| [[i, i + 1, n + i + 1], [i, n + i + 1, n + i]]).collect()
+        (0..n.saturating_sub(1)).flat_map(|i| [[i, n + i, i + 1], [i + 1, n + i, n + i + 1]]).collect()
     }
 }
 

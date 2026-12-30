@@ -1013,6 +1013,7 @@ struct GpuBatch {
     blend: scene::Blend,
     buffer: wgpu::Buffer,
     count: u32,
+    one_sided: bool,
     /// The room (instance flags & 0xFF) this batch's instances belong to, or `ANY_ROOM`.
     room: u32,
 }
@@ -1711,6 +1712,7 @@ fn upload_rooms(device: &wgpu::Device, batches: &[Batch], rooms: &[u32], white: 
         .map(|(i, b)| GpuBatch {
             texture: b.texture.unwrap_or(white),
             blend: b.blend,
+            one_sided: b.one_sided,
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&b.vertices),
@@ -1812,7 +1814,7 @@ impl Gfx {
         // the blended modes test depth without writing it.
         use wgpu::{BlendComponent as C, BlendFactor as F, BlendOperation as Op, BlendState};
         let comp = |src, dst| C { src_factor: src, dst_factor: dst, operation: Op::Add };
-        // The fifth: opaque with back faces culled, for level geometry (its winding is consistent:
+        // The fifth: opaque with back faces culled, for one-sided batches and level geometry (its winding is consistent:
         // 97% of triangles on walkable floor wind upwards, and the back faces are mostly baked
         // black, so drawing both sides showed black walls and box insides).
         let modes: [(Option<BlendState>, bool, bool); 5] = [
@@ -2186,9 +2188,9 @@ impl Gfx {
             // Opaque first, then the blended modes (which test but don't write depth).
             for (i, mode) in order.iter().enumerate() {
                 for &(u, batches, level) in draws {
-                    pass.set_pipeline(&self.pipelines[if i == 0 && level { 4 } else { i }]);
                     pass.set_bind_group(0, &self.uniform_bgs[u], &[]);
                     for b in batches.iter().filter(|b| b.blend == *mode && (b.room == ANY_ROOM || (b.room < 64 && self.rooms & (1 << b.room) != 0))) {
+                        pass.set_pipeline(&self.pipelines[if i == 0 && (level || b.one_sided) { 4 } else { i }]);
                         pass.set_bind_group(1, &self.texture_bgs[b.texture], &[]);
                         pass.set_vertex_buffer(0, b.buffer.slice(..));
                         pass.draw(0..b.count, 0..1);
@@ -5745,14 +5747,14 @@ fn front_batches(f: &Front, ngn: &ngn::Ngn) -> Vec<Batch> {
     // opaque batches first, writing depth, and the sprites over it would fail the test.
     if let Some(i) = frame.picture.or(searched).and_then(|p| named(&format!("bgr{p:02}")).or_else(|| named(&format!("tex{p:02}")))) {
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [x, y], color: [0xFF, 0x80, 0x80, 0x80] };
-        out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     // Screen-space pictures (0x4B8CC0), colour-keyed like the sprites.
     for (p, r, uv) in &frame.panels {
         if let Some(i) = named(&format!("tex{p:02}")).or_else(|| named(&format!("bgr{p:02}"))) {
             let c = |x: f32, y: f32, u: f32, w: f32| GpuVertex { pos: [x, y, 0.0], uv: [u, w], color: [0xFF, 0x80, 0x80, 0x80] };
             let v = vec![c(r[0], r[1], uv[0], uv[1]), c(r[2], r[1], uv[2], uv[1]), c(r[2], r[3], uv[2], uv[3]), c(r[0], r[1], uv[0], uv[1]), c(r[2], r[3], uv[2], uv[3]), c(r[0], r[3], uv[0], uv[3])];
-            out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: v });
+            out.push(Batch { texture: Some(i), blend: scene::Blend::Alpha, vertices: v, ..Default::default() });
         }
     }
     let texture = |slot: i16| {
@@ -5771,16 +5773,16 @@ fn front_batches(f: &Front, ngn: &ngn::Ngn) -> Vec<Batch> {
             let c = |x: f32, y: f32, u: f32, w: f32| GpuVertex { pos: [x, y, 0.0], uv: [u, w], color: [0xFF, 0x80, 0x80, 0x80] };
             v.extend([c(x0, y0, u0, v0), c(x1, y0, u1, v0), c(x1, y1, u1, v1), c(x0, y0, u0, v0), c(x1, y1, u1, v1), c(x0, y1, u0, v1)]);
         }
-        out.push(Batch { texture: Some(font), blend: scene::Blend::Alpha, vertices: v });
+        out.push(Batch { texture: Some(font), blend: scene::Blend::Alpha, vertices: v, ..Default::default() });
     }
     if frame.veil != 0 {
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [0.0; 2], color: [frame.veil, 0, 0, 0] };
-        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     if frame.brightness < 0x80 {
         let a = ((0x80 - frame.brightness.max(0)) * 2).min(0xFF) as u8;
         let c = |x: f32, y: f32| GpuVertex { pos: [x, y, 0.0], uv: [0.0; 2], color: [a, 0, 0, 0] };
-        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)] });
+        out.push(Batch { texture: None, blend: scene::Blend::Alpha, vertices: vec![c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 0.0), c(1.0, 1.0), c(0.0, 1.0)], ..Default::default() });
     }
     out
 }
@@ -6814,7 +6816,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
     let Some((x0, horizon)) = ahead else {
         // Straight up or down: all sky or all ground.
         let c = if forward.y > 0.0 { b.sky } else { b.ground };
-        return vec![Batch { texture: None, blend: scene::Blend::Opaque, vertices: quad(0.0, 0.0, 1.0, 1.0, [0.0; 4], c) }];
+        return vec![Batch { texture: None, blend: scene::Blend::Opaque, vertices: quad(0.0, 0.0, 1.0, 1.0, [0.0; 4], c), ..Default::default() }];
     };
     let top = horizon - 0.5 + b.horizon as f32 / 240.0;
     let line = top + b.height as f32 / 240.0;
@@ -6836,7 +6838,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
     if l < 1.0 {
         flat_v.extend(fill(l, 1.0, ground_uv, b.ground));
     }
-    out.push(Batch { texture: picture, blend: scene::Blend::Opaque, vertices: flat_v });
+    out.push(Batch { texture: picture, blend: scene::Blend::Opaque, vertices: flat_v, ..Default::default() });
     if let Some(tex) = picture
         && let Some((x1, _)) = project(yaw + 0.01)
     {
@@ -6857,7 +6859,7 @@ fn sky_batch(b: &packets::Backdrop, view_proj: Mat4, forward: Vec3, picture: Opt
             s += w;
         }
         // The opaque picture must win equal-depth tests against the flat fills.
-        out.insert(0, Batch { texture: Some(tex), blend: scene::Blend::Opaque, vertices: v });
+        out.insert(0, Batch { texture: Some(tex), blend: scene::Blend::Opaque, vertices: v, ..Default::default() });
     }
     out
 }

@@ -83,7 +83,7 @@ then, per present creature (in slot order), tagged records until tag 0:
 - Node counts match the PS1 `.all` part counts (Hamm 11, Woody 20, Buzz 23 with smooth joints).
 - Flag bit 2 appears only on smooth-jointed characters.
 - 146 creature records across all levels parse fully.
-- **Patches (0x208, `hobjload.c`):** the geometry joining nodes. Each patch copies shared vertices (0x207), each following one node's transform: count 0 is a single quad (corner k = shared vertex `verts[k]` on `nodes[k]`); count n > 0 is a strip of two rows of n vertices (`verts[0]..` on `nodes[0]`, `verts[1]..` on `nodes[1]`). Material from 0x206.
+- **Patches (0x208, `hobjload.c`):** the geometry joining nodes. Each patch copies shared vertices (0x207), each following one node's transform: count 0 is a single quad (corner k = shared vertex `verts[k]` on `nodes[k]`); count n > 0 is a strip of two rows of n vertices (`verts[0]..` on `nodes[0]`, `verts[1]..` on `nodes[1]`). Material from 0x206. Drawn as one triangle strip (0x4B6C10): a quad's corners in stored order, the rows by turns (A0, B0, A1, B1, …; index table 0x50873C). Back faces are hidden unless the material is two-sided (mode bit 8), as for the nodes' meshes.
 
 ## Open questions
 1. The meaning of vertex colour byte 0.

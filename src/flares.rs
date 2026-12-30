@@ -188,7 +188,7 @@ pub fn white_wash(c: i32) -> crate::scene::Batch {
     let v = (c * 2 - 0x100).clamp(0, 0xFF) as u8;
     let color = [0xFF - v, v / 2, v / 2, v / 2];
     let p = |x: f32, y: f32| crate::scene::GpuVertex { pos: [x, y, 0.0], uv: [0.0; 2], color };
-    crate::scene::Batch { texture: None, blend: crate::scene::Blend::Additive, vertices: vec![p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)] }
+    crate::scene::Batch { texture: None, blend: crate::scene::Blend::Additive, vertices: vec![p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)], ..Default::default() }
 }
 
 #[cfg(test)]
