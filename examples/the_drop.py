@@ -219,7 +219,7 @@ with open(os.path.join(os.path.dirname(OUT), "level.toml"), "w") as f:
     f.write(f"""# A long way down. Made by examples/the_drop.py, in Blender. How to make a level:
 # https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
 name = "The Drop"
-author = "OpenToyStory2"
+author = "lewiloon2k"
 description = "{len(creatures)} creatures are waiting for you to step off the plank. Dying puts you back on it."
 
 base = 10
