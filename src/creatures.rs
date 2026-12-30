@@ -734,6 +734,17 @@ impl Creatures {
         }
     }
 
+    /// Deviation (mod): every one back where it started, for a course's next go.
+    pub fn restart_all(&mut self) {
+        for i in 0..self.slots.len() {
+            let mut c = self.slots[i].clone();
+            if c.id != 0 {
+                self.reset(&mut c, true);
+                self.slots[i] = c;
+            }
+        }
+    }
+
     /// Level scripts use the same animation sequence setup as 0x405CF0.
     pub fn animate_slot(&mut self, slot: usize, anim: u16, seq: usize, rates: [i8; 2]) {
         let first = self.seqs.get(seq).and_then(|s| s.first()).copied().unwrap_or(0);

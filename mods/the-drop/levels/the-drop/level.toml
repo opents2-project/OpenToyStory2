@@ -1,0 +1,6085 @@
+# A long way down. Made by examples/the_drop.py, in Blender. How to make a level:
+# https://github.com/opents2-project/OpenToyStory2/blob/main/docs/modding-levels.md
+name = "The Drop"
+author = "OpenToyStory2"
+description = "1012 creatures are waiting for you to step off the plank. Dying puts you back on it."
+
+base = 10
+blank = true
+geometry = "level.glb"
+lives = 9
+
+# Dying puts him straight back on the plank.
+[course]
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1440, 0, 459]
+facing = 277.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1512, 0, 844]
+facing = 285.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1522, 0, 1275]
+facing = 269.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1392, 0, 1585]
+facing = 235.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1106, 0, 1854]
+facing = 230.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [881, 0, 2146]
+facing = 221.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [453, 0, 2299]
+facing = 197.1
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [66, 0, 2339]
+facing = 197.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-189, 0, 2416]
+facing = 163.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-624, 0, 2337]
+facing = 171.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1025, 0, 2081]
+facing = 153.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1169, 0, 1768]
+facing = 140.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1439, 0, 1472]
+facing = 105.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1503, 0, 1103]
+facing = 93.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1480, 0, 708]
+facing = 89.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1469, 0, 273]
+facing = 62.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1172, 0, -3]
+facing = 65.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-965, 0, -268]
+facing = 34.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-723, 0, -499]
+facing = 26.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-287, 0, -572]
+facing = 24.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [76, 0, -680]
+facing = 4.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [441, 0, -623]
+facing = 346.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [872, 0, -465]
+facing = 328.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1033, 0, -268]
+facing = 317.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1300, 0, 83]
+facing = 290.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [660, 0, 2636]
+facing = 192.9
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [350, 0, 2754]
+facing = 177.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-96, 0, 2826]
+facing = 163.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-529, 0, 2647]
+facing = 159.7
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-776, 0, 2612]
+facing = 146.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1216, 0, 2397]
+facing = 135.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1437, 0, 2141]
+facing = 136.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1643, 0, 1764]
+facing = 128.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1889, 0, 1426]
+facing = 116.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1841, 0, 1074]
+facing = 82.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1888, 0, 659]
+facing = 83.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1830, 0, 347]
+facing = 60.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1672, 0, 9]
+facing = 66.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1437, 0, -436]
+facing = 62.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1241, 0, -640]
+facing = 41.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-795, 0, -809]
+facing = 31.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-464, 0, -923]
+facing = 14.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-159, 0, -983]
+facing = 356.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [262, 0, -955]
+facing = 356.9
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [686, 0, -840]
+facing = 325.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1036, 0, -766]
+facing = 321.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1293, 0, -603]
+facing = 331.6
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1558, 0, -158]
+facing = 301.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1825, 0, 70]
+facing = 307.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1915, 0, 438]
+facing = 288.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1849, 0, 827]
+facing = 284.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1890, 0, 1253]
+facing = 243.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1768, 0, 1684]
+facing = 236.4
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1638, 0, 1929]
+facing = 238.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1365, 0, 2288]
+facing = 224.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1056, 0, 2518]
+facing = 200.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2051, 0, 1795]
+facing = 123.0
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2257, 0, 1444]
+facing = 116.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2228, 0, 1053]
+facing = 102.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2361, 0, 638]
+facing = 96.9
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2297, 0, 267]
+facing = 88.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2070, 0, -77]
+facing = 70.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1932, 0, -352]
+facing = 64.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1652, 0, -625]
+facing = 36.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1369, 0, -960]
+facing = 25.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1044, 0, -1206]
+facing = 25.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-705, 0, -1302]
+facing = 10.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-270, 0, -1487]
+facing = 15.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [104, 0, -1446]
+facing = 344.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [550, 0, -1379]
+facing = 332.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [834, 0, -1215]
+facing = 338.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1149, 0, -1092]
+facing = 324.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1547, 0, -811]
+facing = 310.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1729, 0, -544]
+facing = 309.6
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2079, 0, -261]
+facing = 304.3
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2223, 0, 58]
+facing = 289.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2298, 0, 420]
+facing = 284.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2361, 0, 897]
+facing = 282.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2226, 0, 1177]
+facing = 270.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2128, 0, 1670]
+facing = 246.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [1994, 0, 1938]
+facing = 255.6
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1799, 0, 2273]
+facing = 223.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1475, 0, 2657]
+facing = 210.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1168, 0, 2797]
+facing = 200.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [809, 0, 3020]
+facing = 192.1
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [469, 0, 3124]
+facing = 178.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [163, 0, 3182]
+facing = 189.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-219, 0, 3099]
+facing = 185.9
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-697, 0, 2986]
+facing = 152.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1067, 0, 2933]
+facing = 157.9
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1429, 0, 2697]
+facing = 144.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1635, 0, 2455]
+facing = 133.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1938, 0, 2223]
+facing = 123.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1204, 0, -1461]
+facing = 23.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-909, 0, -1653]
+facing = 21.1
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-485, 0, -1738]
+facing = 7.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-98, 0, -1818]
+facing = 348.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [211, 0, -1776]
+facing = 342.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [692, 0, -1709]
+facing = 341.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1001, 0, -1552]
+facing = 345.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1385, 0, -1403]
+facing = 334.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1699, 0, -1298]
+facing = 324.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1891, 0, -957]
+facing = 300.5
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2187, 0, -566]
+facing = 316.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2464, 0, -266]
+facing = 280.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2562, 0, 106]
+facing = 289.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2703, 0, 492]
+facing = 274.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2683, 0, 827]
+facing = 279.3
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2695, 0, 1161]
+facing = 273.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2585, 0, 1530]
+facing = 251.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2435, 0, 1943]
+facing = 249.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2259, 0, 2291]
+facing = 227.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2036, 0, 2573]
+facing = 231.3
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1752, 0, 2845]
+facing = 222.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [1516, 0, 3102]
+facing = 217.4
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1060, 0, 3398]
+facing = 192.7
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [739, 0, 3437]
+facing = 184.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [381, 0, 3477]
+facing = 202.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-33, 0, 3577]
+facing = 166.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-373, 0, 3486]
+facing = 172.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-883, 0, 3475]
+facing = 167.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1185, 0, 3331]
+facing = 144.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1478, 0, 3143]
+facing = 153.7
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1754, 0, 2836]
+facing = 123.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2149, 0, 2584]
+facing = 138.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2257, 0, 2255]
+facing = 136.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2535, 0, 1868]
+facing = 121.8
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2612, 0, 1533]
+facing = 111.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2744, 0, 1049]
+facing = 99.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2666, 0, 768]
+facing = 97.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2625, 0, 365]
+facing = 72.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2559, 0, 0]
+facing = 69.5
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2422, 0, -343]
+facing = 76.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2181, 0, -697]
+facing = 58.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1892, 0, -977]
+facing = 49.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1566, 0, -1260]
+facing = 43.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2530, 0, -775]
+facing = 294.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2832, 0, -472]
+facing = 298.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2992, 0, -93]
+facing = 280.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3078, 0, 221]
+facing = 274.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3096, 0, 611]
+facing = 286.9
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3041, 0, 1126]
+facing = 251.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2942, 0, 1435]
+facing = 252.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2847, 0, 1819]
+facing = 250.3
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2725, 0, 2185]
+facing = 243.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2583, 0, 2429]
+facing = 237.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2266, 0, 2839]
+facing = 242.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2117, 0, 3188]
+facing = 232.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1835, 0, 3295]
+facing = 220.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1461, 0, 3491]
+facing = 219.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1128, 0, 3781]
+facing = 190.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [813, 0, 3912]
+facing = 198.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [359, 0, 3930]
+facing = 189.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [5, 0, 4000]
+facing = 188.6
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-342, 0, 3893]
+facing = 166.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-796, 0, 3884]
+facing = 164.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1089, 0, 3705]
+facing = 145.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1522, 0, 3508]
+facing = 148.9
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1909, 0, 3370]
+facing = 139.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2117, 0, 3088]
+facing = 145.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2372, 0, 2802]
+facing = 120.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2527, 0, 2548]
+facing = 125.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2747, 0, 2107]
+facing = 106.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2995, 0, 1782]
+facing = 106.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3050, 0, 1391]
+facing = 86.1
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3007, 0, 1036]
+facing = 100.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3022, 0, 694]
+facing = 89.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3088, 0, 364]
+facing = 84.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2890, 0, -42]
+facing = 67.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2825, 0, -515]
+facing = 74.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2613, 0, -771]
+facing = 60.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2366, 0, -1172]
+facing = 54.4
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2095, 0, -1467]
+facing = 29.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1829, 0, -1635]
+facing = 43.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1421, 0, -1821]
+facing = 33.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1136, 0, -1976]
+facing = 30.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-824, 0, -2059]
+facing = 28.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-419, 0, -2202]
+facing = 20.9
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [59, 0, -2128]
+facing = 357.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [446, 0, -2109]
+facing = 358.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [736, 0, -2187]
+facing = 342.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1157, 0, -1970]
+facing = 332.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1440, 0, -1851]
+facing = 327.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [1871, 0, -1603]
+facing = 314.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2110, 0, -1311]
+facing = 319.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2439, 0, -1051]
+facing = 310.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2075, 0, 3674]
+facing = 209.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1654, 0, 3870]
+facing = 216.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1382, 0, 3980]
+facing = 210.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1048, 0, 4231]
+facing = 212.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [571, 0, 4265]
+facing = 184.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [320, 0, 4287]
+facing = 196.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-187, 0, 4251]
+facing = 167.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-569, 0, 4343]
+facing = 182.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-896, 0, 4251]
+facing = 172.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1203, 0, 4127]
+facing = 169.6
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1586, 0, 3986]
+facing = 159.0
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1894, 0, 3776]
+facing = 137.4
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2231, 0, 3570]
+facing = 146.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2521, 0, 3261]
+facing = 142.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2820, 0, 2872]
+facing = 119.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2915, 0, 2602]
+facing = 129.9
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3168, 0, 2199]
+facing = 119.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3247, 0, 1945]
+facing = 102.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3414, 0, 1560]
+facing = 109.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3469, 0, 1073]
+facing = 92.6
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3526, 0, 769]
+facing = 76.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-3467, 0, 284]
+facing = 90.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3303, 0, -15]
+facing = 84.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3183, 0, -403]
+facing = 73.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3012, 0, -712]
+facing = 62.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2903, 0, -1060]
+facing = 44.9
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2534, 0, -1369]
+facing = 38.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2294, 0, -1681]
+facing = 52.6
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2105, 0, -1964]
+facing = 41.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1659, 0, -2095]
+facing = 30.5
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1427, 0, -2289]
+facing = 31.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-948, 0, -2376]
+facing = 23.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-614, 0, -2454]
+facing = 16.6
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-210, 0, -2587]
+facing = 8.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [171, 0, -2609]
+facing = 3.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [588, 0, -2596]
+facing = 355.1
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [975, 0, -2509]
+facing = 332.2
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1306, 0, -2395]
+facing = 352.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1641, 0, -2229]
+facing = 344.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1921, 0, -2092]
+facing = 330.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2278, 0, -1757]
+facing = 323.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2531, 0, -1385]
+facing = 313.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2770, 0, -1126]
+facing = 305.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2913, 0, -898]
+facing = 291.3
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3190, 0, -492]
+facing = 278.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3286, 0, -76]
+facing = 281.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3385, 0, 252]
+facing = 280.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3450, 0, 566]
+facing = 269.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3499, 0, 947]
+facing = 254.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3424, 0, 1395]
+facing = 266.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3404, 0, 1741]
+facing = 267.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3203, 0, 2192]
+facing = 236.9
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3148, 0, 2467]
+facing = 237.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2821, 0, 2781]
+facing = 243.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2611, 0, 3054]
+facing = 224.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2353, 0, 3490]
+facing = 223.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2880, 0, 3310]
+facing = 127.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3086, 0, 3085]
+facing = 134.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-3338, 0, 2778]
+facing = 122.7
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3489, 0, 2314]
+facing = 105.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3636, 0, 2066]
+facing = 95.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3816, 0, 1601]
+facing = 113.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3893, 0, 1254]
+facing = 84.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3851, 0, 850]
+facing = 83.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-3781, 0, 516]
+facing = 95.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3826, 0, 128]
+facing = 75.0
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3716, 0, -334]
+facing = 63.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3568, 0, -614]
+facing = 70.6
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3382, 0, -1049]
+facing = 54.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3192, 0, -1332]
+facing = 67.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2918, 0, -1591]
+facing = 45.6
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2602, 0, -1961]
+facing = 36.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2349, 0, -2252]
+facing = 39.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2019, 0, -2461]
+facing = 37.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1736, 0, -2610]
+facing = 39.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1382, 0, -2666]
+facing = 23.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-958, 0, -2926]
+facing = 8.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-640, 0, -2977]
+facing = 1.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-192, 0, -2991]
+facing = 3.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [132, 0, -2961]
+facing = 5.1
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [509, 0, -2862]
+facing = 342.6
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [941, 0, -2830]
+facing = 339.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1392, 0, -2657]
+facing = 345.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1765, 0, -2548]
+facing = 340.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2067, 0, -2407]
+facing = 336.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2396, 0, -2209]
+facing = 329.6
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2648, 0, -1918]
+facing = 330.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2868, 0, -1683]
+facing = 311.8
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3188, 0, -1285]
+facing = 303.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3434, 0, -1000]
+facing = 309.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3504, 0, -554]
+facing = 287.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3667, 0, -209]
+facing = 274.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3827, 0, 154]
+facing = 267.5
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3818, 0, 453]
+facing = 280.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3859, 0, 904]
+facing = 264.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3790, 0, 1205]
+facing = 254.6
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3738, 0, 1708]
+facing = 249.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3680, 0, 2053]
+facing = 258.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3569, 0, 2328]
+facing = 238.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3343, 0, 2705]
+facing = 239.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3112, 0, 3012]
+facing = 238.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2900, 0, 3443]
+facing = 227.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2585, 0, 3627]
+facing = 216.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2413, 0, 3884]
+facing = 226.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1988, 0, 4104]
+facing = 214.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1705, 0, 4272]
+facing = 199.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1274, 0, 4417]
+facing = 210.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [917, 0, 4617]
+facing = 180.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [649, 0, 4668]
+facing = 190.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [214, 0, 4741]
+facing = 176.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-160, 0, 4671]
+facing = 187.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-569, 0, 4681]
+facing = 158.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-986, 0, 4650]
+facing = 168.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1383, 0, 4469]
+facing = 145.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1617, 0, 4314]
+facing = 145.7
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2077, 0, 4132]
+facing = 138.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2362, 0, 3922]
+facing = 140.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2676, 0, 3593]
+facing = 141.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2948, 0, -2150]
+facing = 47.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2723, 0, -2411]
+facing = 34.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2370, 0, -2650]
+facing = 44.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2044, 0, -2883]
+facing = 26.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1728, 0, -2929]
+facing = 17.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1315, 0, -3146]
+facing = 25.3
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1007, 0, -3259]
+facing = 11.4
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-614, 0, -3285]
+facing = 357.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-141, 0, -3276]
+facing = 4.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [182, 0, -3318]
+facing = 6.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [522, 0, -3292]
+facing = 1.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [945, 0, -3240]
+facing = 349.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1274, 0, -3102]
+facing = 349.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1687, 0, -3070]
+facing = 331.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1966, 0, -2883]
+facing = 340.6
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2291, 0, -2690]
+facing = 334.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2702, 0, -2458]
+facing = 311.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3006, 0, -2153]
+facing = 318.3
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3224, 0, -1875]
+facing = 317.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3363, 0, -1575]
+facing = 305.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3721, 0, -1235]
+facing = 295.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3836, 0, -895]
+facing = 284.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3928, 0, -476]
+facing = 300.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [4028, 0, -254]
+facing = 299.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [4207, 0, 199]
+facing = 271.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [4182, 0, 518]
+facing = 276.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4195, 0, 1017]
+facing = 279.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [4164, 0, 1265]
+facing = 255.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [4126, 0, 1653]
+facing = 246.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4044, 0, 2004]
+facing = 250.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3967, 0, 2504]
+facing = 258.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3702, 0, 2749]
+facing = 247.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3606, 0, 3179]
+facing = 238.6
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3431, 0, 3453]
+facing = 221.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3138, 0, 3770]
+facing = 226.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2828, 0, 4086]
+facing = 221.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2571, 0, 4202]
+facing = 218.7
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2184, 0, 4404]
+facing = 202.9
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [1918, 0, 4639]
+facing = 199.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1538, 0, 4749]
+facing = 204.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1121, 0, 4881]
+facing = 199.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [729, 0, 4990]
+facing = 187.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [430, 0, 5053]
+facing = 197.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [11, 0, 5165]
+facing = 177.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-304, 0, 5131]
+facing = 161.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-754, 0, 5009]
+facing = 180.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1125, 0, 4884]
+facing = 172.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-1512, 0, 4755]
+facing = 164.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1787, 0, 4640]
+facing = 163.2
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2213, 0, 4469]
+facing = 150.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2510, 0, 4355]
+facing = 144.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2737, 0, 4035]
+facing = 127.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3122, 0, 3715]
+facing = 140.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3348, 0, 3409]
+facing = 131.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-3493, 0, 3201]
+facing = 120.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3723, 0, 2778]
+facing = 117.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3866, 0, 2500]
+facing = 98.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-4097, 0, 2171]
+facing = 109.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-4102, 0, 1778]
+facing = 102.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4186, 0, 1418]
+facing = 94.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-4278, 0, 934]
+facing = 101.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-4241, 0, 582]
+facing = 85.8
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4133, 0, 231]
+facing = 77.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-4077, 0, -165]
+facing = 90.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3983, 0, -528]
+facing = 63.7
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3819, 0, -883]
+facing = 68.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3610, 0, -1236]
+facing = 73.0
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3435, 0, -1540]
+facing = 64.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3267, 0, -1791]
+facing = 36.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3080, 0, -2586]
+facing = 316.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3353, 0, -2368]
+facing = 316.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3491, 0, -2050]
+facing = 303.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3803, 0, -1788]
+facing = 297.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3933, 0, -1395]
+facing = 298.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [4161, 0, -986]
+facing = 284.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [4297, 0, -616]
+facing = 281.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [4515, 0, -322]
+facing = 275.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4518, 0, 115]
+facing = 275.4
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4555, 0, 492]
+facing = 266.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [4631, 0, 779]
+facing = 277.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [4565, 0, 1240]
+facing = 274.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [4549, 0, 1589]
+facing = 268.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [4386, 0, 2017]
+facing = 257.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [4338, 0, 2280]
+facing = 266.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [4198, 0, 2670]
+facing = 233.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4057, 0, 3105]
+facing = 239.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3871, 0, 3351]
+facing = 229.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [3657, 0, 3696]
+facing = 233.2
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3355, 0, 4050]
+facing = 228.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3122, 0, 4267]
+facing = 224.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2821, 0, 4453]
+facing = 217.3
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2485, 0, 4819]
+facing = 208.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2155, 0, 4970]
+facing = 218.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [1890, 0, 5053]
+facing = 202.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1474, 0, 5227]
+facing = 196.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1083, 0, 5311]
+facing = 179.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [663, 0, 5486]
+facing = 175.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [328, 0, 5529]
+facing = 180.9
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-89, 0, 5466]
+facing = 177.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-482, 0, 5529]
+facing = 166.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-733, 0, 5395]
+facing = 183.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1255, 0, 5285]
+facing = 151.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1623, 0, 5231]
+facing = 169.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1822, 0, 5020]
+facing = 159.7
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2260, 0, 4876]
+facing = 142.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2595, 0, 4721]
+facing = 148.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2894, 0, 4518]
+facing = 152.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3269, 0, 4185]
+facing = 147.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3438, 0, 3978]
+facing = 121.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3746, 0, 3627]
+facing = 124.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3930, 0, 3380]
+facing = 135.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-4104, 0, 2906]
+facing = 120.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4272, 0, 2563]
+facing = 107.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-4390, 0, 2240]
+facing = 96.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-4482, 0, 1951]
+facing = 104.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-4591, 0, 1437]
+facing = 102.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-4569, 0, 1093]
+facing = 89.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-4592, 0, 726]
+facing = 74.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-4510, 0, 367]
+facing = 90.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-4543, 0, 4]
+facing = 76.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-4448, 0, -483]
+facing = 75.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-4272, 0, -764]
+facing = 64.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-4099, 0, -1180]
+facing = 55.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-4022, 0, -1531]
+facing = 64.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3826, 0, -1825]
+facing = 47.2
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-3480, 0, -2140]
+facing = 60.9
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3338, 0, -2385]
+facing = 41.0
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3074, 0, -2647]
+facing = 29.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2631, 0, -2911]
+facing = 29.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2349, 0, -3130]
+facing = 34.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2064, 0, -3308]
+facing = 22.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1660, 0, -3456]
+facing = 21.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-1338, 0, -3522]
+facing = 25.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-842, 0, -3584]
+facing = 17.6
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-491, 0, -3755]
+facing = 7.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-145, 0, -3808]
+facing = 10.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [305, 0, -3731]
+facing = 342.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [570, 0, -3759]
+facing = 5.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1042, 0, -3614]
+facing = 339.7
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1374, 0, -3517]
+facing = 353.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [1675, 0, -3355]
+facing = 335.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2036, 0, -3235]
+facing = 342.2
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2444, 0, -3067]
+facing = 343.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2757, 0, -2731]
+facing = 337.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [4019, 0, 3846]
+facing = 233.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3761, 0, 4094]
+facing = 119.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-4111, 0, 3769]
+facing = 138.1
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-4193, 0, 3524]
+facing = 131.1
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-4473, 0, 3107]
+facing = 119.1
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4631, 0, 2751]
+facing = 124.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-4794, 0, 2435]
+facing = 111.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-4809, 0, 2068]
+facing = 93.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-4892, 0, 1613]
+facing = 92.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-4899, 0, 1364]
+facing = 88.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-5062, 0, 851]
+facing = 91.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-4945, 0, 493]
+facing = 80.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-4984, 0, 117]
+facing = 74.1
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-4848, 0, -284]
+facing = 73.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-4676, 0, -659]
+facing = 72.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4625, 0, -1053]
+facing = 59.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-4456, 0, -1262]
+facing = 49.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-4314, 0, -1693]
+facing = 63.4
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-4111, 0, -2006]
+facing = 48.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3874, 0, -2331]
+facing = 63.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3560, 0, -2608]
+facing = 46.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3353, 0, -2912]
+facing = 36.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3014, 0, -3084]
+facing = 45.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2721, 0, -3374]
+facing = 18.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2377, 0, -3534]
+facing = 31.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2036, 0, -3620]
+facing = 24.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1670, 0, -3853]
+facing = 22.8
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-1331, 0, -3984]
+facing = 29.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-986, 0, -4040]
+facing = 356.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-516, 0, -4088]
+facing = 14.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-107, 0, -4120]
+facing = 346.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [290, 0, -4159]
+facing = 7.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [661, 0, -4011]
+facing = 0.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [977, 0, -4089]
+facing = 357.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1410, 0, -3855]
+facing = 349.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1732, 0, -3877]
+facing = 343.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2079, 0, -3594]
+facing = 334.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2385, 0, -3477]
+facing = 341.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2765, 0, -3318]
+facing = 335.4
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3102, 0, -3138]
+facing = 328.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3379, 0, -2710]
+facing = 330.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3721, 0, -2499]
+facing = 301.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3929, 0, -2293]
+facing = 313.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [4207, 0, -1898]
+facing = 295.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [4356, 0, -1632]
+facing = 311.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4557, 0, -1206]
+facing = 302.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4680, 0, -872]
+facing = 278.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [4834, 0, -522]
+facing = 297.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [4815, 0, -119]
+facing = 267.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [4873, 0, 210]
+facing = 272.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [4930, 0, 561]
+facing = 265.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [4985, 0, 1042]
+facing = 278.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [5034, 0, 1416]
+facing = 260.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [4965, 0, 1765]
+facing = 257.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4795, 0, 2088]
+facing = 263.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [4662, 0, 2565]
+facing = 242.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4565, 0, 2945]
+facing = 252.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [4396, 0, 3194]
+facing = 247.9
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [4187, 0, 3596]
+facing = 228.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-5237, 0, 1892]
+facing = 100.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-5317, 0, 1557]
+facing = 101.9
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-5445, 0, 1083]
+facing = 78.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-5346, 0, 757]
+facing = 80.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-5362, 0, 353]
+facing = 91.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-5346, 0, -43]
+facing = 86.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-5190, 0, -382]
+facing = 74.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-5149, 0, -761]
+facing = 60.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-5030, 0, -1158]
+facing = 72.5
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-4752, 0, -1520]
+facing = 68.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-4664, 0, -1881]
+facing = 48.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-4435, 0, -2180]
+facing = 56.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-4151, 0, -2495]
+facing = 47.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3942, 0, -2765]
+facing = 56.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3621, 0, -3016]
+facing = 33.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-3393, 0, -3283]
+facing = 33.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3131, 0, -3532]
+facing = 25.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2821, 0, -3711]
+facing = 40.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2451, 0, -3929]
+facing = 14.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2119, 0, -4044]
+facing = 16.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1703, 0, -4211]
+facing = 25.4
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1401, 0, -4314]
+facing = 3.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-987, 0, -4351]
+facing = 19.1
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-517, 0, -4414]
+facing = 352.3
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-192, 0, -4497]
+facing = 0.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [266, 0, -4495]
+facing = 346.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [673, 0, -4508]
+facing = 1.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [917, 0, -4406]
+facing = 348.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1416, 0, -4290]
+facing = 346.6
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1655, 0, -4224]
+facing = 355.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2135, 0, -4122]
+facing = 327.8
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2349, 0, -3888]
+facing = 336.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2782, 0, -3774]
+facing = 319.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3116, 0, -3604]
+facing = 336.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3363, 0, -3297]
+facing = 326.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3742, 0, -3061]
+facing = 331.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3998, 0, -2812]
+facing = 303.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4223, 0, -2474]
+facing = 318.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [4487, 0, -2089]
+facing = 295.7
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [4690, 0, -1786]
+facing = 291.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [4884, 0, -1524]
+facing = 310.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [4954, 0, -1024]
+facing = 285.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [5077, 0, -772]
+facing = 284.6
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [5250, 0, -394]
+facing = 283.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [5283, 0, 48]
+facing = 288.1
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [5320, 0, 443]
+facing = 289.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [5333, 0, 854]
+facing = 269.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [5411, 0, 1204]
+facing = 275.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [5287, 0, 1504]
+facing = 263.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-5065, 0, -1992]
+facing = 45.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-4872, 0, -2305]
+facing = 58.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-4594, 0, -2509]
+facing = 54.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-4362, 0, -2975]
+facing = 54.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-4156, 0, -3191]
+facing = 56.6
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-3807, 0, -3514]
+facing = 49.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3470, 0, -3661]
+facing = 52.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3286, 0, -3883]
+facing = 29.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2888, 0, -4142]
+facing = 29.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2602, 0, -4229]
+facing = 41.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2186, 0, -4459]
+facing = 11.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1920, 0, -4582]
+facing = 33.1
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1414, 0, -4652]
+facing = 8.4
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1114, 0, -4850]
+facing = 23.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-665, 0, -4815]
+facing = 358.9
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-319, 0, -4875]
+facing = 0.7
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [46, 0, -4925]
+facing = 356.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [464, 0, -4941]
+facing = 8.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [785, 0, -4798]
+facing = 345.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1135, 0, -4854]
+facing = 1.4
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [1564, 0, -4595]
+facing = 347.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1930, 0, -4628]
+facing = 330.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2282, 0, -4456]
+facing = 327.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2674, 0, -4173]
+facing = 326.6
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2983, 0, -3973]
+facing = 326.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3263, 0, -3854]
+facing = 333.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3515, 0, -3604]
+facing = 319.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3933, 0, -3352]
+facing = 302.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [4147, 0, -3186]
+facing = 328.7
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [4458, 0, -2852]
+facing = 306.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [4612, 0, -2486]
+facing = 319.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [4916, 0, -2189]
+facing = 314.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [5078, 0, -1784]
+facing = 306.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [5186, 0, -1551]
+facing = 307.0
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [5333, 0, -1141]
+facing = 288.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [5458, 0, -836]
+facing = 290.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-5548, 0, -445]
+facing = 91.3
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-5432, 0, -1249]
+facing = 54.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-5231, 0, -1570]
+facing = 74.6
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [2573, 0, -4716]
+facing = 342.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3006, 0, -4505]
+facing = 319.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3277, 0, -4270]
+facing = 316.3
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3563, 0, -4182]
+facing = 315.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3959, 0, -3861]
+facing = 322.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [4168, 0, -3575]
+facing = 315.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [4490, 0, -3269]
+facing = 323.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-4494, 0, -3307]
+facing = 58.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-4184, 0, -3603]
+facing = 48.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3908, 0, -3937]
+facing = 45.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3566, 0, -4112]
+facing = 32.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3324, 0, -4249]
+facing = 45.9
+
+[[creature]]
+type = "BUZZARD"
+from = 11
+pos = [-2959, 0, -4460]
+facing = 37.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2693, 0, -4662]
+facing = 16.1
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2319, 0, -4772]
+facing = 28.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-1948, 0, -5029]
+facing = 19.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1524, 0, -5095]
+facing = 10.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1220, 0, -5226]
+facing = 19.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-732, 0, -5231]
+facing = 7.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-415, 0, -5204]
+facing = 358.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-66, 0, -5236]
+facing = 354.9
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [330, 0, -5324]
+facing = 9.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [822, 0, -5256]
+facing = 357.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1128, 0, -5131]
+facing = 1.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1471, 0, -5090]
+facing = 356.3
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1827, 0, -5017]
+facing = 356.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2291, 0, -4849]
+facing = 351.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3709, -4608, -24]
+facing = 265.1
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [3182, -4608, 289]
+facing = 273.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3623, -4608, 649]
+facing = 271.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3097, -4608, 731]
+facing = 260.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3480, -4608, 1215]
+facing = 264.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2964, -4608, 1226]
+facing = 252.2
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [3288, -4608, 1668]
+facing = 239.4
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [2751, -4608, 1694]
+facing = 230.4
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [2960, -4608, 2274]
+facing = 221.8
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [2363, -4608, 2146]
+facing = 222.9
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2557, -4608, 2630]
+facing = 216.4
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [1984, -4608, 2511]
+facing = 212.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2108, -4608, 3092]
+facing = 200.3
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [1561, -4608, 2741]
+facing = 217.5
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [1585, -4608, 3370]
+facing = 205.2
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [1155, -4608, 2931]
+facing = 206.8
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [995, -4608, 3576]
+facing = 180.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [605, -4608, 3122]
+facing = 204.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [456, -4608, 3642]
+facing = 181.4
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [106, -4608, 3196]
+facing = 190.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-143, -4608, 3723]
+facing = 165.6
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-431, -4608, 3140]
+facing = 161.0
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-797, -4608, 3677]
+facing = 166.1
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-913, -4608, 3038]
+facing = 149.7
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1318, -4608, 3427]
+facing = 171.8
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1370, -4608, 2845]
+facing = 143.6
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [-1821, -4608, 3180]
+facing = 147.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1838, -4608, 2602]
+facing = 133.2
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-2418, -4608, 2866]
+facing = 148.0
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-2193, -4608, 2306]
+facing = 147.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2758, -4608, 2510]
+facing = 118.1
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2542, -4608, 1911]
+facing = 133.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3112, -4608, 2017]
+facing = 111.7
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2835, -4608, 1538]
+facing = 118.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3415, -4608, 1419]
+facing = 119.5
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-3064, -4608, 1023]
+facing = 122.8
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-3628, -4608, 933]
+facing = 108.5
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-3116, -4608, 471]
+facing = 86.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-3715, -4608, 249]
+facing = 88.8
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-3188, -4608, 9]
+facing = 100.5
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-3747, -4608, -293]
+facing = 85.2
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3148, -4608, -500]
+facing = 70.5
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-3649, -4608, -916]
+facing = 66.2
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-3085, -4608, -1023]
+facing = 79.5
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-3388, -4608, -1474]
+facing = 73.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2800, -4608, -1457]
+facing = 77.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3183, -4608, -1946]
+facing = 70.5
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-2528, -4608, -1910]
+facing = 46.5
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-2728, -4608, -2477]
+facing = 54.2
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-2174, -4608, -2293]
+facing = 51.2
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-2385, -4608, -2856]
+facing = 30.1
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-1839, -4608, -2603]
+facing = 28.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-1806, -4608, -3191]
+facing = 42.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1407, -4608, -2894]
+facing = 38.3
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-1374, -4608, -3461]
+facing = 11.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-924, -4608, -3040]
+facing = 13.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-783, -4608, -3623]
+facing = 22.7
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-386, -4608, -3148]
+facing = 17.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-98, -4608, -3671]
+facing = 356.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [89, -4608, -3167]
+facing = 9.6
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [430, -4608, -3662]
+facing = 344.0
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [678, -4608, -3108]
+facing = 340.3
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [1066, -4608, -3542]
+facing = 332.6
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [1120, -4608, -2963]
+facing = 342.8
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [1544, -4608, -3388]
+facing = 323.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [1599, -4608, -2822]
+facing = 341.4
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [2096, -4608, -3009]
+facing = 313.1
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [2012, -4608, -2475]
+facing = 313.1
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [2598, -4608, -2691]
+facing = 319.7
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2387, -4608, -2167]
+facing = 299.7
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3017, -4608, -2239]
+facing = 295.0
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2680, -4608, -1666]
+facing = 299.9
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [3344, -4608, -1724]
+facing = 294.4
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2922, -4608, -1255]
+facing = 282.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3500, -4608, -1187]
+facing = 278.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [3068, -4608, -791]
+facing = 289.9
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [3671, -4608, -614]
+facing = 281.0
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3207, -4608, -234]
+facing = 285.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3723, -7936, -5]
+facing = 258.7
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3199, -7936, 291]
+facing = 260.7
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [3628, -7936, 634]
+facing = 247.7
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [3077, -7936, 791]
+facing = 254.3
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [3512, -7936, 1206]
+facing = 252.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2886, -7936, 1264]
+facing = 235.6
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [3292, -7936, 1731]
+facing = 256.6
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [2671, -7936, 1697]
+facing = 238.9
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2933, -7936, 2226]
+facing = 243.4
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [2379, -7936, 2171]
+facing = 215.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2631, -7936, 2689]
+facing = 217.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2086, -7936, 2480]
+facing = 215.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2143, -7936, 3019]
+facing = 222.6
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1631, -7936, 2729]
+facing = 213.1
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [1632, -7936, 3337]
+facing = 202.2
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [1072, -7936, 2968]
+facing = 201.5
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [1086, -7936, 3571]
+facing = 182.6
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [652, -7936, 3152]
+facing = 179.3
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [480, -7936, 3689]
+facing = 182.7
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [178, -7936, 3183]
+facing = 191.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-167, -7936, 3728]
+facing = 176.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-422, -7936, 3197]
+facing = 178.1
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-726, -7936, 3653]
+facing = 165.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-864, -7936, 3124]
+facing = 153.9
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-1278, -7936, 3503]
+facing = 165.5
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1381, -7936, 2934]
+facing = 148.7
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-1824, -7936, 3182]
+facing = 159.4
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-1781, -7936, 2660]
+facing = 153.2
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-2374, -7936, 2878]
+facing = 139.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2195, -7936, 2313]
+facing = 130.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2793, -7936, 2499]
+facing = 122.1
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-2551, -7936, 1923]
+facing = 114.9
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-3153, -7936, 2035]
+facing = 108.3
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-2830, -7936, 1505]
+facing = 123.0
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [-3398, -7936, 1479]
+facing = 117.5
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3013, -7936, 1049]
+facing = 96.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3572, -7936, 831]
+facing = 100.9
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3147, -7936, 464]
+facing = 86.2
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-3693, -7936, 276]
+facing = 108.3
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-3176, -7936, 26]
+facing = 85.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3674, -7936, -250]
+facing = 77.0
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-3190, -7936, -568]
+facing = 82.1
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-3625, -7936, -915]
+facing = 82.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-3067, -7936, -1005]
+facing = 86.6
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-3420, -7936, -1481]
+facing = 57.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2785, -7936, -1496]
+facing = 54.9
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-3181, -7936, -1983]
+facing = 64.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-2550, -7936, -1862]
+facing = 41.0
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-2810, -7936, -2411]
+facing = 44.0
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-2241, -7936, -2331]
+facing = 33.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2339, -7936, -2903]
+facing = 40.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1770, -7936, -2626]
+facing = 36.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-1812, -7936, -3236]
+facing = 27.0
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-1323, -7936, -2908]
+facing = 13.1
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-1280, -7936, -3446]
+facing = 15.3
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-852, -7936, -3089]
+facing = 5.7
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-773, -7936, -3619]
+facing = 21.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-355, -7936, -3228]
+facing = 1.5
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-198, -7936, -3712]
+facing = 359.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [117, -7936, -3166]
+facing = 10.6
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [454, -7936, -3648]
+facing = 5.2
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [680, -7936, -3083]
+facing = 333.7
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1046, -7936, -3514]
+facing = 346.9
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [1143, -7936, -3006]
+facing = 343.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1629, -7936, -3335]
+facing = 348.4
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [1630, -7936, -2778]
+facing = 320.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2101, -7936, -3110]
+facing = 312.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2030, -7936, -2436]
+facing = 333.6
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2579, -7936, -2680]
+facing = 329.5
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [2449, -7936, -2106]
+facing = 317.6
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [2974, -7936, -2215]
+facing = 308.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2695, -7936, -1699]
+facing = 288.3
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [3247, -7936, -1749]
+facing = 286.7
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2957, -7936, -1295]
+facing = 297.8
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [3558, -7936, -1155]
+facing = 273.0
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [3074, -7936, -787]
+facing = 298.8
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [3658, -7936, -610]
+facing = 291.9
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [3176, -7936, -291]
+facing = 274.9
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [3690, -11264, -13]
+facing = 278.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3173, -11264, 293]
+facing = 273.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3620, -11264, 580]
+facing = 265.7
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [3082, -11264, 804]
+facing = 242.3
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [3493, -11264, 1228]
+facing = 261.0
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2906, -11264, 1292]
+facing = 249.4
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [3350, -11264, 1714]
+facing = 249.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2731, -11264, 1673]
+facing = 242.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3003, -11264, 2240]
+facing = 230.8
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [2357, -11264, 2093]
+facing = 236.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [2612, -11264, 2686]
+facing = 214.3
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2024, -11264, 2543]
+facing = 228.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2051, -11264, 3041]
+facing = 200.4
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [1595, -11264, 2794]
+facing = 200.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1590, -11264, 3366]
+facing = 211.9
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [1094, -11264, 3007]
+facing = 204.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1043, -11264, 3548]
+facing = 187.1
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [689, -11264, 3130]
+facing = 187.8
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [448, -11264, 3700]
+facing = 197.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [105, -11264, 3200]
+facing = 183.7
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-142, -11264, 3738]
+facing = 182.7
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-411, -11264, 3164]
+facing = 183.3
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-720, -11264, 3667]
+facing = 179.3
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-844, -11264, 3086]
+facing = 159.5
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-1296, -11264, 3480]
+facing = 161.6
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [-1333, -11264, 2884]
+facing = 153.6
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-1880, -11264, 3168]
+facing = 150.6
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-1797, -11264, 2686]
+facing = 134.9
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2375, -11264, 2864]
+facing = 138.9
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-2197, -11264, 2285]
+facing = 133.1
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2781, -11264, 2438]
+facing = 137.8
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2573, -11264, 1877]
+facing = 115.3
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-3171, -11264, 2010]
+facing = 128.1
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-2852, -11264, 1543]
+facing = 128.0
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-3465, -11264, 1458]
+facing = 119.2
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-3019, -11264, 1023]
+facing = 109.0
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3599, -11264, 875]
+facing = 95.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3208, -11264, 527]
+facing = 109.9
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3656, -11264, 332]
+facing = 108.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3214, -11264, -21]
+facing = 95.6
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3717, -11264, -256]
+facing = 97.8
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-3189, -11264, -526]
+facing = 78.3
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-3614, -11264, -901]
+facing = 77.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3011, -11264, -955]
+facing = 59.9
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-3408, -11264, -1512]
+facing = 72.2
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-2865, -11264, -1465]
+facing = 62.0
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-3157, -11264, -1993]
+facing = 46.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-2538, -11264, -1957]
+facing = 42.7
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-2751, -11264, -2510]
+facing = 37.1
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-2260, -11264, -2316]
+facing = 45.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2311, -11264, -2855]
+facing = 25.1
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-1777, -11264, -2652]
+facing = 41.9
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-1873, -11264, -3256]
+facing = 21.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1394, -11264, -2884]
+facing = 38.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1315, -11264, -3446]
+facing = 19.8
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-942, -11264, -3102]
+facing = 29.4
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-705, -11264, -3644]
+facing = 0.1
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-384, -11264, -3223]
+facing = 1.3
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-180, -11264, -3744]
+facing = 7.7
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [148, -11264, -3240]
+facing = 351.3
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [427, -11264, -3713]
+facing = 358.6
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [677, -11264, -3107]
+facing = 351.1
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [964, -11264, -3537]
+facing = 356.3
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1163, -11264, -2994]
+facing = 333.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [1624, -11264, -3341]
+facing = 342.4
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1585, -11264, -2835]
+facing = 324.3
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2082, -11264, -3017]
+facing = 322.9
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [2064, -11264, -2489]
+facing = 314.0
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [2589, -11264, -2613]
+facing = 303.2
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [2365, -11264, -2161]
+facing = 308.4
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [2959, -11264, -2256]
+facing = 297.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2697, -11264, -1691]
+facing = 302.8
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [3239, -11264, -1718]
+facing = 297.3
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [2899, -11264, -1284]
+facing = 295.7
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [3532, -11264, -1175]
+facing = 279.6
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [3130, -11264, -807]
+facing = 294.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [3656, -11264, -633]
+facing = 281.0
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [3227, -11264, -284]
+facing = 286.5
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [3702, -14592, -14]
+facing = 266.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3241, -14592, 243]
+facing = 278.0
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [3649, -14592, 653]
+facing = 266.5
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3122, -14592, 724]
+facing = 267.5
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [3522, -14592, 1120]
+facing = 245.7
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [2893, -14592, 1280]
+facing = 253.8
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3306, -14592, 1717]
+facing = 257.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [2701, -14592, 1712]
+facing = 245.0
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2936, -14592, 2233]
+facing = 225.9
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [2433, -14592, 2152]
+facing = 230.1
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [2577, -14592, 2692]
+facing = 220.8
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [2002, -14592, 2455]
+facing = 205.4
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [2087, -14592, 3074]
+facing = 219.2
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1610, -14592, 2813]
+facing = 207.9
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [1581, -14592, 3388]
+facing = 193.8
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [1149, -14592, 2951]
+facing = 195.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1076, -14592, 3565]
+facing = 183.0
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [638, -14592, 3114]
+facing = 200.2
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [460, -14592, 3680]
+facing = 182.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [84, -14592, 3188]
+facing = 179.3
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-178, -14592, 3704]
+facing = 181.1
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-340, -14592, 3174]
+facing = 166.4
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-733, -14592, 3668]
+facing = 175.9
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-880, -14592, 3098]
+facing = 153.9
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-1273, -14592, 3483]
+facing = 170.5
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1384, -14592, 2877]
+facing = 160.0
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-1808, -14592, 3188]
+facing = 153.6
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-1804, -14592, 2604]
+facing = 154.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2343, -14592, 2901]
+facing = 151.6
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-2248, -14592, 2307]
+facing = 127.8
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-2731, -14592, 2495]
+facing = 133.1
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-2605, -14592, 1899]
+facing = 139.5
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-3153, -14592, 2031]
+facing = 136.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-2875, -14592, 1460]
+facing = 108.7
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-3370, -14592, 1448]
+facing = 123.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3076, -14592, 998]
+facing = 94.7
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [-3573, -14592, 920]
+facing = 116.7
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-3167, -14592, 522]
+facing = 105.8
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-3708, -14592, 258]
+facing = 101.8
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3193, -14592, -39]
+facing = 76.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-3657, -14592, -260]
+facing = 81.6
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3146, -14592, -563]
+facing = 72.8
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-3625, -14592, -949]
+facing = 70.3
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-3072, -14592, -1055]
+facing = 78.2
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-3465, -14592, -1426]
+facing = 79.8
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-2827, -14592, -1474]
+facing = 56.3
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-3122, -14592, -1918]
+facing = 57.4
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-2582, -14592, -1877]
+facing = 51.2
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-2785, -14592, -2529]
+facing = 43.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-2172, -14592, -2303]
+facing = 55.6
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-2343, -14592, -2876]
+facing = 31.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1832, -14592, -2657]
+facing = 25.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1885, -14592, -3173]
+facing = 44.0
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-1404, -14592, -2890]
+facing = 31.4
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-1355, -14592, -3446]
+facing = 20.0
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-886, -14592, -3078]
+facing = 23.1
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-765, -14592, -3653]
+facing = 357.4
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-387, -14592, -3129]
+facing = 11.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-155, -14592, -3681]
+facing = 9.0
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [124, -14592, -3157]
+facing = 11.0
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [449, -14592, -3662]
+facing = 359.0
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [613, -14592, -3099]
+facing = 335.4
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [1009, -14592, -3588]
+facing = 349.4
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [1186, -14592, -3026]
+facing = 350.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [1556, -14592, -3402]
+facing = 326.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [1571, -14592, -2816]
+facing = 318.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [2140, -14592, -3017]
+facing = 318.1
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [2017, -14592, -2538]
+facing = 333.0
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [2544, -14592, -2675]
+facing = 313.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2395, -14592, -2171]
+facing = 326.6
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [2958, -14592, -2233]
+facing = 295.0
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [2713, -14592, -1736]
+facing = 308.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3282, -14592, -1786]
+facing = 286.9
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2890, -14592, -1266]
+facing = 299.7
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [3525, -14592, -1119]
+facing = 300.0
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [3120, -14592, -775]
+facing = 279.3
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [3691, -14592, -552]
+facing = 279.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [3206, -14592, -214]
+facing = 262.9
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [3748, -17920, -29]
+facing = 269.2
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [3150, -17920, 281]
+facing = 278.2
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [3651, -17920, 583]
+facing = 275.8
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [3063, -17920, 763]
+facing = 253.5
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3537, -17920, 1174]
+facing = 255.0
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [2910, -17920, 1251]
+facing = 259.4
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [3299, -17920, 1751]
+facing = 250.1
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [2669, -17920, 1679]
+facing = 249.2
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2975, -17920, 2202]
+facing = 220.1
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [2362, -17920, 2153]
+facing = 238.4
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [2589, -17920, 2657]
+facing = 222.1
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [2015, -17920, 2508]
+facing = 219.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [2146, -17920, 3091]
+facing = 218.8
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [1624, -17920, 2807]
+facing = 208.9
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [1580, -17920, 3351]
+facing = 203.8
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [1122, -17920, 2959]
+facing = 211.1
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [1055, -17920, 3570]
+facing = 202.9
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [683, -17920, 3154]
+facing = 204.2
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [427, -17920, 3719]
+facing = 174.8
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [122, -17920, 3150]
+facing = 173.1
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [-109, -17920, 3699]
+facing = 191.5
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [-340, -17920, 3181]
+facing = 165.1
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-686, -17920, 3647]
+facing = 159.6
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-868, -17920, 3032]
+facing = 156.4
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-1292, -17920, 3440]
+facing = 165.5
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-1381, -17920, 2862]
+facing = 162.4
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-1827, -17920, 3176]
+facing = 137.6
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-1816, -17920, 2660]
+facing = 159.6
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [-2411, -17920, 2872]
+facing = 126.9
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-2230, -17920, 2280]
+facing = 124.2
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-2772, -17920, 2413]
+facing = 117.8
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-2588, -17920, 1911]
+facing = 120.8
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-3136, -17920, 1999]
+facing = 132.4
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-2798, -17920, 1454]
+facing = 131.5
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3455, -17920, 1441]
+facing = 114.1
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-3056, -17920, 1062]
+facing = 94.2
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-3574, -17920, 876]
+facing = 96.7
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-3141, -17920, 522]
+facing = 113.5
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-3752, -17920, 287]
+facing = 102.0
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-3221, -17920, 43]
+facing = 99.5
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [-3656, -17920, -285]
+facing = 77.2
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [-3144, -17920, -561]
+facing = 81.4
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [-3592, -17920, -905]
+facing = 63.2
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [-3021, -17920, -1013]
+facing = 59.1
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [-3450, -17920, -1491]
+facing = 76.2
+
+[[creature]]
+type = "SLINKY"
+from = 4
+pos = [-2786, -17920, -1507]
+facing = 63.5
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [-3142, -17920, -1938]
+facing = 58.2
+
+[[creature]]
+type = "REX"
+from = 1
+pos = [-2550, -17920, -1880]
+facing = 44.9
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [-2817, -17920, -2465]
+facing = 36.8
+
+[[creature]]
+type = "BULLSEYE"
+from = 11
+pos = [-2232, -17920, -2289]
+facing = 45.6
+
+[[creature]]
+type = "FATBLOKE"
+from = 11
+pos = [-2306, -17920, -2845]
+facing = 47.3
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [-1803, -17920, -2687]
+facing = 48.5
+
+[[creature]]
+type = "RATTLE"
+from = 10
+pos = [-1854, -17920, -3206]
+facing = 16.8
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [-1383, -17920, -2855]
+facing = 13.1
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [-1268, -17920, -3470]
+facing = 15.8
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [-845, -17920, -3039]
+facing = 19.3
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [-778, -17920, -3677]
+facing = 13.7
+
+[[creature]]
+type = "DUCKS"
+from = 5
+pos = [-423, -17920, -3123]
+facing = 359.3
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [-198, -17920, -3719]
+facing = 7.1
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [121, -17920, -3223]
+facing = 347.3
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [443, -17920, -3646]
+facing = 4.0
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [612, -17920, -3131]
+facing = 359.2
+
+[[creature]]
+type = "ARMY"
+from = 2
+pos = [1029, -17920, -3584]
+facing = 343.2
+
+[[creature]]
+type = "WOODY"
+from = 15
+pos = [1120, -17920, -2950]
+facing = 341.2
+
+[[creature]]
+type = "FSAUCE"
+from = 8
+pos = [1554, -17920, -3345]
+facing = 340.4
+
+[[creature]]
+type = "SHINY"
+from = 5
+pos = [1618, -17920, -2788]
+facing = 343.7
+
+[[creature]]
+type = "FTYKE"
+from = 4
+pos = [2154, -17920, -3034]
+facing = 311.2
+
+[[creature]]
+type = "JESSIE"
+from = 11
+pos = [2034, -17920, -2454]
+facing = 308.3
+
+[[creature]]
+type = "HAMM"
+from = 1
+pos = [2562, -17920, -2706]
+facing = 302.5
+
+[[creature]]
+type = "ROCKY"
+from = 13
+pos = [2348, -17920, -2138]
+facing = 302.4
+
+[[creature]]
+type = "MRPOT"
+from = 1
+pos = [2963, -17920, -2179]
+facing = 295.3
+
+[[creature]]
+type = "ZURG3"
+from = 1
+pos = [2699, -17920, -1651]
+facing = 302.6
+
+[[creature]]
+type = "RC"
+from = 1
+pos = [3257, -17920, -1749]
+facing = 311.2
+
+[[creature]]
+type = "BOPEEP"
+from = 1
+pos = [2969, -17920, -1233]
+facing = 279.0
+
+[[creature]]
+type = "ZURG1"
+from = 1
+pos = [3475, -17920, -1187]
+facing = 287.4
+
+[[creature]]
+type = "ZPOD"
+from = 4
+pos = [3066, -17920, -734]
+facing = 292.3
+
+[[creature]]
+type = "PILOT"
+from = 13
+pos = [3648, -17920, -574]
+facing = 272.6
+
+[[creature]]
+type = "MUM"
+from = 7
+pos = [3183, -17920, -225]
+facing = 267.7

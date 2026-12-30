@@ -13,6 +13,7 @@ Each folder is a mod: a `mod.toml` that names assets from your own Toy Story 2 i
 | `slide-race` | A separate level (Custom Levels): a fast, winding slide over a toy shop, with 13 hoops, speed strips and moving blocks. Step on the button to open the gate; the finish wants the coin from every hoop. An example of textures, moving things and triggers. |
 | `dream-run` | A separate level (Custom Levels): ten seconds of hard platforming through a dream that builds itself ahead of you, from a piano to a rainbow to the face of a clock. Falling starts it again. |
 | `pit` | Elevator Hop (level 10): Buzz starts on a plank over a pit of 100 enemies, from six levels. Dying puts him back on the plank. |
+| `the-drop` | A separate level (Custom Levels): step off the plank and fall down a lift shaft, past balconies of onlookers, into a crowd of over 1,000. Dying puts you back on the plank. |
 
 ## Making a level
 

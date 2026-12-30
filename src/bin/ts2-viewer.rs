@@ -3458,6 +3458,9 @@ impl Viewer {
                     // Everything as it was, for another go.
                     player.slide_speed = 1.0;
                     self.moving.iter_mut().for_each(|m| m.reset());
+                    if let Some(cr) = self.creatures.as_mut() {
+                        cr.restart_all();
+                    }
                     self.triggers = ts2::command::Triggers::new(std::mem::take(&mut self.triggers.list));
                     if let Some(o) = self.own.as_mut() {
                         o.time = 0;
@@ -3944,7 +3947,8 @@ impl Viewer {
             self.creature_pos.map(|p| (self.creature_idx, p, 0.0, self.creature_anim[self.creature_idx])).into_iter().collect();
         let mut batches = Vec::new();
         // The hardware lights on flagged parts (0x4CE6C0) in play; models elsewhere stay baked.
-        scene::set_model_light(self.player.is_some().then(|| scene::ModelLight::new(self.lights.direction, self.lights.colour)));
+        let light = scene::ModelLight::new(self.lights.direction, self.lights.colour);
+        scene::set_model_light(self.player.is_some().then_some(light));
         // Animated textures (0x49B260; option 0x508D70 bit 2). A shield in use flickers too (0x4A5170).
         {
             let mut blits = self.script.as_mut().map_or_else(Vec::new, |l| std::mem::take(&mut l.tex_blits));
@@ -3968,33 +3972,23 @@ impl Viewer {
                 // Play mode: the creatures as their scripts move and animate them.
                 (Some(cr), true) => {
                     let cam = Vec3::from(world_to_game(self.cam.pos));
-                    for (i, c) in cr
-                        .slots
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| c.id != 0 && c.health > 0)
-                    {
-                        let Some(ci) = self
-                            .ngn
-                            .creatures
-                            .iter()
-                            .position(|n| n.id == c.id as usize)
-                        else {
-                            continue;
-                        };
-                        let pos = self.interp.creature(i, c.pos);
-                        if (Vec3::from(pos) - cam).length() > 10176.0 {
-                            continue;
+                    let (ngn, interp, anims, everywhere) = (&self.ngn, &self.interp, &self.anims, self.own.is_some());
+                    let model = |i: usize, c: &ts2::creatures::Creature| -> Option<Vec<Batch>> {
+                        let ci = ngn.creatures.iter().position(|n| n.id == c.id as usize)?;
+                        let pos = interp.creature(i, c.pos);
+                        // (Deviation (mod): in a mod's own level, however far off.)
+                        if !everywhere && (Vec3::from(pos) - cam).length() > 10176.0 {
+                            return None;
                         }
-                        let anim = self.anims[ci].get(c.anim as usize);
+                        let anim = anims[ci].get(c.anim as usize);
                         let t = anim.map_or(0.0, |a| (c.time as f32 / 65536.0).min((a.frame_count.max(1) - 1) as f32));
                         let r = |a: i32| a as f32 / 4096.0 * std::f32::consts::TAU;
                         let angles = [r(c.angles[0]), r(c.angles[1]) + MODEL_YAW, r(c.angles[2])];
                         let s = c.scale as f32 / 4096.0 * c.size;
                         let mut cb = match c.scale_y {
-                            Some(y) => scene::creature_batches_scaled_xyz(&self.ngn, &self.ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
-                            None if s == 1.0 => scene::creature_batches_turned(&self.ngn, &self.ngn.creatures[ci], pos, angles, anim.map(|a| (a, t))),
-                            None => scene::creature_batches_scaled(&self.ngn, &self.ngn.creatures[ci], pos, angles, s, anim.map(|a| (a, t))),
+                            Some(y) => scene::creature_batches_scaled_xyz(ngn, &ngn.creatures[ci], pos, angles, [s, y as f32 / 4096.0 * c.size, s], anim.map(|a| (a, t))),
+                            None if s == 1.0 => scene::creature_batches_turned(ngn, &ngn.creatures[ci], pos, angles, anim.map(|a| (a, t))),
+                            None => scene::creature_batches_scaled(ngn, &ngn.creatures[ci], pos, angles, s, anim.map(|a| (a, t))),
                         };
                         // +0x34: lit up in the light colour (a hurt boss's flash at 0x2000, double
                         // strength; level 4's paint in its mixed colour).
@@ -4006,7 +4000,34 @@ impl Viewer {
                                 }
                             }
                         }
-                        scene::merge(&mut batches, cb);
+                        Some(cb)
+                    };
+                    let shown: Vec<_> = cr.slots.iter().enumerate().filter(|(_, c)| c.id != 0 && c.health > 0).collect();
+                    let many = |some: &[(usize, &ts2::creatures::Creature)]| {
+                        let mut out = Vec::new();
+                        some.iter().filter_map(|(i, c)| model(*i, c)).for_each(|b| scene::merge(&mut out, b));
+                        out
+                    };
+                    // A crowd (a mod's) is shared out between the processor's cores.
+                    let threads = if shown.len() < 100 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) };
+                    if threads == 1 {
+                        scene::merge(&mut batches, many(&shown));
+                    } else {
+                        std::thread::scope(|s| {
+                            let parts: Vec<_> = shown
+                                .chunks(shown.len().div_ceil(threads))
+                                .map(|part| {
+                                    let many = &many;
+                                    s.spawn(move || {
+                                        scene::set_model_light(Some(light));
+                                        many(part)
+                                    })
+                                })
+                                .collect();
+                            for p in parts {
+                                scene::merge(&mut batches, p.join().unwrap());
+                            }
+                        });
                     }
                 }
                 _ => placed.extend(self.spawns.iter().map(|&(ci, p)| (ci, p, 0.0, self.creature_anim[ci]))),
