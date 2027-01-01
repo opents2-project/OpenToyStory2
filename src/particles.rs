@@ -686,6 +686,15 @@ impl Particles {
                 p.size[1] = p.size[0];
                 1
             }
+            0x31 => {
+                // Level 8's missile: smoke (0x2E) behind it every second tick. Its model is a
+                // special object (`missile_model`).
+                if p.life > 4 && self.ticks.is_multiple_of(2) {
+                    let spin = self.rand() as i32 - 0x80;
+                    self.create(p.pos, [p.vel[0] / 2, 0, p.vel[2] / 2], 0, 0, spin, 0x2E);
+                }
+                0
+            }
             0x2F | 0x30 => {
                 // Zurg's arena projectiles, 0x42B090 / 0x42B250.
                 if p.life > 4 && p.life % 4 == 0 {
@@ -838,6 +847,26 @@ impl Particles {
 
     fn clock_8(&self) -> bool {
         self.ticks.is_multiple_of(8)
+    }
+
+    /// Level 8: the boss's missile in flight (type 0x72).
+    pub fn missile(&self) -> Option<&Particle> {
+        self.slots.iter().find(|p| p.life > 0 && p.typ == 0x72 && self.level == 8)
+    }
+
+    /// Level 8: special object 0x19 is the missile's model. It flies with the missile, turned
+    /// its way (0x410F40 kind 0x31); with none in flight it's kept out of sight high over the
+    /// arena (0x423200).
+    pub fn missile_model(&self, specials: &mut crate::specials::Specials) {
+        if self.level != 8 {
+            return;
+        }
+        if let Some(p) = self.missile() {
+            specials.set_pos(0x19, p.pos.map(|v| v >> 5));
+            specials.turn_from_own(0x19, [0, (p.gravity + 0x400) & 0xFFF, p.homing_pitch]);
+        } else {
+            specials.set_pos(0x19, [-0x2A6D, -0x4962, 0x25E1]);
+        }
     }
 
     /// Discs of either kind (0x47 homing, 0x48 straight) in flight (0x4A4910).

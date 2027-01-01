@@ -3032,6 +3032,16 @@ mod tests {
             f.tick(Pad(0));
         }
         assert_eq!((f.screen, f.coop), (Screen::Menu, false));
+        // Escape leaves whoever has joined.
+        let mut f = open();
+        for d in [KEYS_1, crate::coop::KEYS_2] {
+            f.lobby_press(d, Join);
+        }
+        f.lobby_press(KEYS_1, Quit);
+        for _ in 0..0x40 {
+            f.tick(Pad(0));
+        }
+        assert_eq!((f.screen, f.coop), (Screen::Menu, false), "escape with both seated");
         // Up or down on any device switches the split, as the graphics page's row does.
         let mut f = open();
         let side = f.options.split_side;

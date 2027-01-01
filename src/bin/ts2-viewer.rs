@@ -2735,10 +2735,15 @@ impl Viewer {
                 }
                 // Co-op (stage 4): warping, and a down player coming back, beside the partner.
                 // No warps in a scene file's course; in a boss fight only towards the boss (the
-                // other player can come and help, and nobody slips away).
+                // other player can come and help, and nobody slips away). The fight is on while its
+                // bar is asked for: it stays in state 2 once everyone has left the boss.
                 let course = self.course.is_some();
-                let boss = self.creatures.as_ref().filter(|cr| cr.boss.state == 2).map(|cr| cr.boss_slot.and_then(|s| cr.slots.get(s)).map(|b| Vec3::from(b.pos.map(|k| k as f32 / 32.0))));
-                let barred = |from: Vec3, to: Vec3| course || boss.is_some_and(|b| b.is_none_or(|b| b.distance(to) >= b.distance(from)));
+                let on = self.script.as_ref().is_some_and(|l| l.boss_hud);
+                let boss = self.creatures.as_ref().filter(|cr| on && cr.boss.state == 2).and_then(|cr| {
+                    let b = cr.slots.get(cr.boss_slot.or(cr.boss.slot)?)?;
+                    Some(Vec3::from(b.pos.map(|k| k as f32 / 32.0)))
+                });
+                let barred = |from: Vec3, to: Vec3| course || boss.is_some_and(|b| b.distance(to) >= b.distance(from));
                 let held = self.keys.contains(&KeyCode::KeyG);
                 let mut p1_warp = false;
                 for _ in 0..ticks {
@@ -2758,6 +2763,7 @@ impl Viewer {
                         let to = ts2::coop::landing(player);
                         if let Some((at, facing)) = to {
                             ts2::coop::put(&mut q.player, at, facing);
+                            q.warp.done();
                             println!("co-op: player {} warped to player 1", n + 2);
                         }
                         to.is_some()
@@ -2775,8 +2781,9 @@ impl Viewer {
                     let up = |p: &game::Player| p.health >= 0 && p.dying == 0 && p.first_person == 0;
                     let can = |p: &game::Player, to: &game::Player| up(p) && !barred(p.pos, to.pos) && to.health >= 0 && to.dying == 0;
                     let can = [can(player, &q.player), can(&q.player, player)];
-                    for (w, can) in c.prompts.iter_mut().zip(can) {
-                        (0..ticks).for_each(|_| w.tick(far, can, boss.is_some()));
+                    let to_boss = [player.pos, q.player.pos].map(|p| boss.map(|b| b.distance(p)));
+                    for ((w, can), to_boss) in c.prompts.iter_mut().zip(can).zip(to_boss) {
+                        (0..ticks).for_each(|_| w.tick(far, can, to_boss));
                     }
                 }
                 if p1_warp
@@ -2787,6 +2794,7 @@ impl Viewer {
                     && let Some((at, facing)) = c.partners.first().and_then(|q| ts2::coop::landing(&q.player))
                 {
                     ts2::coop::put(player, at, facing);
+                    self.warp1.done();
                     buzz_before = player.pos;
                     if let Some(oc) = self.orig_cam.as_mut() {
                         let d = oc.target_distance;
@@ -3088,6 +3096,7 @@ impl Viewer {
                 }
                 self.particles
                     .tick(&self.world, (player.pos_obj(), player.facing));
+                self.particles.missile_model(&mut self.specials);
                 if let Some(sprite) = self.script.as_ref().and_then(|l| l.rain) {
                     let rain = self
                         .rain
@@ -3540,7 +3549,9 @@ impl Viewer {
             // Pickups and jingles, one 60 Hz tick at a time (0x440F70 / 0x4A0F80 / 0x49E9D0).
             let ears = ears(&self.cam, self.coop.as_ref());
             let mut creature_sounds: Vec<(u16, [i32; 3])> = self.creatures.as_mut().map(|c| c.sounds.drain(..).collect()).unwrap_or_default();
-            let owned: Vec<(u16, [i32; 3], usize)> = self.creatures.as_mut().map(|c| c.owned_sounds.drain(..).collect()).unwrap_or_default();
+            let mut owned: Vec<(u16, [i32; 3], usize)> = self.creatures.as_mut().map(|c| c.owned_sounds.drain(..).collect()).unwrap_or_default();
+            // Level 8's missile sounds as it flies (0x410F40 kind 0x31), an owner past the creatures.
+            owned.extend(self.particles.missile().filter(|_| ticks > 0).map(|p| (0x40, p.pos, 0x1000)));
             if let Some(a) = self.audio.as_mut() {
                 for (id, at, slot) in owned {
                     let (rel, r, f) = ears.near(Vec3::from(at.map(|v| v as f32 / 32.0)));
