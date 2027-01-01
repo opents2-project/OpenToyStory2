@@ -187,13 +187,25 @@ pub const WARP_TICKS: u32 = 60;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WarpHold {
     ticks: u32,
+    done: bool,
 }
 
 impl WarpHold {
-    /// One tick with warp `held`; true on the tick the hold reaches a second (once a hold).
+    /// One tick with warp `held`; true once it has been held for a second, until it is let go or
+    /// has worked (`done`). So a hold that is up while the partner is in the air waits for them
+    /// to land.
     pub fn tick(&mut self, held: bool) -> bool {
-        self.ticks = if held { self.ticks.saturating_add(1) } else { 0 };
-        self.ticks == WARP_TICKS
+        if !held {
+            *self = WarpHold::default();
+            return false;
+        }
+        self.ticks = self.ticks.saturating_add(1);
+        self.ticks >= WARP_TICKS && !self.done
+    }
+
+    /// This hold has warped them: no more until it is let go.
+    pub fn done(&mut self) {
+        self.done = true;
     }
 }
 
@@ -210,27 +222,33 @@ pub const TOGETHER: f32 = 3000.0;
 pub const PROMPT_TICKS: u32 = 300;
 
 /// The on-screen reminder that a player can warp to their partner: the whole time the partner
-/// is in a boss fight they could join, and for a while each time the two get far apart.
+/// is in a boss fight they could join, and for a while each time the two get far apart. Once
+/// they've reached the boss or the partner they're in the fight, until they're far from both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WarpPrompt {
     left: u32,
     told: bool,
     fight: bool,
+    joined: bool,
 }
 
 impl WarpPrompt {
-    /// One tick: how far the partner is, whether warping to them would work now, and whether a
-    /// boss fight is on.
-    pub fn tick(&mut self, distance: f32, can: bool, fight: bool) {
-        self.fight = can && fight;
+    /// One tick: how far the partner is, whether warping to them would work now, and how far
+    /// the boss is while a fight is on.
+    pub fn tick(&mut self, distance: f32, can: bool, boss: Option<f32>) {
+        self.joined = boss.is_some_and(|b| {
+            let d = b.min(distance);
+            d < TOGETHER || self.joined && d <= APART
+        });
+        self.fight = can && boss.is_some() && !self.joined;
         self.left = self.left.saturating_sub(1);
         if distance < TOGETHER {
-            *self = WarpPrompt { fight: self.fight, ..WarpPrompt::default() };
+            *self = WarpPrompt { fight: self.fight, joined: self.joined, ..WarpPrompt::default() };
         } else if can && !self.told && distance > APART {
             self.told = true;
             self.left = PROMPT_TICKS;
         }
-        if !can {
+        if !can || self.joined {
             self.left = 0;
         }
     }
@@ -299,6 +317,8 @@ pub enum LobbyButton {
     /// Up or down: switch the split screen between stacked and side by side (the front end
     /// handles it; seats don't change).
     Split,
+    /// Escape: back to the menu, whoever is seated.
+    Quit,
 }
 
 /// One player's seat at the character select.
@@ -316,7 +336,7 @@ pub enum LobbyOutcome {
     Wait,
     /// Both seats are taken and ready.
     Start,
-    /// Back pressed with nobody seated.
+    /// Back pressed with nobody seated, or Escape.
     Leave,
 }
 
@@ -344,6 +364,9 @@ impl Lobby {
     }
 
     pub fn press(&mut self, d: Device, b: LobbyButton) -> LobbyOutcome {
+        if b == LobbyButton::Quit {
+            return LobbyOutcome::Leave;
+        }
         let Some(k) = self.seat_of(d) else {
             match b {
                 LobbyButton::Join => {
@@ -536,22 +559,30 @@ mod tests {
     #[test]
     fn the_warp_prompt_shows_when_apart_and_in_a_fight() {
         let mut w = WarpPrompt::default();
-        w.tick(100.0, true, false);
+        w.tick(100.0, true, None);
         assert_eq!(w.show(), None);
-        w.tick(APART + 1.0, true, false);
+        w.tick(APART + 1.0, true, None);
         assert_eq!(w.show(), Some(false));
-        (0..PROMPT_TICKS).for_each(|_| w.tick(APART + 1.0, true, false));
+        (0..PROMPT_TICKS).for_each(|_| w.tick(APART + 1.0, true, None));
         assert_eq!(w.show(), None, "not for ever");
-        w.tick(APART - 500.0, true, false);
-        w.tick(APART + 1.0, true, false);
+        w.tick(APART - 500.0, true, None);
+        w.tick(APART + 1.0, true, None);
         assert_eq!(w.show(), None, "nor again for going back and forth");
-        w.tick(100.0, true, false);
-        w.tick(APART + 1.0, true, false);
+        w.tick(100.0, true, None);
+        w.tick(APART + 1.0, true, None);
         assert_eq!(w.show(), Some(false));
-        (0..1000).for_each(|_| w.tick(APART + 1.0, true, true));
+        (0..1000).for_each(|_| w.tick(APART + 1.0, true, Some(APART + 1.0)));
         assert_eq!(w.show(), Some(true), "all through a fight");
-        w.tick(APART + 1.0, false, true);
+        w.tick(APART + 1.0, false, Some(APART + 1.0));
         assert_eq!(w.show(), None, "not when it wouldn't work");
+        for (to_partner, to_boss) in [(100.0, APART), (APART - 500.0, 100.0)] {
+            w.tick(to_partner, true, Some(to_boss));
+            assert_eq!(w.show(), None, "already in the fight");
+            w.tick(APART - 500.0, true, Some(APART - 500.0));
+            assert_eq!(w.show(), None, "still in it across the arena");
+            w.tick(APART + 1.0, true, Some(APART + 1.0));
+            assert_eq!(w.show(), Some(true), "far from it again");
+        }
     }
 
     /// Warp works once a second of holding, and only to a partner standing on solid ground.
@@ -559,8 +590,10 @@ mod tests {
     fn warp_needs_a_second_and_a_partner_on_the_ground() {
         let mut h = WarpHold::default();
         let fired: Vec<bool> = (0..130).map(|_| h.tick(true)).collect();
-        assert_eq!(fired.iter().filter(|f| **f).count(), 1, "once a hold");
-        assert!(fired[WARP_TICKS as usize - 1]);
+        assert_eq!(fired.iter().position(|f| *f), Some(WARP_TICKS as usize - 1));
+        assert!(fired[WARP_TICKS as usize..].iter().all(|f| *f), "it waits while held");
+        h.done();
+        assert!(!h.tick(true), "once a hold");
         assert!(!h.tick(false) && !(0..59).any(|_| h.tick(true)), "letting go starts again");
         let w = floor();
         let mut p1 = Partner::new(Vec3::new(0.0, -2.0, 0.0), 0);

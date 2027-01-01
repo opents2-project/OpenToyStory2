@@ -716,6 +716,112 @@ fn warping_joins_a_boss_fight_and_doesnt_leave_it() {
     }
 }
 
+/// Player `two` holds warp for a little over a second, then lets go.
+fn hold_warp(v: &mut Viewer, two: bool) {
+    for t in 0..75 {
+        match (two, t < 70) {
+            (true, down) => v.coop_key(KeyCode::Numpad3, down),
+            (_, true) => drop(v.keys.insert(KeyCode::KeyG)),
+            _ => drop(v.keys.remove(&KeyCode::KeyG)),
+        }
+        v.update(TICK);
+    }
+}
+
+/// Every level's own boss fight, started by one player going up to the boss: the other, left at
+/// the level's start, can warp in. With nobody at the fight any more, warping works both ways.
+#[test]
+fn warping_works_into_and_after_every_real_boss_fight() {
+    let bad = each_level(|n| {
+        let mut bad = Vec::new();
+        for two in [false, true] {
+            let Some(mut v) = level(n) else { return bad };
+            for _ in 0..20 {
+                v.update(TICK);
+            }
+            let start = who(&v, two).pos;
+            let boss = |v: &Viewer| Vec3::from(v.creatures.as_ref().unwrap().slots[BOSSES[n - 1]].pos.map(|k| k as f32 / 32.0));
+            let scene = |v: &Viewer| v.script.as_ref().unwrap().cutscene.is_some() || v.script.as_ref().unwrap().look.is_some();
+            let hud = |v: &Viewer| v.script.as_ref().unwrap().boss_hud;
+            let at = boss(&v);
+            // `!two` starts the fight.
+            'search: for r in 1..32 {
+                for a in 0..12 {
+                    let a = a as f32 / 12.0 * std::f32::consts::TAU;
+                    let (x, z) = (at.x + a.cos() * r as f32 * 400.0, at.z + a.sin() * r as f32 * 400.0);
+                    for up in [200.0, 4000.0, -3000.0] {
+                        let Some(y) = v.world.floor_below(x, z, at.y - up) else { continue };
+                        place(&mut v, !two, Vec3::new(x, y, z), 0);
+                        for _ in 0..3 {
+                            v.update(TICK);
+                        }
+                        if scene(&v) {
+                            break 'search;
+                        }
+                    }
+                }
+            }
+            for t in 0..2400 {
+                match t % 20 {
+                    0 => press(&mut v, !two, true, true),
+                    5 => press(&mut v, !two, true, false),
+                    _ => {}
+                }
+                v.update(TICK);
+                if t > 60 && !scene(&v) && hud(&v) {
+                    break;
+                }
+            }
+            press(&mut v, !two, true, false);
+            if !hud(&v) {
+                bad.push(format!("{two}: no fight"));
+                continue;
+            }
+            let state = v.creatures.as_ref().unwrap().boss.state;
+            if who(&v, two).pos.distance(who(&v, !two).pos) > 1000.0 {
+                hold_warp(&mut v, two);
+                let apart = who(&v, two).pos.distance(who(&v, !two).pos);
+                if apart > 1000.0 {
+                    bad.push(format!("player {} can't join: {apart:.0} apart, state {state}", two as i32 + 1));
+                }
+            }
+            // Both away from it: `two` at the start, the other further off from the boss.
+            place(&mut v, two, start, 0);
+            let b = boss(&v);
+            let mut far = None;
+            'far: for r in 6..40 {
+                for a in 0..12 {
+                    let a = a as f32 / 12.0 * std::f32::consts::TAU;
+                    let (x, z) = (start.x + a.cos() * r as f32 * 400.0, start.z + a.sin() * r as f32 * 400.0);
+                    let Some(y) = v.world.floor_below(x, z, start.y - 200.0) else { continue };
+                    let spot = Vec3::new(x, y, z);
+                    if b.distance(spot) < b.distance(start) + 200.0 {
+                        continue;
+                    }
+                    place(&mut v, !two, spot, 0);
+                    for _ in 0..3 {
+                        v.update(TICK);
+                    }
+                    if ts2::coop::landing(who(&v, !two)).is_some() && !hud(&v) && who(&v, !two).pos.distance(spot) < 50.0 {
+                        far = Some(spot);
+                        break 'far;
+                    }
+                }
+            }
+            println!("level {n} player {}: boss state {state}, both away {far:?}", two as i32 + 1);
+            if far.is_some() {
+                hold_warp(&mut v, two);
+                let apart = who(&v, two).pos.distance(who(&v, !two).pos);
+                if apart > 1000.0 {
+                    bad.push(format!("player {} can't warp with nobody at the boss: {apart:.0} apart, state {state}", two as i32 + 1));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// The warp reminder: both players when far apart; in a boss fight only whoever isn't at the boss.
 #[test]
 fn the_warp_prompt_tells_whoever_could_warp() {
@@ -741,6 +847,15 @@ fn the_warp_prompt_tells_whoever_could_warp() {
     let [one, two] = shown(&v);
     assert_eq!(one, None, "at the boss");
     assert!(two.unwrap().ends_with("to join player 1!"));
+    // Player 2 joins, and is the nearer one to the boss: neither is told to join any more.
+    let y = v.world.floor_below(b.x + 500.0, b.z, b.y - 600.0).unwrap();
+    place(&mut v, true, Vec3::new(b.x + 500.0, y, b.z), 0);
+    for _ in 0..60 {
+        let cr = v.creatures.as_mut().unwrap();
+        (cr.boss.state, cr.boss_slot) = (2, Some(slot));
+        v.update(TICK);
+        assert_eq!(shown(&v), [None, None], "both are in the fight");
+    }
 }
 
 /// First person's own buttons for player `two`: L1 (look), R1 (lock) or the laser.
@@ -909,4 +1024,93 @@ fn the_grappling_hook_works_the_same_for_player_two() {
     if std::env::var_os("TS2_GAME_DIR").is_some() {
         assert!(tried.into_inner() > 0, "a hook was thrown");
     }
+}
+
+/// Warping works however long the two have been apart, the reminder long gone, and from a hold
+/// that reaches its second while the partner is in the air: it waits for them to land.
+#[test]
+fn warping_works_long_after_the_reminder_has_gone() {
+    let bad = each_level(|n| {
+        let mut bad = Vec::new();
+        for two in [false, true] {
+            for jumping in [false, true] {
+                let Some(mut v) = level(n) else { return bad };
+                v.creatures = None;
+                for _ in 0..30 {
+                    v.update(TICK);
+                }
+                let home = who(&v, !two).pos;
+                // `two` far off, on any floor there is.
+                let far = v.world.marked_floors().into_iter().map(|(_, _, at)| at).filter(|at| at.distance(home) > ts2::coop::APART).max_by(|a, b| b.distance(home).total_cmp(&a.distance(home)));
+                let Some(far) = far else { continue };
+                place(&mut v, two, far - Vec3::Y * 6.0, 0);
+                for _ in 0..420 {
+                    v.update(TICK);
+                }
+                let p = who(&v, two);
+                if p.health < 0 || p.dying != 0 || p.pos.distance(home) < ts2::coop::TOGETHER {
+                    continue;
+                }
+                assert_eq!(v.coop.as_ref().unwrap().prompt(two as usize), None, "level {n}: the reminder is over");
+                let mut came = false;
+                for t in 0..150 {
+                    if jumping && t == 50 {
+                        press(&mut v, !two, true, true);
+                    }
+                    if two {
+                        v.coop_key(KeyCode::Numpad3, true);
+                    } else {
+                        v.keys.insert(KeyCode::KeyG);
+                    }
+                    v.update(TICK);
+                    came |= who(&v, two).pos.distance(who(&v, !two).pos) < 600.0;
+                }
+                if !came {
+                    bad.push(format!("player {} didn't warp, partner jumping: {jumping}, on floor {}, {:?}", two as i32 + 1, who(&v, !two).on_floor, who(&v, two).pos));
+                }
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Level 8's boss: the rocket (special object 0x19) is his homing missile's model. It flies with
+/// each missile, and is out of sight high over the arena the rest of the time.
+#[test]
+fn the_level_8_rocket_is_only_seen_on_a_missile() {
+    let Some(mut v) = level(8) else { return };
+    let rocket = |v: &Viewer| Vec3::from(v.specials.get(0x19).unwrap().pos);
+    let arena = Vec3::from(v.creatures.as_ref().unwrap().slots[BOSSES[7]].pos.map(|k| k as f32 / 32.0));
+    v.update(TICK);
+    assert!(rocket(&v).y < arena.y - 15000.0, "before the fight it's at {:?}", rocket(&v));
+    // The fight, without its introduction.
+    let y = v.world.floor_below(arena.x + 1500.0, arena.z, arena.y - 600.0).unwrap();
+    place(&mut v, false, Vec3::new(arena.x + 1500.0, y, arena.z), 0);
+    let (mut flown, mut missiles, mut was) = (0, 0, false);
+    for _ in 0..1700 {
+        let cr = v.creatures.as_mut().unwrap();
+        if cr.boss.state < 2 {
+            cr.boss.state = 2;
+            cr.slots[BOSSES[7]].timer = 400;
+        }
+        v.script.as_mut().unwrap().cutscene = None;
+        v.player.as_mut().unwrap().health = 14;
+        v.update(TICK);
+        // (Made after the particles' step, one first moves the tick after.)
+        let m = v.particles.slots.iter().find(|p| p.typ == 0x72 && p.life > 0 && p.life < 399).map(|p| Vec3::from(p.pos.map(|k| k as f32 / 32.0)));
+        let fresh = m.is_some() && !was;
+        missiles += fresh as i32;
+        was = m.is_some();
+        match m {
+            Some(at) if !fresh => {
+                assert!(rocket(&v).distance(at) < 2.0, "the missile's at {at:?}, the rocket at {:?}", rocket(&v));
+                flown += 1;
+            }
+            None => assert!(rocket(&v).y < arena.y - 15000.0, "no missile, the rocket's at {:?}", rocket(&v)),
+            _ => {}
+        }
+    }
+    println!("{missiles} missiles, {flown} ticks");
+    assert!(missiles >= 3 && flown > 300, "{missiles} missiles, {flown} ticks");
 }

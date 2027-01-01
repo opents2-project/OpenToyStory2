@@ -139,6 +139,9 @@ pub struct Creature {
 pub struct Boss {
     /// 0x52F578: 0 waiting, 1 talking, 2 fighting, 3 beaten.
     pub state: i32,
+    /// Its slot, in a level that doesn't make it `Creatures::boss_slot` (level 1): co-op's
+    /// warping asks where the boss is.
+    pub slot: Option<usize>,
     /// 0x52F5A8: its health when last hurt.
     pub last: i32,
     /// 0x52F590: flash ticks; 0x52F5C8 the blink.

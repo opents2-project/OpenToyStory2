@@ -359,8 +359,8 @@ pub fn lobby_buttons(before: &super::gamepad::State, now: &super::gamepad::State
 }
 
 /// The character select's device and button for physical key `raw`: player 2's keys (as
-/// bound: left, right, jump, spin) are theirs; A, D, Space or Enter, and Backspace or Escape
-/// are player 1's.
+/// bound: left, right, jump, spin) are theirs; A, D, Space or Enter, and Backspace are player
+/// 1's. Escape leaves for the menu, whoever has joined.
 pub fn lobby_key(binds: &[KeyCode; 10], raw: KeyCode) -> Option<(ts2::coop::Device, ts2::coop::LobbyButton)> {
     use ts2::coop::{LobbyButton::*, KEYS_1, KEYS_2};
     if let Some(row) = binds.iter().position(|b| *b == raw) {
@@ -370,7 +370,8 @@ pub fn lobby_key(binds: &[KeyCode; 10], raw: KeyCode) -> Option<(ts2::coop::Devi
         KeyCode::KeyA | KeyCode::ArrowLeft => Left,
         KeyCode::KeyD | KeyCode::ArrowRight => Right,
         KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => Join,
-        KeyCode::Backspace | KeyCode::Escape => Back,
+        KeyCode::Backspace => Back,
+        KeyCode::Escape => Quit,
         KeyCode::KeyW | KeyCode::KeyS | KeyCode::ArrowUp | KeyCode::ArrowDown => Split,
         _ => return None,
     };
@@ -472,6 +473,8 @@ mod tests {
         assert_eq!(lobby_key(&P2_KEYS, KeyCode::Space), Some((KEYS_1, Join)));
         assert_eq!(lobby_key(&P2_KEYS, KeyCode::KeyD), Some((KEYS_1, Right)));
         assert_eq!(lobby_key(&P2_KEYS, KeyCode::KeyQ), None);
+        assert_eq!(lobby_key(&P2_KEYS, KeyCode::Backspace), Some((KEYS_1, Back)));
+        assert_eq!(lobby_key(&P2_KEYS, KeyCode::Escape), Some((KEYS_1, Quit)));
         assert_eq!(lobby_key(&P2_KEYS, KeyCode::ArrowDown), Some((KEYS_2, Split)));
         assert_eq!(lobby_key(&P2_KEYS, KeyCode::KeyW), Some((KEYS_1, Split)));
         let held = State { buttons: bit::CROSS, left: [-0x7FFF, 0], right: [0; 2] };

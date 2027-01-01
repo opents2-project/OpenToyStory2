@@ -475,7 +475,7 @@ impl Level1 {
         }
         if room == Some(5) {
             if cr.boss.state == 1 && self.cutscene.is_none() {
-                cr.boss.state = 2;
+                (cr.boss.state, cr.boss.slot) = (2, Some(TIN_MAN.0));
                 let c = &mut cr.slots[TIN_MAN.0];
                 c.set_script(crate::creatures::TIN_MAN_FIGHT);
                 c.flags |= 8;
